@@ -82,6 +82,9 @@ class EventQueue implements AsyncGenerator<DaemonIdeEvent> {
 }
 
 interface FakeSession extends DaemonIdeSessionClient {
+  // The real client exposes lastEventId as read-only and advances it internally,
+  // so a test that needs to simulate that advance owns a writable copy.
+  lastEventId?: number;
   prompt: ReturnType<typeof vi.fn>;
   cancel: ReturnType<typeof vi.fn>;
   setModel: ReturnType<typeof vi.fn>;
