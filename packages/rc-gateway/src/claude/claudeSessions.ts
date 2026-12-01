@@ -289,6 +289,21 @@ function readTranscriptMetadata(
 }
 
 /**
+ * Internal plugin directories (such as `claude-mem` background observer
+ * sessions under `~/.claude-mem/observer-sessions*`) write transcripts into
+ * `~/.claude/projects/` but are not user conversations and must not appear in
+ * the conversation list or folder picker.
+ */
+function isExcludedClaudeProjectDir(dirName: string): boolean {
+  return /(^|-)--claude-mem($|-)/.test(dirName);
+}
+
+function isExcludedClaudeCwd(cwd: string | undefined): boolean {
+  if (!cwd) return false;
+  return cwd.split(/[\\/]+/).some((seg) => seg === '.claude-mem');
+}
+
+/**
  * Lists Claude conversations newest-first. Returns `[]` when there is no
  * `projects/` dir, so a host with Claude Code installed but unused (or a
  * different HOME) is not an error condition.
@@ -317,6 +332,7 @@ export async function listClaudeSessions(
     return [];
   }
   for (const entry of entries) {
+    if (isExcludedClaudeProjectDir(entry)) continue;
     const dir = join(projectsDir, entry);
     let names: string[];
     try {
@@ -371,6 +387,7 @@ export async function listClaudeSessions(
     }
     const meta = readTranscriptMetadata(cand.path, size);
     const cwd = meta.cwd ?? opts.fallbackCwd;
+    if (isExcludedClaudeCwd(cwd)) continue;
     if (!opts.includeAllWorkspaces && targetWorkspaces) {
       // Without a cwd the row cannot be attributed to a requested workspace.
       if (!cwd || !targetWorkspaces.has(resolve(cwd))) continue;
@@ -956,10 +973,12 @@ export function listClaudeLiveSessions(
         typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
       return Number.isFinite(n) ? n : undefined;
     };
+    const cwd = str(rec, 'cwd');
+    if (isExcludedClaudeCwd(cwd)) continue;
     out.push({
       pid,
       sessionId,
-      ...(str(rec, 'cwd') ? { cwd: str(rec, 'cwd') } : {}),
+      ...(cwd ? { cwd } : {}),
       ...(str(rec, 'name') ? { name: str(rec, 'name') } : {}),
       ...(str(rec, 'kind') ? { kind: str(rec, 'kind') } : {}),
       ...(str(rec, 'status') ? { status: str(rec, 'status') } : {}),

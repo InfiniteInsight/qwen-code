@@ -30348,8 +30348,14 @@
         }
         return out.slice(0, LIST_FOLDERS_MAX);
       }
+      function isHiddenPickerFolder(cwd) {
+        if (typeof cwd !== 'string' || !cwd) return false;
+        return cwd.split(/[\\/]+/).includes('.claude-mem');
+      }
       function listFolders() {
-        const base = listFoldersFrom(pastConvosCwd);
+        const base = listFoldersFrom(pastConvosCwd).filter(
+          (cwd) => !isHiddenPickerFolder(cwd),
+        );
         for (const [, got] of folderRows) {
           if (!got || !Array.isArray(got.raw)) continue;
           for (const s of got.raw) {
@@ -30357,6 +30363,7 @@
               s &&
               typeof s.cwd === 'string' &&
               s.cwd &&
+              !isHiddenPickerFolder(s.cwd) &&
               !base.includes(s.cwd)
             ) {
               base.push(s.cwd);
