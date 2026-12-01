@@ -264,17 +264,24 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
     }
     // The TUI itself, never the `qwen-rc attach` wrapper a phone-opened tab
     // runs: the caller here IS that wrapper and would otherwise run itself.
-    const agyBridge = (
-      daemon as {
-        antigravity?: {
-          ownsSession(id: string): boolean;
-          planHostAttachArgv(id: string): { linuxArgv: string[] };
-        };
-      }
-    ).antigravity;
-    const isAntigravity = Boolean(agyBridge?.ownsSession(sessionId));
-    const linuxArgv = isAntigravity
-      ? agyBridge!.planHostAttachArgv(sessionId).linuxArgv
+    type ExternalEngineBridge = {
+      ownsSession(id: string): boolean;
+      planHostAttachArgv(id: string): { linuxArgv: string[] };
+    };
+    const composite = daemon as {
+      antigravity?: ExternalEngineBridge;
+      claude?: ExternalEngineBridge;
+    };
+    const externalBridge = [composite.antigravity, composite.claude].find((b) =>
+      b?.ownsSession(sessionId),
+    );
+    const titlePrefix = externalBridge
+      ? externalBridge === composite.antigravity
+        ? 'agy'
+        : 'claude'
+      : 'qwen';
+    const linuxArgv = externalBridge
+      ? externalBridge.planHostAttachArgv(sessionId).linuxArgv
       : planAttachedTuiCommand(
           {
             sessionId,
@@ -301,7 +308,7 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
       daemonUrl: endpoint.url,
       daemonToken: endpoint.token,
       linuxArgv,
-      title: `${isAntigravity ? 'agy' : 'qwen'} ${sessionId.slice(0, 8)}`,
+      title: `${titlePrefix} ${sessionId.slice(0, 8)}`,
       via,
       ...(tabId !== undefined ? { tabId } : {}),
     });
