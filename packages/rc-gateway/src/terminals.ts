@@ -423,12 +423,15 @@ export function planAttachedTuiCommand(
   opts: Pick<TerminalPlanOptions, 'qwenArgv'> = {},
 ): string[] {
   const qwenArgv = opts.qwenArgv?.length ? opts.qwenArgv : ['qwen'];
+  // Use `--daemon-token=<token>` rather than two separate argv items: tokens
+  // are base64url(randomBytes(32)) and ~1 in 64 starts with `-` (e.g. `-0W...`),
+  // which yargs parses as short flag cluster `-0 -W` when passed as a separate
+  // argument (`Unknown arguments: 0, W`).
   return [
     ...qwenArgv,
     '--attach-daemon',
     req.daemonUrl,
-    '--daemon-token',
-    req.daemonToken,
+    `--daemon-token=${req.daemonToken}`,
     '--attach-session',
     req.sessionId,
   ];

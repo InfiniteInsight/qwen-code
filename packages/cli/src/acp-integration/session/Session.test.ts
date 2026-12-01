@@ -13133,6 +13133,33 @@ describe('Session', () => {
       expect(mockChatRecordingService.recordTurnResult).not.toHaveBeenCalled();
     });
 
+    it('accepts a trusted context matching the outer ACP sessionId after /clear rotates config.getSessionId()', async () => {
+      mockConfig.getSessionId = vi
+        .fn()
+        .mockReturnValue('rotated-transcript-session-id');
+      session.rebindGoalRuntimeForNewSession();
+      mockChat.sendMessageStream = vi
+        .fn()
+        .mockResolvedValue(createEmptyStream());
+
+      const trustedContext: core.InvocationContextV1 = {
+        version: 1,
+        sessionId: 'test-session-id',
+        promptId: 'daemon-prompt-after-clear',
+      };
+
+      const res = await session.prompt(
+        {
+          sessionId: 'test-session-id',
+          prompt: [{ type: 'text', text: 'prompt after /clear' }],
+        },
+        trustedContext,
+      );
+
+      expect(res.stopReason).toBe('end_turn');
+      expect(mockChat.sendMessageStream).toHaveBeenCalledTimes(1);
+    });
+
     it('does not create invocation context for standalone ACP prompts', async () => {
       let observed: core.InvocationContextV1 | undefined;
       mockChat.sendMessageStream = vi.fn().mockImplementation(() => {

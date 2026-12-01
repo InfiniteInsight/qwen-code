@@ -2805,6 +2805,51 @@
       #list-folder .chg {
         flex: none;
       }
+      /* Engine filter chip bar (All | Qwen | Antigravity) under the folder line */
+      #list-engines {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 16px;
+        border-bottom: 1px solid var(--g1-line);
+        background: var(--g1-page);
+      }
+      #list-engines .eng-chip,
+      #new-session-engines .eng-pick {
+        flex: 0 0 auto;
+        min-height: 28px;
+        padding: 0 12px;
+        border: 1px solid var(--g1-edge);
+        border-radius: 14px;
+        background: transparent;
+        color: var(--g1-ink-mid);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #list-engines .eng-chip[aria-pressed='true'],
+      #new-session-engines .eng-pick[aria-pressed='true'] {
+        background: var(--g1-on);
+        border-color: var(--g1-link);
+        color: var(--g1-ink-hi);
+      }
+      #list-engines .eng-chip[data-engine='antigravity'][aria-pressed='true'],
+      #new-session-engines .eng-pick[data-engine='antigravity'][aria-pressed='true'] {
+        background: rgba(163, 113, 247, 0.18);
+        border-color: #a371f7;
+        color: #e2c5ff;
+      }
+      #new-session-engines {
+        display: flex;
+        gap: 8px;
+        padding: 4px 16px 8px;
+      }
+      #new-session-engines .eng-pick {
+        min-height: 34px;
+        padding: 0 14px;
+        font-size: 13px;
+      }
       /* The rows scroll; the head, the folder line and the button below do
          not. A block box rather than a flex one, so the rows take its width
          and a long preview ellipsizes instead of widening the list. */
@@ -2953,6 +2998,18 @@
       }
       #past-list .s .tabbadge[data-state='ghost'] {
         color: var(--g1-warn);
+      }
+      #past-list .s .engbadge {
+        flex: none;
+        padding: 0 6px;
+        border: 1px solid #a371f7;
+        border-radius: 8px;
+        font-size: 11px;
+        line-height: 16px;
+        font-weight: 600;
+        white-space: nowrap;
+        color: #d2a8ff;
+        background: rgba(163, 113, 247, 0.14);
       }
       #past-list .s .sub {
         font-size: 13px;
@@ -6385,6 +6442,11 @@
           <span class="sp"></span>
           <svg class="chg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
         </button>
+        <div id="list-engines" role="group" aria-label="Filter by engine">
+          <button type="button" class="eng-chip" data-engine="all" aria-pressed="true">All</button>
+          <button type="button" class="eng-chip" data-engine="qwen" aria-pressed="false">Qwen</button>
+          <button type="button" class="eng-chip" data-engine="antigravity" aria-pressed="false">Antigravity</button>
+        </div>
         <div class="scr-body" id="list-body">
           <!-- issue #36: bounded. #past-pager holds the prev/next controls
                (JS-rendered, empty for a single page). -->
@@ -6446,6 +6508,11 @@
               <button id="gh-pick-use" type="button">Clone into this folder</button>
               <button id="gh-pick-cancel" type="button">Cancel</button>
             </div>
+          </div>
+          <div class="grp">Engine</div>
+          <div id="new-session-engines" role="group" aria-label="Conversation engine">
+            <button type="button" class="eng-pick" data-engine="qwen" aria-pressed="true">Qwen Code</button>
+            <button type="button" class="eng-pick" data-engine="antigravity" aria-pressed="false">Antigravity</button>
           </div>
           <div class="grp">Recent folders</div>
           <div id="dir-recent">(no recent folders yet)</div>
@@ -15872,10 +15939,7 @@
         }
         const isRecordArtifact =
           tname === 'record_artifact' ||
-          /^(record_artifact|recordartifact|recording artifact)\b/i.test(
-            label,
-          ) ||
-          !!(inp && typeof inp.workspacePath === 'string');
+          /^(record_artifact|recordartifact|recording artifact)\b/i.test(label);
         const isImageGen =
           tname === 'image_gen' ||
           /^(image_gen|generateimage|generate an image)\b/i.test(label);
@@ -15912,26 +15976,7 @@
           return out;
         }
         let candidate = '';
-        if (isRecordArtifact && Array.isArray(item.result)) {
-          for (const c of item.result) {
-            const text =
-              c && typeof c.text === 'string'
-                ? c.text
-                : c && c.content && typeof c.content.text === 'string'
-                  ? c.content.text
-                  : '';
-            if (!text) continue;
-            if (/^Recorded \d+ artifacts? from directory\b/m.test(text)) {
-              return out;
-            }
-            const m = text.match(/(?:^|\n)workspacePath:\s*([^\r\n]+)/);
-            if (m && m[1]) {
-              candidate = m[1].trim();
-              break;
-            }
-          }
-        }
-        if (!candidate && inp) {
+        if (inp) {
           candidate =
             strOr(inp.workspacePath, '') ||
             strOr(inp.file_path, '') ||
@@ -17842,7 +17887,10 @@
           return { currentEffort: '', effortName: '', availableEfforts: [] };
         }
         const opt = configOptions.find(
-          (o) => o && typeof o === 'object' && o.id === 'reasoning_effort',
+          (o) =>
+            o &&
+            typeof o === 'object' &&
+            (o.id === 'reasoning_effort' || o.id === 'thought_level'),
         );
         if (!opt) {
           return { currentEffort: '', effortName: '', availableEfforts: [] };
@@ -18335,7 +18383,10 @@
             return;
           }
         }
-        if (su === 'config_options_update' && Array.isArray(u.configOptions)) {
+        if (
+          (su === 'config_options_update' || su === 'config_option_update') &&
+          Array.isArray(u.configOptions)
+        ) {
           if (ctxInfo) {
             applyConfigOptionsUpdate(u.configOptions);
             renderFooter();
@@ -30207,6 +30258,79 @@
       const folderRows = new Map(); // cwd -> { raw, live, truncated }
       // The current folder and MAX_RECENT recent ones: at most six reads.
       const LIST_FOLDERS_MAX = MAX_RECENT + 1;
+      const LIST_ENGINE_NAME = 'list-engine';
+      const NEW_ENGINE_NAME = 'new-session-engine';
+      let listEngineFilter =
+        uiRead(
+          LIST_ENGINE_NAME,
+          (v) => v === 'all' || v === 'qwen' || v === 'antigravity',
+        ) || 'all';
+      let newSessionEngine =
+        uiRead(
+          NEW_ENGINE_NAME,
+          (v) => v === 'qwen' || v === 'antigravity',
+        ) || 'qwen';
+      function rowEngineOf(s) {
+        return s && s.engine === 'antigravity' ? 'antigravity' : 'qwen';
+      }
+      function syncEngineChips() {
+        const bar = $('list-engines');
+        if (bar) {
+          for (const b of bar.querySelectorAll('.eng-chip')) {
+            b.setAttribute(
+              'aria-pressed',
+              String(b.dataset.engine === listEngineFilter),
+            );
+          }
+        }
+        const pick = $('new-session-engines');
+        if (pick) {
+          for (const b of pick.querySelectorAll('.eng-pick')) {
+            b.setAttribute(
+              'aria-pressed',
+              String(b.dataset.engine === newSessionEngine),
+            );
+          }
+        }
+      }
+      function setListEngineFilter(next) {
+        const val =
+          next === 'qwen' || next === 'antigravity' ? next : 'all';
+        if (val === listEngineFilter) return;
+        listEngineFilter = val;
+        uiWrite(LIST_ENGINE_NAME, val === 'all' ? undefined : val);
+        if (val === 'qwen' || val === 'antigravity') {
+          setNewSessionEngine(val);
+        }
+        pastPage = 1;
+        $('list-body').scrollTop = 0;
+        syncEngineChips();
+        renderList();
+        syncFolderMenuCounts();
+      }
+      function setNewSessionEngine(next) {
+        const val = next === 'antigravity' ? 'antigravity' : 'qwen';
+        newSessionEngine = val;
+        uiWrite(NEW_ENGINE_NAME, val === 'qwen' ? undefined : val);
+        syncEngineChips();
+      }
+      if ($('list-engines')) {
+        $('list-engines').addEventListener('click', (e) => {
+          const btn = e.target.closest('button.eng-chip');
+          if (btn && btn.dataset.engine) {
+            setListEngineFilter(btn.dataset.engine);
+          }
+        });
+      }
+      if ($('new-session-engines')) {
+        $('new-session-engines').addEventListener('click', (e) => {
+          const btn = e.target.closest('button.eng-pick');
+          if (btn && btn.dataset.engine) {
+            setNewSessionEngine(btn.dataset.engine);
+          }
+        });
+      }
+      syncEngineChips();
       function listFoldersFrom(current) {
         const out = [];
         for (const p of [current].concat(loadRecentWorkspaces())) {
@@ -30215,7 +30339,21 @@
         return out.slice(0, LIST_FOLDERS_MAX);
       }
       function listFolders() {
-        return listFoldersFrom(pastConvosCwd);
+        const base = listFoldersFrom(pastConvosCwd);
+        for (const [, got] of folderRows) {
+          if (!got || !Array.isArray(got.raw)) continue;
+          for (const s of got.raw) {
+            if (
+              s &&
+              typeof s.cwd === 'string' &&
+              s.cwd &&
+              !base.includes(s.cwd)
+            ) {
+              base.push(s.cwd);
+            }
+          }
+        }
+        return base;
       }
       // The folder filter: null for All folders, else the one folder shown.
       // Kept across a reload (#182) like the folder and the search.
@@ -30253,9 +30391,12 @@
       }
       // The rows the list and the menu's counts speak of: what is not hidden.
       function convosShown() {
-        return uiHideThreads === true
-          ? pastConvos.filter((s) => !threadHidden(s))
-          : pastConvos;
+        const base =
+          uiHideThreads === true
+            ? pastConvos.filter((s) => !threadHidden(s))
+            : pastConvos;
+        if (listEngineFilter === 'all') return base;
+        return base.filter((s) => rowEngineOf(s) === listEngineFilter);
       }
       // How many rows the switch hides in the folder filter's view.
       function threadsInView() {
@@ -30533,13 +30674,34 @@
         sessionErrors.delete(sid);
         daemonSessionDead.delete(sid);
         prewarmedIds.delete(sid);
+        const stripIdx = liveStripOrder.indexOf(sid);
+        if (stripIdx >= 0) liveStripOrder.splice(stripIdx, 1);
         const slot = warmSessions.get(sid);
-        if (!slot) return;
-        stopBgStream(slot);
-        warmSessions.delete(sid);
-        const idx = warmHistory.indexOf(sid);
-        if (idx >= 0) warmHistory.splice(idx, 1);
+        if (slot) {
+          stopBgStream(slot);
+          warmSessions.delete(sid);
+          const idx = warmHistory.indexOf(sid);
+          if (idx >= 0) warmHistory.splice(idx, 1);
+        }
         renderLiveStrip();
+      }
+
+      function purgeRemovedSessionFromClientState(sid) {
+        if (!sid) return;
+        pastConvos = pastConvos.filter((s) => s && s.sessionId !== sid);
+        for (const got of folderRows.values()) {
+          if (!got) continue;
+          if (Array.isArray(got.raw)) {
+            got.raw = got.raw.filter((s) => s && s.sessionId !== sid);
+          }
+          if (got.live && typeof got.live.delete === 'function') {
+            got.live.delete(sid);
+          }
+          got.liveSeq = ++liveSeqNext;
+        }
+        catalogState.rows.delete(sid);
+        rosterCounts.delete(sid);
+        evictWarmSession(sid);
       }
 
       function clearWarmSessions() {
@@ -31711,7 +31873,7 @@
           const stateWord = STRIP_STATE_WORDS[e.state];
           btn.title =
             label +
-            (stateWord ? ' — ' + stateWord : '') +
+            (stateWord ? ' - ' + stateWord : '') +
             (e.cwd ? ' (' + e.cwd + ')' : '');
           btn.append(dot, ttl);
           btn.addEventListener('click', () => {
@@ -31868,6 +32030,14 @@
           tt.className = 'tt';
           tt.textContent = title;
           head.appendChild(tt);
+          if (s.engine === 'antigravity') {
+            const eng = document.createElement('span');
+            eng.className = 'engbadge';
+            eng.dataset.engine = 'antigravity';
+            eng.textContent = 'Antigravity';
+            eng.title = 'Antigravity conversation';
+            head.appendChild(eng);
+          }
           // issue #89: open on the daemon right now, from its own snapshot
           // rather than the transcript, so it says something the disk scan
           // cannot. A dot as drawn, named for a screen reader. #255: coloured
@@ -32122,8 +32292,14 @@
         // (see Operations > Rename session's help). So Rename is offered where
         // the daemon's live-state says the conversation is open, and a past
         // row shows no item that could only fail.
-        if (s.live) items.push(['Rename', false, () => renameFromList(s)]);
-        if (s.live && hostTabsOn() && !hostTabs.liveSessions.has(s.sessionId)) {
+        if (s.live || s.engine === 'antigravity') {
+          items.push(['Rename', false, () => renameFromList(s)]);
+        }
+        if (
+          (s.live || s.engine === 'antigravity') &&
+          hostTabsOn() &&
+          !hostTabs.liveSessions.has(s.sessionId)
+        ) {
           items.push([
             'Open in WSL tab',
             false,
@@ -32616,7 +32792,9 @@
           for (const s of mergeLiveSessions(got.raw, got.live)) {
             if (!s || !s.sessionId || seen.has(s.sessionId)) continue;
             seen.add(s.sessionId);
-            out.push({ ...s, cwd: cwd });
+            const rowCwd =
+              typeof s.cwd === 'string' && s.cwd ? s.cwd : cwd;
+            out.push({ ...s, cwd: rowCwd });
           }
         }
         return newestFirst(out);
@@ -33299,8 +33477,13 @@
           // arrives with its dot.
           const liveSeq = ++liveSeqNext; // #255: as it is sent
           const [res, states] = await Promise.all([
-            fetch('/rc/sessions?cwd=' + encodeURIComponent(cwd), {
-              headers: { Authorization: 'Bearer ' + token() } },
+            fetch(
+              '/rc/sessions?cwd=' +
+                encodeURIComponent(cwd) +
+                (spawn ? '&includeAntigravity=all' : ''),
+              {
+                headers: { Authorization: 'Bearer ' + token() },
+              },
             ),
             spawn || liveStateNoSpawn() ? readLiveStates(cwd, spawn) : null,
           ]);
@@ -33836,8 +34019,12 @@
           if (e.up) abandonUpload(sessionId, e);
         }
         pendingAttachmentsBySession.delete(sessionId);
-        evictWarmSession(sessionId);
+        purgeRemovedSessionFromClientState(sessionId);
         if (sessionId === watchedSessionId) $('stop').onclick();
+        else {
+          renderList();
+          renderLiveStrip();
+        }
         setStatus('deleted');
         // #193: the list is every folder's, so the refresh is the list's
         // (the current folder's, which reads the others with it) rather than
@@ -33882,11 +34069,15 @@
           if (e.up) abandonUpload(sessionId, e);
         }
         pendingAttachmentsBySession.delete(sessionId);
-        evictWarmSession(sessionId);
+        purgeRemovedSessionFromClientState(sessionId);
         // The transcript has moved out of the dir the watch re-attaches from, so
         // a watch left up here could never be restored. Tear it down the way
         // delete does rather than leave one that only looks alive.
         if (sessionId === watchedSessionId) $('stop').onclick();
+        else {
+          renderList();
+          renderLiveStrip();
+        }
         setStatus('archived');
         void refreshPastConversations(curDirPath); // #193: the list's, as delete
         // #185: Archived (n) counts it, and the archived screen, if it is up,
@@ -34126,6 +34317,9 @@
               // the button matches its label. ('single' would coalesce onto
               // the workspace's existing session and replay old history.)
               scope: 'thread',
+              ...(newSessionEngine === 'antigravity'
+                ? { engine: 'antigravity' }
+                : {}),
             }),
           });
           if (res.status === 200) {

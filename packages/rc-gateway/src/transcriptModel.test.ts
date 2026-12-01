@@ -788,6 +788,7 @@ describe('TranscriptModel', () => {
       for (const m of html.matchAll(/su === '([a-z_]+)'/g)) found.add(m[1]);
       // Footer metadata updates carry no transcript row.
       found.delete('config_options_update');
+      found.delete('config_option_update');
       return [...found].sort();
     }
 
@@ -1528,7 +1529,10 @@ describe('TranscriptModel', () => {
       expect(m.items[0].time).toBe(1_700_000_010_000);
 
       // Out-of-order frames: earlier start timestamp replaces later update timestamp.
-      m.upsertTool({ toolCallId: 't2', status: 'completed' }, 1_700_000_030_000);
+      m.upsertTool(
+        { toolCallId: 't2', status: 'completed' },
+        1_700_000_030_000,
+      );
       m.upsertTool(
         { toolCallId: 't2', title: 'Grep', status: 'in_progress' },
         1_700_000_022_000,
@@ -1574,7 +1578,11 @@ describe('TranscriptModel', () => {
       ]);
 
       m.upsertSubagentTool(
-        { toolCallId: 'child-t1', title: 'Read server.ts', status: 'in_progress' },
+        {
+          toolCallId: 'child-t1',
+          title: 'Read server.ts',
+          status: 'in_progress',
+        },
         'parent-1',
         1_700_000_005_000,
       );
@@ -1718,7 +1726,11 @@ describe('TranscriptModel', () => {
       // Truncate turn 2: t2 must be dropped and re-addable under the same id.
       expect(m.cutAtUserTurn(1)).toBe(true);
       expect(m.items.some((i) => i.toolCallId === 't2')).toBe(false);
-      m.upsertTool({ toolCallId: 't2', title: 'Edit retry', status: 'completed' });
+      m.upsertTool({
+        toolCallId: 't2',
+        title: 'Edit retry',
+        status: 'completed',
+      });
       expect(m.items.filter((i) => i.toolCallId === 't2')).toHaveLength(1);
 
       // Adopt a nameless live tool update across prependItems, then update it again.
@@ -1753,7 +1765,9 @@ describe('TranscriptModel', () => {
         rawOutput: 'done',
         status: 'completed',
       });
-      expect(m.items.filter((i) => i.toolCallId === 'split-tool')).toHaveLength(1);
+      expect(m.items.filter((i) => i.toolCallId === 'split-tool')).toHaveLength(
+        1,
+      );
       expect(m.items.find((i) => i.toolCallId === 'split-tool')?.label).toBe(
         'Bash',
       );

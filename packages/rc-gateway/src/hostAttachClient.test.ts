@@ -47,6 +47,7 @@ import {
 } from './routes/hostAttach.js';
 import { UnknownSessionError } from './daemonPool.js';
 import type { TerminalGuard } from './terminalGuard.js';
+import { writeAntigravitySyncState } from './antigravity/antigravityBridge.js';
 
 const SESSION = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 
@@ -354,8 +355,7 @@ describe('runHostAttach', () => {
         args: [
           '--attach-daemon',
           'http://127.0.0.1:46135',
-          '--daemon-token',
-          'daemon-secret',
+          '--daemon-token=daemon-secret',
           '--attach-session',
           SESSION,
         ],
@@ -1032,5 +1032,73 @@ describe('the end report (#212)', () => {
   it('leaveTabEnd refuses a tab id that is not one', async () => {
     expect(await leaveTabEnd(rcDir, '../escape', 1, 1)).toBe(false);
     expect(await leftEnds()).toEqual([]);
+  });
+
+  it('hot-reloads an Antigravity TUI in-place only after agySyncQuietMs has elapsed on the injected clock', async () => {
+    await loadOrCreateLocalToken(hostAttachTokenPath(rcDir));
+    const agyArgv = [
+      '/home/evan/.local/bin/agy',
+      '--dangerously-skip-permissions',
+      '--resume',
+      SESSION,
+    ];
+    let spawnCount = 0;
+    let clock = 10_000;
+    let abortedWhileInsideQuietWindow = false;
+    const code = await runHostAttach({
+      argv: ['--session', SESSION, '/srv/work'],
+      cwd: '/srv/work',
+      rcDir,
+      agySyncPollMs: 10,
+      agySyncQuietMs: 500,
+      now: () => clock,
+      stderr: () => {},
+      shieldSignals: () => () => {},
+      holdSignals: () => () => {},
+      request: async (_t, _tok, path) => {
+        if (path.endsWith('/end')) return { status: 200, body: {} };
+        return {
+          status: 200,
+          body: {
+            sessionId: SESSION,
+            workspaceCwd: '/srv/work',
+            linuxArgv: agyArgv,
+            tabId: TAB,
+          },
+        };
+      },
+      spawn: (async (_cmd, _args, _opts, reloadSignal) => {
+        spawnCount++;
+        if (spawnCount === 1) {
+          // Write sync marker at t = 10_000; advance clock to 10_200 (< 500ms quiet window)
+          writeAntigravitySyncState(rcDir, {
+            sessionId: SESSION,
+            epoch: 2,
+            updatedAt: 10_000,
+            hasActivePrompt: false,
+            turnId: 'turn-1',
+          });
+          clock = 10_200;
+          await new Promise<void>((r) => setTimeout(r, 35));
+          abortedWhileInsideQuietWindow = reloadSignal?.aborted === true;
+          // Now advance clock past the 500ms quiet settle window
+          clock = 10_550;
+          await new Promise<void>((resolve) => {
+            if (reloadSignal?.aborted) {
+              resolve();
+              return;
+            }
+            reloadSignal?.addEventListener('abort', () => resolve(), {
+              once: true,
+            });
+          });
+          return { status: null, signal: 'SIGTERM' };
+        }
+        return { status: 0, signal: null };
+      }) as unknown as HostAttachRunDeps['spawn'],
+    });
+    expect(abortedWhileInsideQuietWindow).toBe(false);
+    expect(code).toBe(0);
+    expect(spawnCount).toBe(2);
   });
 });

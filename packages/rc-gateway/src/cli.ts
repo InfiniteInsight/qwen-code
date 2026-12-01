@@ -124,6 +124,10 @@ import {
   formatRoutingTest,
 } from './routing/test.js';
 import { createGatewayApp } from './server.js';
+import {
+  AntigravityBridge,
+  createCompositeSessionDaemon,
+} from './antigravity/antigravityBridge.js';
 import { installUnhandledRejectionGuard } from './processGuard.js';
 import { pruneStaleBridges, HEARTBEAT_INTERVAL_SEC } from './routes/bridges.js';
 import { startBridge, type StartedBridge } from './bridges/start.js';
@@ -840,7 +844,8 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
       const launcherLog = TerminalRequestLog.open(
         defaultTerminalLogPath(homedir()),
       );
-      const launcherState = await launcherLog.launcherLiveness(LAUNCHER_STALE_MS);
+      const launcherState =
+        await launcherLog.launcherLiveness(LAUNCHER_STALE_MS);
       // eslint-disable-next-line no-console
       console.log(formatLauncherBuildLine(gatewayStamp, launcherState));
       const launcherDrift = detectLauncherBuildDrift(
@@ -1233,9 +1238,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
      * `workspaceCwd`) so a daemon that was unreachable at boot still resolves
      * once it comes back.
      */
-    async function resolveReviewReport(
-      rec: ReviewRecord,
-    ): Promise<{
+    async function resolveReviewReport(rec: ReviewRecord): Promise<{
       reportPath: string | null;
       summary: ReviewRecord['summary'];
     }> {
@@ -1314,6 +1317,13 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     // source of truth). Created here, pre-app, because the gateway deps need
     // it at createGatewayApp time while the enforcer is built later.
     const permissionOverlays = new PermissionOverlayStore();
+    const antigravityBridge = new AntigravityBridge({
+      defaultWorkspaceCwd,
+    });
+    const compositeDaemon = createCompositeSessionDaemon(
+      daemonPool,
+      antigravityBridge,
+    );
 
     const {
       app,
@@ -1326,7 +1336,8 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
       reviewLifecycle,
       hostTabSweep,
     } = createGatewayApp({
-      daemon: daemonPool,
+      daemon: compositeDaemon,
+      antigravity: antigravityBridge,
       store,
       pairing,
       terminalRequests,

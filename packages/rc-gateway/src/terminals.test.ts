@@ -172,11 +172,19 @@ describe('planAttachedTuiCommand', () => {
       'qwen',
       '--attach-daemon',
       'http://127.0.0.1:46135',
-      '--daemon-token',
-      'tok with spaces',
+      '--daemon-token=tok with spaces',
       '--attach-session',
       '11111111-2222-3333-4444-555555555555',
     ]);
+  });
+
+  it('keeps a leading-hyphen base64url token attached to --daemon-token= so yargs cannot misparse it as short flags', () => {
+    expect(
+      planAttachedTuiCommand({
+        ...base,
+        daemonToken: '-0Wcp-JwCLrLXhMJPmgIbrT95qhWUVsyhcP6dM5hS54',
+      }),
+    ).toContain('--daemon-token=-0Wcp-JwCLrLXhMJPmgIbrT95qhWUVsyhcP6dM5hS54');
   });
 
   it('runs a caller-supplied qwen argv ahead of the attach flags', () => {

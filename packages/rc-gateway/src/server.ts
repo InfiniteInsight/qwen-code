@@ -342,9 +342,12 @@ import {
   createSessionGoalSetRoute,
 } from './routes/sessionGoal.js';
 import { createSessionHooksReadRoute } from './routes/sessionHooks.js';
+import type { AntigravityBridge } from './antigravity/antigravityBridge.js';
+import { listAntigravitySessions } from './antigravity/antigravitySessions.js';
 
 export interface GatewayDeps {
   daemon: SessionDaemon;
+  antigravity?: AntigravityBridge;
   store: TokenStore;
   pairing: PairingService;
   /**
@@ -2068,6 +2071,21 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
           RECENT_WORKSPACES_CAP,
         );
       },
+      deps.antigravity
+        ? async (req, primaryCwd, archived) => {
+            const includeAll =
+              req.query['includeAntigravity'] === 'all' ||
+              typeof req.query.cwd !== 'string' ||
+              req.query.cwd.length === 0;
+            return listAntigravitySessions({
+              appDataDir: deps.antigravity!.appDataDir,
+              workspaces: [primaryCwd],
+              includeAllWorkspaces: includeAll,
+              archiveState: archived ? 'archived' : 'active',
+              fallbackCwd: primaryCwd,
+            });
+          }
+        : undefined,
     ),
   );
   // GET /rc/sessions/live-state - the workspace's live attachment snapshot
