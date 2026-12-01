@@ -358,6 +358,27 @@ describe('listClaudeSessions', () => {
     await rm(claudeProjectsDir(base), { recursive: true, force: true });
     expect(await listClaudeSessions({ homeDir: base })).toEqual([]);
   });
+
+  it('excludes .claude-mem observer directories and cwds', async () => {
+    const base = await store();
+    await transcript(
+      base,
+      '-home-evan-proj-real',
+      ID_A,
+      conversation({ cwd: '/home/evan/proj/real', titles: ['Real chat'] }),
+    );
+    await transcript(
+      base,
+      '-home-evan--claude-mem-observer-sessions--170710',
+      ID_B,
+      conversation({
+        cwd: '/home/evan/.claude-mem/observer-sessions/170710',
+        titles: ['Observer noise'],
+      }),
+    );
+    const rows = await listClaudeSessions({ homeDir: base });
+    expect(rows.map((r) => r.sessionId)).toEqual([ID_A]);
+  });
 });
 
 describe('isClaudeSessionOnDisk', () => {
