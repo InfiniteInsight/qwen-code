@@ -84,6 +84,12 @@ import {
   renameAntigravitySessionOnDisk,
   unarchiveAntigravitySessionOnDisk,
 } from './antigravitySessions.js';
+import type { ClaudeBridge } from '../claude/claudeBridge.js';
+import {
+  archiveClaudeSessionOnDisk,
+  deleteClaudeSessionOnDisk,
+  unarchiveClaudeSessionOnDisk,
+} from '../claude/claudeSessions.js';
 
 export interface AcpProcessLike {
   stdin: Writable;
@@ -2206,25 +2212,39 @@ export class AntigravityBridge {
 }
 
 /**
- * Wrap a Qwen `SessionDaemon` (such as `DaemonPool`) and an `AntigravityBridge`
- * into a single `SessionDaemon` that routes Antigravity conversations to
- * `agy acp` and Qwen conversations to `qwenDaemon`.
+ * Wrap a Qwen `SessionDaemon` (such as `DaemonPool`), an `AntigravityBridge`,
+ * and an optional `ClaudeBridge` into a single `SessionDaemon` that routes
+ * Antigravity conversations to `agy acp`, Claude conversations to
+ * `ClaudeBridge`, and Qwen conversations to `qwenDaemon`.
  */
 export function createCompositeSessionDaemon(
   qwenDaemon: SessionDaemon,
   antigravity: AntigravityBridge,
-): SessionDaemon & { antigravity: AntigravityBridge } {
+  claude?: ClaudeBridge,
+): SessionDaemon & {
+  antigravity: AntigravityBridge;
+  claude?: ClaudeBridge;
+} {
   const emptyStatus = <T>(val: T) => Promise.resolve(val);
+  const ownsClaude = (sessionId: string): boolean =>
+    Boolean(claude?.ownsSession(sessionId));
 
   const overrides: Partial<SessionDaemon> & {
     antigravity: AntigravityBridge;
+    claude?: ClaudeBridge;
   } = {
     antigravity,
+    ...(claude ? { claude } : {}),
 
     async createOrAttachSession(req, clientId) {
       const engine = (req as { engine?: unknown }).engine;
       if (engine === 'antigravity') {
         return antigravity.createOrAttachSession(req);
+      }
+      if (engine === 'claude') {
+        throw new Error(
+          'Live Claude Code session creation is not enabled yet (read-only in #288; live bridge in #289)',
+        );
       }
       return qwenDaemon.createOrAttachSession(req, clientId);
     },
@@ -2233,6 +2253,9 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.resumeSession(sessionId, req);
       }
+      if (ownsClaude(sessionId)) {
+        return claude!.resumeSession(sessionId, req);
+      }
       return qwenDaemon.resumeSession(sessionId, req);
     },
 
@@ -2240,12 +2263,18 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.loadSession(sessionId, req);
       }
+      if (ownsClaude(sessionId)) {
+        return claude!.loadSession(sessionId, req);
+      }
       return qwenDaemon.loadSession(sessionId, req, clientId);
     },
 
     subscribeEvents(sessionId, opts) {
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.subscribeEvents(sessionId, opts);
+      }
+      if (ownsClaude(sessionId)) {
+        return claude!.subscribeEvents(sessionId, opts);
       }
       return qwenDaemon.subscribeEvents(sessionId, opts);
     },
@@ -2268,6 +2297,11 @@ export function createCompositeSessionDaemon(
           onTurnSubscribed,
         );
       }
+      if (ownsClaude(sessionId)) {
+        throw new Error(
+          'Claude Code conversations are read-only in #288 (live prompting lands in #289)',
+        );
+      }
       return qwenDaemon.prompt(
         sessionId,
         req,
@@ -2282,6 +2316,9 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.cancel(sessionId);
       }
+      if (ownsClaude(sessionId)) {
+        return;
+      }
       return qwenDaemon.cancel(sessionId, clientId);
     },
 
@@ -2292,6 +2329,9 @@ export function createCompositeSessionDaemon(
           requestId,
           response,
         );
+      }
+      if (ownsClaude(sessionId)) {
+        return false;
       }
       return qwenDaemon.respondToSessionPermission(
         sessionId,
@@ -2304,11 +2344,15 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.closeSession(sessionId);
       }
+      if (ownsClaude(sessionId)) {
+        claude!.evictSession(sessionId);
+        return;
+      }
       return qwenDaemon.closeSession(sessionId, clientId);
     },
 
     async detachSession(sessionId, clientId) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return;
       }
       return qwenDaemon.detachSession(sessionId, clientId);
@@ -2318,12 +2362,18 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.sessionContext(sessionId);
       }
+      if (ownsClaude(sessionId)) {
+        return claude!.sessionContext(sessionId);
+      }
       return qwenDaemon.sessionContext(sessionId, clientId);
     },
 
     async sessionContextUsage(sessionId, opts, clientId) {
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.sessionContextUsage(sessionId);
+      }
+      if (ownsClaude(sessionId)) {
+        return claude!.sessionContextUsage(sessionId);
       }
       return qwenDaemon.sessionContextUsage(sessionId, opts, clientId);
     },
@@ -2332,12 +2382,18 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.sessionStatus(sessionId);
       }
+      if (ownsClaude(sessionId)) {
+        return claude!.sessionStatus(sessionId);
+      }
       return qwenDaemon.sessionStatus(sessionId, clientId);
     },
 
     async getCurrentSessionTurn(sessionId, opts) {
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.getCurrentSessionTurn(sessionId);
+      }
+      if (ownsClaude(sessionId)) {
+        return claude!.getCurrentSessionTurn(sessionId);
       }
       return qwenDaemon.getCurrentSessionTurn(sessionId, opts);
     },
@@ -2346,12 +2402,18 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.getSessionTranscriptPage(sessionId, opts);
       }
+      if (ownsClaude(sessionId)) {
+        return claude!.getSessionTranscriptPage(sessionId, opts);
+      }
       return qwenDaemon.getSessionTranscriptPage(sessionId, opts);
     },
 
     async getSessionTurnIndexPage(sessionId, opts) {
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.getSessionTurnIndexPage(sessionId, opts);
+      }
+      if (ownsClaude(sessionId)) {
+        return claude!.getSessionTurnIndexPage(sessionId, opts);
       }
       return qwenDaemon.getSessionTurnIndexPage(sessionId, opts);
     },
@@ -2360,6 +2422,9 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.setSessionModel(sessionId, modelId);
       }
+      if (ownsClaude(sessionId)) {
+        throw new Error('Claude Code model switching lands in #289');
+      }
       return qwenDaemon.setSessionModel(sessionId, modelId, clientId);
     },
 
@@ -2367,12 +2432,18 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.setSessionApprovalMode(sessionId, mode);
       }
+      if (ownsClaude(sessionId)) {
+        throw new Error('Claude Code approval mode switching lands in #289');
+      }
       return qwenDaemon.setSessionApprovalMode(sessionId, mode, opts);
     },
 
     async setSessionConfigOption(sessionId, configId, value, clientOrOptions) {
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.setSessionConfigOption(sessionId, configId, value);
+      }
+      if (ownsClaude(sessionId)) {
+        throw new Error('Claude Code config options land in #289');
       }
       if (typeof qwenDaemon.setSessionConfigOption === 'function') {
         return qwenDaemon.setSessionConfigOption(
@@ -2389,6 +2460,9 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.updateSessionMetadata(sessionId, metadata);
       }
+      if (ownsClaude(sessionId)) {
+        return claude!.updateSessionMetadata(sessionId, metadata);
+      }
       return qwenDaemon.updateSessionMetadata(sessionId, metadata, clientId);
     },
 
@@ -2396,12 +2470,18 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.exportSession(sessionId, opts);
       }
+      if (ownsClaude(sessionId)) {
+        return claude!.exportSession(sessionId, opts);
+      }
       return qwenDaemon.exportSession(sessionId, opts);
     },
 
     sessionWorkspaceCwd(sessionId) {
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.sessionWorkspaceCwd(sessionId);
+      }
+      if (ownsClaude(sessionId)) {
+        return claude!.sessionWorkspaceCwd(sessionId);
       }
       return qwenDaemon.sessionWorkspaceCwd?.(sessionId);
     },
@@ -2417,12 +2497,21 @@ export function createCompositeSessionDaemon(
           workspaceCwd,
         };
       }
+      if (ownsClaude(sessionId)) {
+        const workspaceCwd =
+          claude!.sessionWorkspaceCwd(sessionId) ?? claude!.defaultWorkspaceCwd;
+        return {
+          url: 'claude://local',
+          token: 'claude-local',
+          workspaceCwd,
+        };
+      }
       return qwenDaemon.daemonEndpointForSession?.(sessionId);
     },
 
     // Auxiliary read endpoints polled by the chat UI for active sessions:
     async sessionAgents(sessionId, clientId) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2434,7 +2523,7 @@ export function createCompositeSessionDaemon(
     },
 
     async sessionAgentTrace(sessionId, opts) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2445,7 +2534,7 @@ export function createCompositeSessionDaemon(
     },
 
     async sessionTasks(sessionId, clientId) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2456,7 +2545,7 @@ export function createCompositeSessionDaemon(
     },
 
     async sessionWorkflowTasks(sessionId, clientId) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2467,7 +2556,7 @@ export function createCompositeSessionDaemon(
     },
 
     async sessionTaskOutput(sessionId, taskId, opts) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2479,7 +2568,7 @@ export function createCompositeSessionDaemon(
     },
 
     async sessionStats(sessionId, clientId) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2493,12 +2582,18 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.sessionResources(sessionId);
       }
+      if (ownsClaude(sessionId)) {
+        return claude!.sessionResources(sessionId);
+      }
       return qwenDaemon.sessionResources(sessionId, clientId);
     },
 
     async sessionSupportedCommands(sessionId, clientId) {
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.sessionSupportedCommands(sessionId);
+      }
+      if (ownsClaude(sessionId)) {
+        return claude!.sessionSupportedCommands(sessionId);
       }
       return qwenDaemon.sessionSupportedCommands(sessionId, clientId);
     },
@@ -2507,11 +2602,14 @@ export function createCompositeSessionDaemon(
       if (antigravity.ownsSession(sessionId)) {
         return antigravity.listSessionArtifacts(sessionId);
       }
+      if (ownsClaude(sessionId)) {
+        return { v: 1, sessionId, artifacts: [] };
+      }
       return qwenDaemon.listSessionArtifacts(sessionId, clientId);
     },
 
     async listSessionSources(sessionId, clientId) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2522,7 +2620,7 @@ export function createCompositeSessionDaemon(
     },
 
     async sessionGoal(sessionId, clientId) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2533,7 +2631,7 @@ export function createCompositeSessionDaemon(
     },
 
     async sessionHooks(sessionId) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2544,21 +2642,21 @@ export function createCompositeSessionDaemon(
     },
 
     async getPendingPrompts(sessionId, opts) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return { v: 1, sessionId, prompts: [] };
       }
       return qwenDaemon.getPendingPrompts(sessionId, opts);
     },
 
     async getMidTurnMessages(sessionId, opts) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return { v: 1, sessionId, messages: [] };
       }
       return qwenDaemon.getMidTurnMessages(sessionId, opts);
     },
 
     async recapSession(sessionId, opts) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2569,7 +2667,7 @@ export function createCompositeSessionDaemon(
     },
 
     async btwSession(sessionId, question, opts) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2580,7 +2678,7 @@ export function createCompositeSessionDaemon(
     },
 
     async sessionSavedWorkflow(sessionId, name, clientId) {
-      if (antigravity.ownsSession(sessionId)) {
+      if (antigravity.ownsSession(sessionId) || ownsClaude(sessionId)) {
         return emptyStatus({
           v: 1,
           sessionId,
@@ -2591,7 +2689,10 @@ export function createCompositeSessionDaemon(
     },
 
     async getSessionLiveState(workspaceCwd) {
-      const agyLive = antigravity.getLiveSessionsForWorkspace(workspaceCwd);
+      const extraLive = [
+        ...antigravity.getLiveSessionsForWorkspace(workspaceCwd),
+        ...(claude?.getLiveSessionsForWorkspace(workspaceCwd) ?? []),
+      ];
       try {
         const base = (await qwenDaemon.getSessionLiveState(workspaceCwd)) as
           | Record<string, unknown>
@@ -2603,38 +2704,46 @@ export function createCompositeSessionDaemon(
         ) {
           return {
             ...base,
-            sessions: [...(base['sessions'] as unknown[]), ...agyLive],
+            sessions: [...(base['sessions'] as unknown[]), ...extraLive],
           };
         }
         return base;
       } catch (err) {
-        if (agyLive.length > 0) {
-          return { sessions: agyLive };
+        if (extraLive.length > 0) {
+          return { sessions: extraLive };
         }
         throw err;
       }
     },
 
     async peekSessionLiveState(workspaceCwd) {
-      const agyLive = antigravity.getLiveSessionsForWorkspace(workspaceCwd);
+      const extraLive = [
+        ...antigravity.getLiveSessionsForWorkspace(workspaceCwd),
+        ...(claude?.getLiveSessionsForWorkspace(workspaceCwd) ?? []),
+      ];
       const base = (await qwenDaemon.peekSessionLiveState?.(workspaceCwd)) as
         | Record<string, unknown>
         | undefined;
       if (base && typeof base === 'object' && Array.isArray(base['sessions'])) {
         return {
           ...base,
-          sessions: [...(base['sessions'] as unknown[]), ...agyLive],
+          sessions: [...(base['sessions'] as unknown[]), ...extraLive],
         };
       }
-      if (agyLive.length > 0) {
-        return { sessions: agyLive, pooled: true };
+      if (extraLive.length > 0) {
+        return { sessions: extraLive, pooled: true };
       }
       return base;
     },
 
     async archiveSessionsData(sessionIds, clientId, workspaceCwd) {
       const agyIds = sessionIds.filter((id) => antigravity.ownsSession(id));
-      const qwenIds = sessionIds.filter((id) => !antigravity.ownsSession(id));
+      const claudeIds = sessionIds.filter(
+        (id) => !antigravity.ownsSession(id) && ownsClaude(id),
+      );
+      const qwenIds = sessionIds.filter(
+        (id) => !antigravity.ownsSession(id) && !ownsClaude(id),
+      );
       const archived: string[] = [];
       const alreadyArchived: string[] = [];
       const notFound: string[] = [];
@@ -2646,6 +2755,14 @@ export function createCompositeSessionDaemon(
           id,
           antigravity.appDataDir,
         );
+        if (outcome === 'archived') archived.push(id);
+        else if (outcome === 'already_archived') alreadyArchived.push(id);
+        else notFound.push(id);
+      }
+
+      for (const id of claudeIds) {
+        claude!.evictSession(id);
+        const outcome = archiveClaudeSessionOnDisk(id, claude!.homeDir);
         if (outcome === 'archived') archived.push(id);
         else if (outcome === 'already_archived') alreadyArchived.push(id);
         else notFound.push(id);
@@ -2673,7 +2790,12 @@ export function createCompositeSessionDaemon(
 
     async unarchiveSessionsData(sessionIds, clientId, workspaceCwd) {
       const agyIds = sessionIds.filter((id) => antigravity.ownsSession(id));
-      const qwenIds = sessionIds.filter((id) => !antigravity.ownsSession(id));
+      const claudeIds = sessionIds.filter(
+        (id) => !antigravity.ownsSession(id) && ownsClaude(id),
+      );
+      const qwenIds = sessionIds.filter(
+        (id) => !antigravity.ownsSession(id) && !ownsClaude(id),
+      );
       const unarchived: string[] = [];
       const alreadyActive: string[] = [];
       const notFound: string[] = [];
@@ -2684,6 +2806,13 @@ export function createCompositeSessionDaemon(
           id,
           antigravity.appDataDir,
         );
+        if (outcome === 'unarchived') unarchived.push(id);
+        else if (outcome === 'already_active') alreadyActive.push(id);
+        else notFound.push(id);
+      }
+
+      for (const id of claudeIds) {
+        const outcome = unarchiveClaudeSessionOnDisk(id, claude!.homeDir);
         if (outcome === 'unarchived') unarchived.push(id);
         else if (outcome === 'already_active') alreadyActive.push(id);
         else notFound.push(id);
@@ -2711,7 +2840,12 @@ export function createCompositeSessionDaemon(
 
     async deleteSessionsData(sessionIds, clientId, workspaceCwd) {
       const agyIds = sessionIds.filter((id) => antigravity.ownsSession(id));
-      const qwenIds = sessionIds.filter((id) => !antigravity.ownsSession(id));
+      const claudeIds = sessionIds.filter(
+        (id) => !antigravity.ownsSession(id) && ownsClaude(id),
+      );
+      const qwenIds = sessionIds.filter(
+        (id) => !antigravity.ownsSession(id) && !ownsClaude(id),
+      );
       const removed: string[] = [];
       const notFound: string[] = [];
       const errors: Array<{ sessionId: string; error: string }> = [];
@@ -2719,6 +2853,13 @@ export function createCompositeSessionDaemon(
       for (const id of agyIds) {
         await antigravity.evictSession(id);
         const ok = deleteAntigravitySessionOnDisk(id, antigravity.appDataDir);
+        if (ok) removed.push(id);
+        else notFound.push(id);
+      }
+
+      for (const id of claudeIds) {
+        claude!.evictSession(id);
+        const ok = deleteClaudeSessionOnDisk(id, claude!.homeDir);
         if (ok) removed.push(id);
         else notFound.push(id);
       }
@@ -2750,7 +2891,10 @@ export function createCompositeSessionDaemon(
   };
 
   return new Proxy(
-    qwenDaemon as SessionDaemon & { antigravity: AntigravityBridge },
+    qwenDaemon as SessionDaemon & {
+      antigravity: AntigravityBridge;
+      claude?: ClaudeBridge;
+    },
     {
       get(target, prop, receiver) {
         if (prop in overrides) {

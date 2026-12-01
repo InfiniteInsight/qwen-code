@@ -179,9 +179,18 @@ function isAgyBinary(arg: string | undefined): boolean {
   return arg === 'agy' || arg.endsWith('/agy');
 }
 
+function isClaudeBinary(arg: string | undefined): boolean {
+  if (!arg) return false;
+  return arg === 'claude' || arg.endsWith('/claude');
+}
+
 function attachesTo(argv: string[], sessionId: string): boolean {
   const attachAt = argv.indexOf(WRAPPER_SUBCOMMAND);
-  const agy = isAgyBinary(argv[0]) || isAgyBinary(argv[1]);
+  const externalResumeCli =
+    isAgyBinary(argv[0]) ||
+    isAgyBinary(argv[1]) ||
+    isClaudeBinary(argv[0]) ||
+    isClaudeBinary(argv[1]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === ATTACH_FLAG && argv[i + 1] === sessionId) return true;
@@ -190,7 +199,7 @@ function attachesTo(argv: string[], sessionId: string): boolean {
       if (a === WRAPPER_FLAG && argv[i + 1] === sessionId) return true;
       if (a === `${WRAPPER_FLAG}=${sessionId}`) return true;
     }
-    if (agy) {
+    if (externalResumeCli) {
       if (
         (a === '--resume' || a === '--conversation' || a === '-r') &&
         argv[i + 1] === sessionId

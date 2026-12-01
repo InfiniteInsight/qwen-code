@@ -9,6 +9,7 @@ import type { AuditRecorder } from '../auditLog.js';
 import { archiveChatsDirOf, resolveChatsDir } from '../sessions/chatsPath.js';
 import {
   listSessionsAcross,
+  MAX_LIST_SESSIONS,
   type SessionListItem,
 } from '../sessions/sessionList.js';
 
@@ -118,6 +119,10 @@ export function createSessionListRoute(
             if (!Number.isFinite(tb)) return -1;
             return tb - ta;
           });
+          if (result.sessions.length > MAX_LIST_SESSIONS) {
+            result.sessions = result.sessions.slice(0, MAX_LIST_SESSIONS);
+            result.truncated = true;
+          }
         }
       }
 
