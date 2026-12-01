@@ -75,7 +75,7 @@ describe('POST /rc/sessions/:id/restart-daemon', () => {
     stubs.push(defaultStub);
     const defaultClient = new DaemonClient({ baseUrl: defaultStub.baseUrl });
 
-    const stopSignals: Array<boolean> = [];
+    const stopSignals: boolean[] = [];
     let spawnCount = 0;
 
     const pool = new DaemonPool({
@@ -245,10 +245,9 @@ describe('POST /rc/sessions/:id/restart-daemon', () => {
       },
     });
 
-    const badId = await fetch(
-      `${base}/rc/sessions/not..valid/restart-daemon`,
-      { method: 'POST' },
-    );
+    const badId = await fetch(`${base}/rc/sessions/not..valid/restart-daemon`, {
+      method: 'POST',
+    });
     expect(badId.status).toBe(404);
 
     const badForce = await fetch(`${base}/rc/sessions/${SID}/restart-daemon`, {

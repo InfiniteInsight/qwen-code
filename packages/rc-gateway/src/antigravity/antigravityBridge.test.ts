@@ -1,0 +1,800 @@
+/**
+ * @license
+ * Copyright 2025 Qwen Team
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { createInterface } from 'node:readline';
+import Database from 'better-sqlite3';
+import {
+  AntigravityBridge,
+  createCompositeSessionDaemon,
+  readAntigravitySyncState,
+  type AcpProcessLike,
+} from './antigravityBridge.js';
+import type { SessionDaemon } from '../daemonPool.js';
+
+const EXISTING_SID = 'fb2aae06-b77d-4031-b3a1-f4fc2fc228fc';
+const CREATED_SID = '774280df-7926-4a95-b274-e7bff6ee0d58';
+
+class FakeAcpProcess extends EventEmitter implements AcpProcessLike {
+  stdin = new PassThrough();
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  extraTurns: Array<{ user: string; agent: string }> = [];
+
+  constructor(extraTurns: Array<{ user: string; agent: string }> = []) {
+    super();
+    this.extraTurns = extraTurns;
+    const rl = createInterface({ input: this.stdin });
+    rl.on('line', (line) => {
+      const msg = JSON.parse(line) as {
+        id: number;
+        method: string;
+        params?: Record<string, unknown>;
+      };
+      this.handleRequest(msg);
+    });
+  }
+
+  private send(obj: Record<string, unknown>): void {
+    this.stdout.write(`${JSON.stringify(obj)}\n`);
+  }
+
+  private handleRequest(msg: {
+    id: number;
+    method: string;
+    params?: Record<string, unknown>;
+  }): void {
+    switch (msg.method) {
+      case 'initialize':
+        this.send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {
+            protocolVersion: 1,
+            agentInfo: { name: 'Antigravity ACP Server', version: '1.5.18' },
+          },
+        });
+        break;
+      case 'session/new':
+        this.send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {
+            sessionId: CREATED_SID,
+            models: {
+              currentModelId: 'gemini-4-neon-high',
+              availableModels: [
+                {
+                  modelId: 'gemini-4-neon-high',
+                  name: 'Gemini 4 Neon (High)',
+                },
+              ],
+            },
+            modes: {
+              currentModeId: 'default',
+              availableModes: [
+                { id: 'default', name: 'Default' },
+                { id: 'accept-edits', name: 'Accept edits' },
+                { id: 'auto', name: 'Auto' },
+                { id: 'plan', name: 'Plan' },
+              ],
+            },
+            configOptions: [
+              {
+                id: 'thought_level',
+                name: 'Thinking Level',
+                currentValue: 'high',
+                options: [
+                  { value: 'low', name: 'Low' },
+                  { value: 'medium', name: 'Medium' },
+                  { value: 'high', name: 'High' },
+                  { value: 'xhigh', name: 'Extra' },
+                ],
+              },
+            ],
+          },
+        });
+        break;
+      case 'session/load': {
+        const sid = String(msg.params?.['sessionId'] ?? '');
+        this.send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: 'user_message_chunk',
+              content: { type: 'text', text: 'Hello Antigravity' },
+            },
+          },
+        });
+        this.send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Hi from Antigravity!' },
+            },
+          },
+        });
+        for (const t of this.extraTurns) {
+          this.send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: sid,
+              update: {
+                sessionUpdate: 'user_message_chunk',
+                content: { type: 'text', text: t.user },
+              },
+            },
+          });
+          this.send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: sid,
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'text', text: t.agent },
+              },
+            },
+          });
+        }
+        this.send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {
+            sessionId: sid,
+            models: {
+              currentModelId: 'gemini-4-neon-high',
+              availableModels: [
+                {
+                  modelId: 'gemini-4-neon-high',
+                  name: 'Gemini 4 Neon (High)',
+                },
+                { modelId: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+              ],
+            },
+            modes: {
+              currentModeId: 'default',
+              availableModes: [
+                { id: 'default', name: 'Default' },
+                { id: 'accept-edits', name: 'Accept edits' },
+                { id: 'auto', name: 'Auto' },
+              ],
+            },
+            configOptions: [
+              {
+                id: 'thought_level',
+                name: 'Thinking Level',
+                currentValue: 'high',
+                options: [
+                  { value: 'low', name: 'Low' },
+                  { value: 'high', name: 'High' },
+                ],
+              },
+            ],
+          },
+        });
+        break;
+      }
+      case 'session/prompt': {
+        const sid = String(msg.params?.['sessionId'] ?? '');
+        this.send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: 'agent_thought_chunk',
+              content: { type: 'text', text: 'Thinking carefully...' },
+            },
+          },
+        });
+        this.send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Here is my streamed reply.' },
+            },
+          },
+        });
+        this.send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: { stopReason: 'end_turn' },
+        });
+        break;
+      }
+      case 'session/set_model':
+      case 'session/set_mode':
+      case 'session/set_config_option':
+      case 'session/cancel':
+      case 'session/close':
+        this.send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {},
+        });
+        break;
+      default:
+        this.send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          error: { code: -32601, message: `Unknown method ${msg.method}` },
+        });
+    }
+  }
+
+  kill(): boolean {
+    this.emit('exit', 0, null);
+    return true;
+  }
+}
+
+describe('AntigravityBridge & createCompositeSessionDaemon', () => {
+  let appDataDir: string;
+  let rcDir: string;
+  let bridge: AntigravityBridge;
+  let extraTurnsOnDisk: Array<{ user: string; agent: string }>;
+  let spawnedCount: number;
+
+  beforeEach(() => {
+    appDataDir = mkdtempSync(join(tmpdir(), 'rc-agy-bridge-'));
+    rcDir = mkdtempSync(join(tmpdir(), 'rc-agy-rcdir-'));
+    extraTurnsOnDisk = [];
+    spawnedCount = 0;
+    mkdirSync(join(appDataDir, 'conversations'), { recursive: true });
+    writeFileSync(
+      join(appDataDir, 'conversations', `${EXISTING_SID}.db`),
+      'sqlite',
+    );
+    const db = new Database(join(appDataDir, 'conversation_summaries.db'));
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        preview TEXT NOT NULL DEFAULT '',
+        step_count INTEGER NOT NULL DEFAULT 0,
+        last_modified_time TIMESTAMP NOT NULL,
+        workspace_uris TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT '',
+        agent_name TEXT NOT NULL DEFAULT '',
+        parent_conversation_id TEXT NOT NULL DEFAULT ''
+      );
+    `);
+    db.prepare(
+      `INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time, workspace_uris
+      ) VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(
+      EXISTING_SID,
+      'Existing Antigravity Chat',
+      'Hello Antigravity',
+      4,
+      '2026-11-27 21:29:05.000+00:00',
+      JSON.stringify(['file:///home/evan/projects/Claude-Remote-Rescue']),
+    );
+    db.close();
+
+    bridge = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      diskWatchPollMs: 40,
+      defaultWorkspaceCwd: '/home/evan/projects/Claude-Remote-Rescue',
+      spawnProcess: () => {
+        spawnedCount++;
+        return new FakeAcpProcess([...extraTurnsOnDisk]);
+      },
+    });
+  });
+
+  afterEach(async () => {
+    await bridge.stop();
+    rmSync(appDataDir, { recursive: true, force: true });
+    rmSync(rcDir, { recursive: true, force: true });
+  });
+
+  it('resumes an existing Antigravity session and replays history into liveJournal', async () => {
+    const restored = await bridge.resumeSession(EXISTING_SID, {
+      workspaceCwd: '/home/evan/projects/Claude-Remote-Rescue',
+    });
+    expect(restored.sessionId).toBe(EXISTING_SID);
+    expect(restored.liveJournal).toHaveLength(2);
+    expect(restored.lastEventId).toBe(2);
+    expect(restored.liveJournal?.[0]).toMatchObject({
+      id: 1,
+      type: 'session_update',
+      data: {
+        sessionId: EXISTING_SID,
+        update: {
+          sessionUpdate: 'user_message_chunk',
+          content: { type: 'text', text: 'Hello Antigravity' },
+        },
+      },
+    });
+
+    const ctx = (await bridge.sessionContext(EXISTING_SID)) as unknown as {
+      state: {
+        models: { currentModelId: string };
+        modes: { availableModes: Array<{ id: string }> };
+        configOptions: Array<{ id: string }>;
+      };
+    };
+    expect(ctx.state.models.currentModelId).toBe('gemini-4-neon-high');
+    // accept-edits mapped to auto-edit for Qwen RC UI compatibility
+    expect(ctx.state.modes.availableModes.map((m) => m.id)).toContain(
+      'auto-edit',
+    );
+    // reasoning_effort alias synthesized from thought_level
+    expect(ctx.state.configOptions.map((c) => c.id)).toContain(
+      'reasoning_effort',
+    );
+  });
+
+  it('creates a new Antigravity session, streams prompt updates, and switches model/mode/thinking level', async () => {
+    const qwenFallback = {
+      async createOrAttachSession() {
+        return {
+          sessionId: 'qwen-1',
+          workspaceCwd: '/tmp',
+          attached: false,
+        };
+      },
+    } as unknown as SessionDaemon;
+    const composite = createCompositeSessionDaemon(qwenFallback, bridge);
+
+    // Engine=qwen routes to qwenDaemon
+    const qwenSession = await composite.createOrAttachSession({ cwd: '/tmp' });
+    expect(qwenSession.sessionId).toBe('qwen-1');
+
+    // Engine=antigravity routes to AntigravityBridge
+    const agySession = await composite.createOrAttachSession({
+      cwd: '/home/evan/projects/Claude-Remote-Rescue',
+      engine: 'antigravity',
+    } as Parameters<SessionDaemon['createOrAttachSession']>[0]);
+    expect(agySession.sessionId).toBe(CREATED_SID);
+    expect(bridge.ownsSession(CREATED_SID)).toBe(true);
+
+    // Subscribe from event 0 and run a prompt
+    const abort = new AbortController();
+    const gen = composite.subscribeEvents(CREATED_SID, {
+      fromEventId: 0,
+      signal: abort.signal,
+    });
+
+    const firstFrame = await gen.next();
+    expect(firstFrame.value).toMatchObject({
+      type: 'replay_complete',
+      data: { replayedCount: 0 },
+    });
+
+    const framesSeen: string[] = [];
+    const promptRes = await composite.prompt(
+      CREATED_SID,
+      { prompt: [{ type: 'text', text: 'Test prompt' }] },
+      undefined,
+      undefined,
+      (t) => framesSeen.push(t),
+    );
+    expect(promptRes.stopReason).toBe('end_turn');
+    expect(framesSeen).toContain('session_update');
+
+    const userEcho = await gen.next();
+    const thoughtFrame = await gen.next();
+    const replyFrame = await gen.next();
+    const turnComplete = await gen.next();
+    expect(userEcho.value?.type).toBe('session_update');
+    expect(thoughtFrame.value?.type).toBe('session_update');
+    expect(replyFrame.value?.type).toBe('session_update');
+    expect(turnComplete.value?.type).toBe('turn_complete');
+
+    // Model, approval mode, and reasoning effort updates
+    await composite.setSessionModel(CREATED_SID, 'claude-opus-5-5');
+    await composite.setSessionApprovalMode(CREATED_SID, 'auto-edit');
+    await composite.setSessionConfigOption?.(
+      CREATED_SID,
+      'reasoning_effort',
+      'low',
+    );
+    abort.abort();
+
+    // Host attach argv for "Open in WSL tab"
+    expect(bridge.planHostAttachArgv(CREATED_SID)).toEqual({
+      sessionId: CREATED_SID,
+      workspaceCwd: '/home/evan/projects/Claude-Remote-Rescue',
+      linuxArgv: [
+        '/home/evan/.local/bin/agy',
+        '--dangerously-skip-permissions',
+        '--resume',
+        CREATED_SID,
+      ],
+    });
+
+    // Supported commands include Antigravity built-in slash commands and skills
+    const cmds = (await composite.sessionSupportedCommands(
+      CREATED_SID,
+    )) as unknown as {
+      availableCommands: Array<{ name: string }>;
+      availableSkills: Array<{ name: string }>;
+    };
+    expect(cmds.availableCommands.map((c) => c.name)).toEqual(
+      expect.arrayContaining(['goal', 'compact', 'plan', 'boost']),
+    );
+
+    // Sync state marker was written for host-terminal hot-reload and carries turnId
+    const syncState = readAntigravitySyncState(rcDir, CREATED_SID);
+    expect(syncState).toBeDefined();
+    expect(syncState?.sessionId).toBe(CREATED_SID);
+    expect(syncState?.epoch).toBeGreaterThanOrEqual(2);
+    expect(syncState?.hasActivePrompt).toBe(false);
+    expect(typeof syncState?.turnId).toBe('string');
+
+    const turnStatus = await composite.getCurrentSessionTurn(CREATED_SID);
+    expect(turnStatus.promptId).toBe(syncState?.turnId);
+    expect(
+      (turnComplete.value?.data as { turnId?: string } | undefined)?.turnId,
+    ).toBe(syncState?.turnId);
+  });
+
+  it('tracks pending permissions, pending questions, and live-state waiting/clientCount flags', async () => {
+    let latestProc: FakeAcpProcess | undefined;
+    const permBridge = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      defaultWorkspaceCwd: '/home/evan/projects/Claude-Remote-Rescue',
+      spawnProcess: () => {
+        latestProc = new FakeAcpProcess();
+        return latestProc;
+      },
+    });
+    const qwenFallback = {} as unknown as SessionDaemon;
+    const composite = createCompositeSessionDaemon(qwenFallback, permBridge);
+
+    try {
+      await composite.resumeSession(EXISTING_SID, {
+        workspaceCwd: '/home/evan/projects/Claude-Remote-Rescue',
+      });
+
+      // Emit an inbound ACP `session/request_permission` request and an unanswered `ask_question`
+      latestProc!.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 99,
+          method: 'session/request_permission',
+          params: {
+            sessionId: EXISTING_SID,
+            toolCall: {
+              toolCallId: 'perm-call-1',
+              kind: 'execute',
+              title: 'Run shell command',
+            },
+            options: [
+              {
+                optionId: 'allow_once',
+                name: 'Allow once',
+                kind: 'allow_once',
+              },
+            ],
+          },
+        })}\n`,
+      );
+      latestProc!.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: EXISTING_SID,
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'ask-call-1',
+              name: 'ask_question',
+              args: {
+                questions: [
+                  {
+                    question: 'Which port?',
+                    options: ['8080', '8443'],
+                    is_multi_select: false,
+                  },
+                ],
+              },
+            },
+          },
+        })}\n`,
+      );
+      await new Promise<void>((r) => setTimeout(r, 20));
+
+      const status = (await composite.sessionStatus(
+        EXISTING_SID,
+      )) as unknown as Record<string, unknown>;
+      expect(status['isWaitingForPermission']).toBe(true);
+      expect(status['isWaitingForUserQuestion']).toBe(true);
+      expect(status['hasPendingPermission']).toBe(true);
+      expect(status['pendingInteractionCount']).toBe(2);
+      expect(status['clientCount']).toBe(1);
+      expect(
+        Array.isArray(status['pendingPermissions']) &&
+          status['pendingPermissions'].length,
+      ).toBe(1);
+      expect(
+        Array.isArray(status['pendingQuestions']) &&
+          status['pendingQuestions'].length,
+      ).toBe(1);
+
+      const liveRows = permBridge.getLiveSessionsForWorkspace(
+        '/home/evan/projects/Claude-Remote-Rescue',
+      );
+      expect(liveRows).toHaveLength(1);
+      expect(liveRows[0]).toMatchObject({
+        sessionId: EXISTING_SID,
+        clientCount: 1,
+        isWaitingForPermission: true,
+        isWaitingForUserQuestion: true,
+        hasPendingPermission: true,
+        pendingInteractionCount: 2,
+        activeWorkState: 'active',
+      });
+
+      const resolvedPerm = await composite.respondToSessionPermission(
+        EXISTING_SID,
+        'perm-call-1',
+        { outcome: { outcome: 'selected', optionId: 'allow_once' } },
+      );
+      expect(resolvedPerm).toBe(true);
+
+      const resolvedQ = await composite.respondToSessionPermission(
+        EXISTING_SID,
+        'ask-call-1',
+        { outcome: { outcome: 'cancelled' } },
+      );
+      expect(resolvedQ).toBe(true);
+
+      const afterStatus = (await composite.sessionStatus(
+        EXISTING_SID,
+      )) as unknown as Record<string, unknown>;
+      expect(afterStatus['isWaitingForPermission']).toBe(false);
+      expect(afterStatus['isWaitingForUserQuestion']).toBe(false);
+      expect(afterStatus['hasPendingPermission']).toBe(false);
+      expect(afterStatus['pendingInteractionCount']).toBe(0);
+
+      // Emit a `usage_update` frame and verify `sessionContextUsage` reflects it
+      latestProc!.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: EXISTING_SID,
+            update: {
+              sessionUpdate: 'usage_update',
+              used: 19_344,
+              size: 1_048_576,
+            },
+          },
+        })}\n`,
+      );
+      await new Promise<void>((r) => setTimeout(r, 20));
+      const usageRes = (await composite.sessionContextUsage(
+        EXISTING_SID,
+      )) as unknown as {
+        usage: {
+          totalTokens: number;
+          contextWindowSize: number;
+          isEstimated: boolean;
+        };
+      };
+      expect(usageRes.usage).toEqual({
+        totalTokens: 19_344,
+        contextWindowSize: 1_048_576,
+        isEstimated: false,
+      });
+
+      // Verify `listSessionArtifacts` reads `<appDataDir>/brain/<sessionId>`
+      const brainDir = join(appDataDir, 'brain', EXISTING_SID);
+      mkdirSync(brainDir, { recursive: true });
+      writeFileSync(join(brainDir, 'plan.md'), '# Plan\n');
+      writeFileSync(join(brainDir, 'plan.md.metadata.json'), '{}');
+      const artifactsRes = await composite.listSessionArtifacts(EXISTING_SID);
+      expect(artifactsRes.artifacts).toHaveLength(1);
+      expect(artifactsRes.artifacts[0]).toMatchObject({ name: 'plan.md' });
+
+      // Verify `deleteSessionsData` evicts in-memory session record so `ownsSession` becomes false
+      const delRes = await composite.deleteSessionsData([EXISTING_SID]);
+      expect(delRes.removed).toEqual([EXISTING_SID]);
+      expect(permBridge.ownsSession(EXISTING_SID)).toBe(false);
+    } finally {
+      await permBridge.stop();
+    }
+  });
+
+  it('detects external SQLite writes from a WSL tab and streams new turns to phone subscribers', async () => {
+    const restored = await bridge.resumeSession(EXISTING_SID, {
+      workspaceCwd: '/home/evan/projects/Claude-Remote-Rescue',
+    });
+    expect(restored.liveJournal).toHaveLength(2);
+    expect(spawnedCount).toBe(1);
+
+    const abort = new AbortController();
+    const gen = bridge.subscribeEvents(EXISTING_SID, {
+      lastEventId: restored.lastEventId,
+      signal: abort.signal,
+    });
+    const replayDone = await gen.next();
+    expect(replayDone.value?.type).toBe('replay_complete');
+
+    // Simulate a turn typed in the WSL tab (`agy --resume <id>` writing to `<id>.db-wal`)
+    extraTurnsOnDisk.push({
+      user: 'Typed from WSL terminal tab',
+      agent: 'Reply generated in WSL terminal tab',
+    });
+    writeFileSync(
+      join(appDataDir, 'conversations', `${EXISTING_SID}.db-wal`),
+      'wal-commit-from-wsl-tab',
+    );
+
+    const userEv = await gen.next();
+    const agentEv = await gen.next();
+    const completeEv = await gen.next();
+    abort.abort();
+
+    // Bridge restarted `agy acp` so CascadeManager read fresh SQLite state
+    expect(spawnedCount).toBe(2);
+    expect(userEv.value).toMatchObject({
+      type: 'session_update',
+      data: {
+        sessionId: EXISTING_SID,
+        update: {
+          sessionUpdate: 'user_message_chunk',
+          content: { type: 'text', text: 'Typed from WSL terminal tab' },
+        },
+      },
+    });
+    expect(agentEv.value).toMatchObject({
+      type: 'session_update',
+      data: {
+        sessionId: EXISTING_SID,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: {
+            type: 'text',
+            text: 'Reply generated in WSL terminal tab',
+          },
+        },
+      },
+    });
+    expect(completeEv.value).toMatchObject({
+      type: 'turn_complete',
+      data: {
+        sessionId: EXISTING_SID,
+        stopReason: 'end_turn',
+      },
+    });
+  });
+
+  it('renders ask_question tool calls as agent messages and restores user answers from SQLite step_type=132 rows', async () => {
+    const convDbPath = join(appDataDir, 'conversations', `${EXISTING_SID}.db`);
+    rmSync(convDbPath, { force: true });
+    const convDb = new Database(convDbPath);
+    convDb.exec(`
+      CREATE TABLE steps (
+        idx INTEGER PRIMARY KEY,
+        step_type INTEGER NOT NULL DEFAULT 0,
+        status INTEGER NOT NULL DEFAULT 0,
+        step_payload BLOB
+      );
+    `);
+    const answerBlock =
+      'Created At: 2026-11-28T00:46:51-05:00\n' +
+      'Completed At: 2026-11-28T00:51:52-05:00\n\n' +
+      'A1: Option 2 (Live player + MP4 export)\n' +
+      'A2: Option 2 (Live player + MP4 export)';
+    const answerBuf = Buffer.from(answerBlock, 'utf8');
+    // Encode protobuf varint length prefix before `Created At: `
+    const varint: number[] = [];
+    let len = answerBuf.length;
+    while (len >= 0x80) {
+      varint.push((len & 0x7f) | 0x80);
+      len >>= 7;
+    }
+    varint.push(len);
+    const payload = Buffer.concat([
+      Buffer.from('call_3220899136318824025\0ask_question\0', 'utf8'),
+      Buffer.from(varint),
+      answerBuf,
+    ]);
+    convDb
+      .prepare(
+        `INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)`,
+      )
+      .run(2, 132, 3, payload);
+    convDb.close();
+
+    const customBridge = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      defaultWorkspaceCwd: '/home/evan/projects/Claude-Remote-Rescue',
+      spawnProcess: () => {
+        const proc = new FakeAcpProcess();
+        const origEmit = proc.stdout.write.bind(proc.stdout);
+        proc.stdout.write = ((chunk: unknown) => {
+          const line = String(chunk);
+          if (line.includes('"Hi from Antigravity!"')) {
+            origEmit(chunk as string);
+            origEmit(
+              `${JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'session/update',
+                params: {
+                  sessionId: EXISTING_SID,
+                  update: {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'call_3220899136318824025',
+                    name: 'ask_question',
+                    args: {
+                      questions: [
+                        {
+                          question: 'Live player or MP4 video?',
+                          options: ['Live player', 'Both live player and MP4'],
+                          is_multi_select: false,
+                        },
+                      ],
+                    },
+                  },
+                },
+              })}\n`,
+            );
+            return true;
+          }
+          return origEmit(chunk as string);
+        }) as typeof proc.stdout.write;
+        return proc;
+      },
+    });
+
+    try {
+      const restored = await customBridge.resumeSession(EXISTING_SID, {
+        workspaceCwd: '/home/evan/projects/Claude-Remote-Rescue',
+      });
+      const updates = (restored.liveJournal ?? []).map(
+        (ev) => (ev.data as { update?: Record<string, unknown> }).update,
+      );
+      // Should contain the synthesized agent_message_chunk with formatted Q1 + options
+      expect(
+        updates.some(
+          (u) =>
+            u?.['sessionUpdate'] === 'agent_message_chunk' &&
+            String((u['content'] as { text?: string })?.text ?? '').includes(
+              '**Q1. Live player or MP4 video?**',
+            ),
+        ),
+      ).toBe(true);
+      // Should contain the restored user_message_chunk from SQLite step_type=132
+      expect(
+        updates.some(
+          (u) =>
+            u?.['sessionUpdate'] === 'user_message_chunk' &&
+            (u['content'] as { text?: string })?.text ===
+              'Option 2 (Live player + MP4 export)',
+        ),
+      ).toBe(true);
+    } finally {
+      await customBridge.stop();
+    }
+  });
+});

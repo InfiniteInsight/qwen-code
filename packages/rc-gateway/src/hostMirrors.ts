@@ -76,7 +76,9 @@ export function readActiveSessionId(
 ): ActiveSessionReader {
   return async (pid) => {
     try {
-      const raw = (await readFile(hostTabSessionPath(rcDir, pid), 'utf8')).trim();
+      const raw = (
+        await readFile(hostTabSessionPath(rcDir, pid), 'utf8')
+      ).trim();
       if (raw.length > 0) return raw;
     } catch {
       // Fall through to the TUI session registry.
@@ -172,8 +174,14 @@ export function isLiveTerminalTarget(target: string | undefined): boolean {
  *   too common a flag to trust alone, so it only counts after an `attach`
  *   argument.
  */
+function isAgyBinary(arg: string | undefined): boolean {
+  if (!arg) return false;
+  return arg === 'agy' || arg.endsWith('/agy');
+}
+
 function attachesTo(argv: string[], sessionId: string): boolean {
   const attachAt = argv.indexOf(WRAPPER_SUBCOMMAND);
+  const agy = isAgyBinary(argv[0]) || isAgyBinary(argv[1]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === ATTACH_FLAG && argv[i + 1] === sessionId) return true;
@@ -181,6 +189,20 @@ function attachesTo(argv: string[], sessionId: string): boolean {
     if (attachAt !== -1 && i > attachAt) {
       if (a === WRAPPER_FLAG && argv[i + 1] === sessionId) return true;
       if (a === `${WRAPPER_FLAG}=${sessionId}`) return true;
+    }
+    if (agy) {
+      if (
+        (a === '--resume' || a === '--conversation' || a === '-r') &&
+        argv[i + 1] === sessionId
+      ) {
+        return true;
+      }
+      if (
+        a === `--resume=${sessionId}` ||
+        a === `--conversation=${sessionId}`
+      ) {
+        return true;
+      }
     }
   }
   return false;

@@ -273,6 +273,8 @@ export interface SpawnTuiDeps {
   killPollMs?: number;
   /** Where SIGTERM is heard while the TUI runs; the default is `process`. */
   signals?: SignalSource;
+  /** Abort to terminate the running TUI child so the caller can reload it in-place. */
+  reloadSignal?: AbortSignal;
 }
 
 /**
@@ -322,6 +324,7 @@ export function spawnTui(
       if (timer !== undefined) clearTimeout(timer);
       undo();
       signals.off('SIGTERM', onTerm);
+      deps.reloadSignal?.removeEventListener('abort', onReload);
       resolve(
         terminated && !result.error
           ? { status: null, signal: 'SIGTERM' }
@@ -370,7 +373,15 @@ export function spawnTui(
       terminated = true;
       end();
     };
+    const onReload = (): void => {
+      end();
+    };
     signals.on('SIGTERM', onTerm);
+    if (deps.reloadSignal?.aborted) {
+      queueMicrotask(onReload);
+    } else {
+      deps.reloadSignal?.addEventListener('abort', onReload, { once: true });
+    }
     child.on('error', (error) => finish({ status: null, signal: null, error }));
     child.on('close', (status, signal) => {
       childResult = { status, signal };

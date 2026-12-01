@@ -2405,8 +2405,7 @@ export class DaemonPool implements SessionDaemon {
         p.then(clear, clear);
         replacementPromise = p;
       } else {
-        let p: Promise<Entry> | undefined;
-        p = (async () => {
+        const run = async (): Promise<Entry> => {
           try {
             await oldEntry.stop({ force }).catch(() => {});
             const s = await promiseFrom(() => this.opts.spawn(key));
@@ -2420,11 +2419,12 @@ export class DaemonPool implements SessionDaemon {
             this.stopSuperseded(key);
             return entry;
           } finally {
-            if (p !== undefined && this.spawning.get(key) === p) {
+            if (this.spawning.get(key) === p) {
               this.spawning.delete(key);
             }
           }
-        })();
+        };
+        const p = run();
         this.spawning.set(key, p);
         replacementPromise = p;
       }
@@ -2436,8 +2436,7 @@ export class DaemonPool implements SessionDaemon {
         if (!this.ownerOf.has(sessionId) && state === 'idle') {
           await this.resumeSession(sessionId, { workspaceCwd: key });
         }
-        const recovered =
-          this.ownerOf.has(sessionId) || state === 'recovered';
+        const recovered = this.ownerOf.has(sessionId) || state === 'recovered';
         return {
           sessionId,
           restarted: true,
@@ -4167,10 +4166,15 @@ export class DaemonPool implements SessionDaemon {
     const res = await this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
       client.archiveSessionsData(sessionIds, clientId),
     );
+    const archived = (res as { archived?: unknown } | null)?.archived;
+    const alreadyArchived = (res as { alreadyArchived?: unknown } | null)
+      ?.alreadyArchived;
     const removed = (res as { removed?: unknown } | null)?.removed;
-    if (Array.isArray(removed)) {
-      for (const id of removed) {
-        if (typeof id === 'string') this.removeSession(id);
+    for (const list of [archived, alreadyArchived, removed]) {
+      if (Array.isArray(list)) {
+        for (const id of list) {
+          if (typeof id === 'string') this.removeSession(id);
+        }
       }
     }
     return res;

@@ -241,6 +241,18 @@ describe('spawnTui', () => {
     await spawnTui('true', [], {}, guard);
     expect(undone).toBe(1);
   });
+
+  it('SIGTERMs the child when reloadSignal aborts', async () => {
+    const { guard } = guardGoneOnDemand();
+    const reloadController = new AbortController();
+    const run = spawnTui('sleep', ['5'], {}, guard, {
+      killGraceMs: 5_000,
+      reloadSignal: reloadController.signal,
+    });
+    setTimeout(() => reloadController.abort(), 50);
+    const r = await run;
+    expect(r.signal).toBe('SIGTERM');
+  });
 });
 
 describe('listDescendants and isRunning', () => {
