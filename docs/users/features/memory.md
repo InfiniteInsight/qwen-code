@@ -98,6 +98,8 @@ Everything saved is plain markdown — you can open, edit, or delete any file at
 
 `MEMORY.md` is a compact index, rather than the full memory store. Its generated body and the portion loaded into prompts share a limit of 200 lines and 25,000 UTF-16 code units; truncation notices are added separately. Line endings are normalized before prompt budgeting. Under size pressure, complete ordinary entries (up to 150 code units) get space before longer entries, and retained entries keep their original order. An entry that cannot fit is skipped whole, so its Markdown link is never cut in the middle. Keep detail in the linked topic files.
 
+A link entry costs 45-140 code units before any description, and only the description after the em dash separator can be trimmed. So the character budget, not your prose, decides how many topic files a store can index: a store whose link targets alone exceed the limit cannot be fixed by shortening descriptions. Raise the budget for one install with `QWEN_MEMORY_INDEX_MAX_LINES` and `QWEN_MEMORY_INDEX_MAX_CHARS`, which have to be in the environment before Qwen Code starts (for example `export QWEN_MEMORY_INDEX_MAX_CHARS=40000`). A `.env` file is read later than these values, so an entry there may not apply. Both accept the default up to their ceiling, and the index is injected into every prompt, so a larger budget means a larger prompt.
+
 #### Pinned memory
 
 Put hand-curated documents that automatic memory maintenance should preserve
