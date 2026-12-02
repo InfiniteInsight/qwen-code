@@ -640,3 +640,68 @@ describe('readClaudeTranscriptEvents', () => {
     });
   });
 });
+
+describe('Claude metadata cache and single-flight scan (#293)', () => {
+  it('coalesces parallel workspace scans and invalidates on rename/archive/unarchive/delete', async () => {
+    const base = await store();
+    await transcript(
+      base,
+      '-home-evan-a',
+      ID_A,
+      conversation({ cwd: '/home/evan/a', titles: ['Initial A'] }),
+    );
+    await transcript(
+      base,
+      '-home-evan-b',
+      ID_B,
+      conversation({ cwd: '/home/evan/b', titles: ['Initial B'] }),
+    );
+
+    const [rowsA, rowsB, rowsAll] = await Promise.all([
+      listClaudeSessions({ homeDir: base, workspaces: ['/home/evan/a'] }),
+      listClaudeSessions({ homeDir: base, workspaces: ['/home/evan/b'] }),
+      listClaudeSessions({ homeDir: base, includeAllWorkspaces: true }),
+    ]);
+    expect(rowsA.map((r) => r.sessionId)).toEqual([ID_A]);
+    expect(rowsB.map((r) => r.sessionId)).toEqual([ID_B]);
+    expect(rowsAll).toHaveLength(2);
+
+    // Rename updates size/mtime and invalidates metadata cache immediately.
+    expect(renameClaudeSessionOnDisk(ID_A, 'Renamed A', base)).toBe(true);
+    expect(findClaudeSession(ID_A, base)?.title).toBe('Renamed A');
+    const afterRename = await listClaudeSessions({
+      homeDir: base,
+      workspaces: ['/home/evan/a'],
+    });
+    expect(afterRename[0]?.title).toBe('Renamed A');
+
+    // Archive + unarchive + delete keep active/archived listings consistent.
+    expect(archiveClaudeSessionOnDisk(ID_A, base)).toBe('archived');
+    expect(
+      await listClaudeSessions({ homeDir: base, workspaces: ['/home/evan/a'] }),
+    ).toEqual([]);
+    const archivedRows = await listClaudeSessions({
+      homeDir: base,
+      archiveState: 'archived',
+      workspaces: ['/home/evan/a'],
+    });
+    expect(archivedRows.map((r) => r.sessionId)).toEqual([ID_A]);
+    expect(archivedRows[0]?.title).toBe('Renamed A');
+
+    expect(unarchiveClaudeSessionOnDisk(ID_A, base)).toBe('unarchived');
+    expect(
+      (
+        await listClaudeSessions({
+          homeDir: base,
+          workspaces: ['/home/evan/a'],
+        })
+      ).map((r) => r.sessionId),
+    ).toEqual([ID_A]);
+
+    expect(deleteClaudeSessionOnDisk(ID_A, base)).toBe(true);
+    expect(findClaudeSession(ID_A, base)).toBeUndefined();
+    expect(
+      await listClaudeSessions({ homeDir: base, workspaces: ['/home/evan/a'] }),
+    ).toEqual([]);
+  });
+});

@@ -5,7 +5,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type {
   DaemonEvent,
@@ -32,6 +32,7 @@ import { UnknownSessionError } from '../daemonPool.js';
 import {
   defaultClaudeHomeDir,
   findClaudeSession,
+  findClaudeSessionLocation,
   isClaudeSessionLive,
   isClaudeSessionOnDisk,
   listClaudeLiveSessions,
@@ -58,6 +59,9 @@ export function resolveDefaultClaudeBin(): string {
 
 interface ClaudeSessionCache {
   sessionId: string;
+  path?: string;
+  mtimeMs?: number;
+  size?: number;
   workspaceCwd: string;
   title?: string;
   model?: string;
@@ -66,6 +70,8 @@ interface ClaudeSessionCache {
   events: DaemonEvent[];
   hasMore: boolean;
 }
+
+const CLAUDE_BRIDGE_CACHE_MAX = 32;
 
 /**
  * Read-only Claude Code session adapter for `#288` (discovery, transcript
@@ -88,7 +94,11 @@ export class ClaudeBridge {
   }
 
   ownsSession(sessionId: string): boolean {
-    if (this.cache.has(sessionId)) return true;
+    if (this.cache.has(sessionId)) {
+      if (isClaudeSessionOnDisk(sessionId, this.homeDir)) return true;
+      this.cache.delete(sessionId);
+      return false;
+    }
     return isClaudeSessionOnDisk(sessionId, this.homeDir);
   }
 
@@ -130,15 +140,42 @@ export class ClaudeBridge {
     sessionId: string,
     fallbackCwd?: string,
   ): ClaudeSessionCache {
+    const loc = findClaudeSessionLocation(sessionId, this.homeDir);
+    if (!loc) {
+      this.cache.delete(sessionId);
+      throw new UnknownSessionError(sessionId);
+    }
+    let st;
+    try {
+      st = statSync(loc.path);
+    } catch {
+      this.cache.delete(sessionId);
+      throw new UnknownSessionError(sessionId);
+    }
+    const existing = this.cache.get(sessionId);
+    if (
+      existing &&
+      existing.path === loc.path &&
+      existing.mtimeMs === st.mtimeMs &&
+      existing.size === st.size
+    ) {
+      this.cache.delete(sessionId);
+      this.cache.set(sessionId, existing);
+      return existing;
+    }
+
     const parsed = readClaudeTranscriptEvents(sessionId, this.homeDir, {
       fallbackCwd: fallbackCwd ?? this.defaultWorkspaceCwd,
     });
     if (!parsed) {
+      this.cache.delete(sessionId);
       throw new UnknownSessionError(sessionId);
     }
-    const existing = this.cache.get(sessionId);
     const entry: ClaudeSessionCache = {
       sessionId,
+      path: parsed.path ?? loc.path,
+      mtimeMs: parsed.mtimeMs ?? st.mtimeMs,
+      size: parsed.size ?? st.size,
       workspaceCwd: resolve(
         parsed.cwd ?? fallbackCwd ?? this.defaultWorkspaceCwd,
       ),
@@ -149,7 +186,13 @@ export class ClaudeBridge {
       events: parsed.events,
       hasMore: parsed.hasMore,
     };
+    this.cache.delete(sessionId);
     this.cache.set(sessionId, entry);
+    while (this.cache.size > CLAUDE_BRIDGE_CACHE_MAX) {
+      const oldest = this.cache.keys().next();
+      if (oldest.done) break;
+      this.cache.delete(oldest.value);
+    }
     return entry;
   }
 
@@ -270,7 +313,16 @@ export class ClaudeBridge {
   }
 
   async sessionStatus(sessionId: string): Promise<DaemonSessionSummary> {
-    const entry = this.hydrateFromDisk(sessionId);
+    const meta = findClaudeSession(
+      sessionId,
+      this.homeDir,
+      this.defaultWorkspaceCwd,
+    );
+    if (!meta) {
+      this.cache.delete(sessionId);
+      throw new UnknownSessionError(sessionId);
+    }
+    const workspaceCwd = resolve(meta.cwd ?? this.defaultWorkspaceCwd);
     const live = isClaudeSessionLive(sessionId, this.homeDir);
     const liveRow = live
       ? listClaudeLiveSessions(this.homeDir).find(
@@ -279,11 +331,11 @@ export class ClaudeBridge {
       : undefined;
     const isBusy = liveRow?.status === 'busy';
     return {
-      sessionId: entry.sessionId,
-      workspaceCwd: entry.workspaceCwd,
-      cwd: entry.workspaceCwd,
-      displayName: entry.title ?? null,
-      updatedAt: entry.updatedAt,
+      sessionId: meta.sessionId,
+      workspaceCwd,
+      cwd: workspaceCwd,
+      displayName: meta.title ?? null,
+      updatedAt: meta.updatedAt,
       clientCount: live ? 1 : 0,
       hasActivePrompt: isBusy,
       activeWorkState: isBusy ? 'active' : 'idle',
@@ -301,7 +353,9 @@ export class ClaudeBridge {
   async getCurrentSessionTurn(
     sessionId: string,
   ): Promise<DaemonSessionTurnStatus> {
-    this.hydrateFromDisk(sessionId);
+    if (!this.ownsSession(sessionId)) {
+      throw new UnknownSessionError(sessionId);
+    }
     return {
       sessionId,
       state: 'idle',
