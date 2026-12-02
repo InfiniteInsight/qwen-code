@@ -10,27 +10,11 @@ import type { ForkRecord } from './forkTranscript.js';
 import { isValidSessionId } from './chatsPath.js';
 import { parentOf, spawnedByOf } from './lineage.js';
 
-/** Supported conversation engines in rc-gateway. */
-export const CONVERSATION_ENGINES = ['qwen', 'antigravity', 'claude'] as const;
-
-export type ConversationEngine = (typeof CONVERSATION_ENGINES)[number];
-
-export function isConversationEngine(v: unknown): v is ConversationEngine {
-  return (
-    typeof v === 'string' &&
-    (CONVERSATION_ENGINES as readonly string[]).includes(v)
-  );
-}
-
-export function normalizeConversationEngine(v: unknown): ConversationEngine {
-  return isConversationEngine(v) ? v : 'qwen';
-}
-
 /** One node in a flat workspace session listing. */
 export interface SessionListItem {
   sessionId: string;
-  /** Conversation engine ('qwen' by default when omitted; 'antigravity' or 'claude' for external CLI conversations). */
-  engine?: ConversationEngine;
+  /** Conversation engine ('qwen' by default when omitted; 'antigravity' for Antigravity CLI conversations). */
+  engine?: 'qwen' | 'antigravity';
   /** Workspace directory for this conversation when known per-row. */
   cwd?: string;
   /** The fork parent, when this session is a fork. Omitted for a root. */
