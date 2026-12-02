@@ -324,11 +324,23 @@ async function readAutoMemoryMetadata(
   }
 }
 
+/**
+ * Rebuild the project MEMORY.md index.
+ *
+ * The scan is uncapped. `MAX_SCANNED_MEMORY_FILES` would slice the corpus by
+ * count before the budget ever saw it, so a store past that count silently
+ * lost its oldest entries: the index advertised a complete catalog while the
+ * files stayed unreachable. Size is the budget's job (`MAX_INDEX_LINES`,
+ * `MAX_INDEX_CHARS`), and `assembleIndex` writes a truncation warning when
+ * either trips, so a truncated index says so instead of looking complete.
+ * Recall, search and forget already enumerate the corpus uncapped; an index
+ * capped lower than they are hides entries those paths can still surface.
+ */
 export async function rebuildManagedAutoMemoryIndex(
   projectRoot: string,
 ): Promise<string> {
   const [docs, metadata] = await Promise.all([
-    scanAutoMemoryTopicDocuments(projectRoot),
+    scanAutoMemoryTopicDocuments(projectRoot, { uncapped: true }),
     readAutoMemoryMetadata(projectRoot),
   ]);
   const content = buildManagedAutoMemoryIndex(docs, metadata);
@@ -356,12 +368,13 @@ export async function rebuildAutoMemoryIndexAtRoot(
 
 /**
  * Rebuild the MEMORY.md index for the user-level (cross-project) memory dir.
- * Mirrors {@link rebuildManagedAutoMemoryIndex} but uses the global root
- * and skips metadata (user memory has no per-project state file).
+ * Mirrors {@link rebuildManagedAutoMemoryIndex} (including the uncapped scan,
+ * see its comment) but uses the global root and skips metadata (user memory has
+ * no per-project state file).
  */
 export async function rebuildUserAutoMemoryIndex(): Promise<string> {
   if (!existsSync(getUserAutoMemoryRoot())) return '';
-  const docs = await scanUserAutoMemoryTopicDocuments();
+  const docs = await scanUserAutoMemoryTopicDocuments({ uncapped: true });
   const content = buildManagedAutoMemoryIndex(docs);
   await atomicWriteFile(getUserAutoMemoryIndexPath(), content, {
     encoding: 'utf-8',
@@ -434,7 +447,9 @@ export async function rebuildTeamAutoMemoryIndex(
         `may be redirecting it.`,
     );
   }
-  const docs = await scanTeamAutoMemoryTopicDocuments(projectRoot);
+  const docs = await scanTeamAutoMemoryTopicDocuments(projectRoot, {
+    uncapped: true,
+  });
   // Code-unit comparison, NOT localeCompare: the index is committed and pushed,
   // so its ordering must be byte-identical across machines/locales — otherwise
   // two collaborators churn MEMORY.md back and forth and the ff-only sync wedges.
