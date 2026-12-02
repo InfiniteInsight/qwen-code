@@ -128,7 +128,6 @@ import {
   AntigravityBridge,
   createCompositeSessionDaemon,
 } from './antigravity/antigravityBridge.js';
-import { ClaudeBridge } from './claude/claudeBridge.js';
 import { installUnhandledRejectionGuard } from './processGuard.js';
 import { pruneStaleBridges, HEARTBEAT_INTERVAL_SEC } from './routes/bridges.js';
 import { startBridge, type StartedBridge } from './bridges/start.js';
@@ -1321,13 +1320,9 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     const antigravityBridge = new AntigravityBridge({
       defaultWorkspaceCwd,
     });
-    const claudeBridge = new ClaudeBridge({
-      defaultWorkspaceCwd,
-    });
     const compositeDaemon = createCompositeSessionDaemon(
       daemonPool,
       antigravityBridge,
-      claudeBridge,
     );
 
     const {
@@ -1343,7 +1338,6 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     } = createGatewayApp({
       daemon: compositeDaemon,
       antigravity: antigravityBridge,
-      claude: claudeBridge,
       store,
       pairing,
       terminalRequests,

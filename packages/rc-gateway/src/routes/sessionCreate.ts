@@ -7,7 +7,6 @@
 import type { RequestHandler } from 'express';
 import { stat } from 'node:fs/promises';
 import { WorkspacePoolFullError, type SessionDaemon } from '../daemonPool.js';
-import { isConversationEngine } from '../sessions/sessionList.js';
 import type { AuditRecorder } from '../auditLog.js';
 import {
   daemonUnavailableBody,
@@ -71,14 +70,23 @@ export function createSessionCreateRoute(
         ? body.cwd
         : undefined;
     const sessionScope = body.scope === 'thread' ? 'thread' : 'single';
-    if (body.engine !== undefined && !isConversationEngine(body.engine)) {
+    if (
+      body.engine !== undefined &&
+      body.engine !== 'qwen' &&
+      body.engine !== 'antigravity'
+    ) {
       res.status(400).json({
-        error: "engine must be 'qwen', 'antigravity', or 'claude'",
+        error: "engine must be 'qwen' or 'antigravity'",
         code: 'invalid_engine',
       });
       return;
     }
-    const engine = isConversationEngine(body.engine) ? body.engine : undefined;
+    const engine =
+      body.engine === 'antigravity'
+        ? ('antigravity' as const)
+        : body.engine === 'qwen'
+          ? ('qwen' as const)
+          : undefined;
     const actorTokenId = req.rcClient?.id;
 
     // Validate a non-empty cwd BEFORE any daemon call: it must name an

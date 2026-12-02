@@ -344,13 +344,10 @@ import {
 import { createSessionHooksReadRoute } from './routes/sessionHooks.js';
 import type { AntigravityBridge } from './antigravity/antigravityBridge.js';
 import { listAntigravitySessions } from './antigravity/antigravitySessions.js';
-import type { ClaudeBridge } from './claude/claudeBridge.js';
-import { listClaudeSessions } from './claude/claudeSessions.js';
 
 export interface GatewayDeps {
   daemon: SessionDaemon;
   antigravity?: AntigravityBridge;
-  claude?: ClaudeBridge;
   store: TokenStore;
   pairing: PairingService;
   /**
@@ -2074,33 +2071,19 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
           RECENT_WORKSPACES_CAP,
         );
       },
-      deps.antigravity || deps.claude
+      deps.antigravity
         ? async (req, primaryCwd, archived) => {
             const includeAll =
               req.query['includeAntigravity'] === 'all' ||
               typeof req.query.cwd !== 'string' ||
               req.query.cwd.length === 0;
-            const [agyRows, claudeRows] = await Promise.all([
-              deps.antigravity
-                ? listAntigravitySessions({
-                    appDataDir: deps.antigravity.appDataDir,
-                    workspaces: [primaryCwd],
-                    includeAllWorkspaces: includeAll,
-                    archiveState: archived ? 'archived' : 'active',
-                    fallbackCwd: primaryCwd,
-                  })
-                : Promise.resolve([]),
-              deps.claude
-                ? listClaudeSessions({
-                    homeDir: deps.claude.homeDir,
-                    workspaces: [primaryCwd],
-                    includeAllWorkspaces: includeAll,
-                    archiveState: archived ? 'archived' : 'active',
-                    fallbackCwd: primaryCwd,
-                  })
-                : Promise.resolve([]),
-            ]);
-            return [...agyRows, ...claudeRows];
+            return listAntigravitySessions({
+              appDataDir: deps.antigravity!.appDataDir,
+              workspaces: [primaryCwd],
+              includeAllWorkspaces: includeAll,
+              archiveState: archived ? 'archived' : 'active',
+              fallbackCwd: primaryCwd,
+            });
           }
         : undefined,
     ),

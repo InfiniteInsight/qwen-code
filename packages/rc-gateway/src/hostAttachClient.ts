@@ -29,7 +29,6 @@ import type { SpawnSyncOptions, SpawnSyncReturns } from 'node:child_process';
 import { constants as osConstants } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { readAntigravitySyncState } from './antigravity/antigravityBridge.js';
-import { readClaudeSyncState } from './claude/claudeBridge.js';
 import { writeFileAtomic } from './atomicWrite.js';
 import { HOST_TAB_SESSIONS_DIR, hostTabSessionPath } from './hostMirrors.js';
 import { hostTabEndsDir, isValidTabId } from './hostTabs.js';
@@ -661,44 +660,27 @@ export async function runHostAttach(deps: HostAttachRunDeps): Promise<number> {
       options: SpawnSyncOptions,
       reloadSignal?: AbortSignal,
     ) => spawnTui(command, args, options, guard, { reloadSignal }));
-  const externalSyncEngineForArgv = (
-    linuxArgv: string[],
-  ): 'antigravity' | 'claude' | null => {
-    const cmd = basename(linuxArgv[0] ?? '');
-    if (!linuxArgv.includes('--resume')) return null;
-    if (cmd === 'agy') return 'antigravity';
-    if (cmd === 'claude') return 'claude';
-    return null;
-  };
-  const readExternalSyncState = (
-    engine: 'antigravity' | 'claude' | null,
-    activeSid: string | undefined,
-  ) => {
-    if (!activeSid) return null;
-    if (engine === 'antigravity') {
-      return readAntigravitySyncState(deps.rcDir, activeSid);
-    }
-    if (engine === 'claude') {
-      return readClaudeSyncState(deps.rcDir, activeSid);
-    }
-    return null;
+  const isAntigravityArgv = (linuxArgv: string[]): boolean => {
+    const cmd = linuxArgv[0] ?? '';
+    return basename(cmd) === 'agy' && linuxArgv.includes('--resume');
   };
   const agySyncPollMs = deps.agySyncPollMs ?? 750;
   const agySyncQuietMs = deps.agySyncQuietMs ?? 500;
   const nowFn = deps.now ?? Date.now;
   const runTui = async (linuxArgv: string[], cwd: string): Promise<number> => {
     const [command, ...rest] = linuxArgv;
-    const syncEngine = externalSyncEngineForArgv(linuxArgv);
+    const isAgy = isAntigravityArgv(linuxArgv);
     for (;;) {
       const activeSid = await readCurrentSessionId();
-      const lastSeenEpoch =
-        readExternalSyncState(syncEngine, activeSid)?.epoch ?? 0;
+      const lastSeenEpoch = isAgy
+        ? (readAntigravitySyncState(deps.rcDir, activeSid)?.epoch ?? 0)
+        : 0;
       let reloadedForSync = false;
       const reloadController = new AbortController();
-      const pollTimer = syncEngine
+      const pollTimer = isAgy
         ? setInterval(() => {
             if (reloadedForSync) return;
-            const sync = readExternalSyncState(syncEngine, activeSid);
+            const sync = readAntigravitySyncState(deps.rcDir, activeSid);
             if (!sync || sync.epoch <= lastSeenEpoch) return;
             if (
               !sync.hasActivePrompt &&
@@ -725,7 +707,7 @@ export async function runHostAttach(deps: HostAttachRunDeps): Promise<number> {
               QWEN_RC_TAB_SESSION_FILE: sessionFilePath,
             },
           },
-          syncEngine ? reloadController.signal : undefined,
+          isAgy ? reloadController.signal : undefined,
         );
       } finally {
         if (pollTimer !== undefined) clearInterval(pollTimer);

@@ -2840,12 +2840,6 @@
         border-color: #a371f7;
         color: #e2c5ff;
       }
-      #list-engines .eng-chip[data-engine='claude'][aria-pressed='true'],
-      #new-session-engines .eng-pick[data-engine='claude'][aria-pressed='true'] {
-        background: rgba(217, 119, 87, 0.2);
-        border-color: #d97757;
-        color: #f7c7b5;
-      }
       #new-session-engines {
         display: flex;
         gap: 8px;
@@ -3016,11 +3010,6 @@
         white-space: nowrap;
         color: #d2a8ff;
         background: rgba(163, 113, 247, 0.14);
-      }
-      #past-list .s .engbadge[data-engine='claude'] {
-        border-color: #d97757;
-        color: #f7c7b5;
-        background: rgba(217, 119, 87, 0.16);
       }
       #past-list .s .sub {
         font-size: 13px;
@@ -6457,7 +6446,6 @@
           <button type="button" class="eng-chip" data-engine="all" aria-pressed="true">All</button>
           <button type="button" class="eng-chip" data-engine="qwen" aria-pressed="false">Qwen</button>
           <button type="button" class="eng-chip" data-engine="antigravity" aria-pressed="false">Antigravity</button>
-          <button type="button" class="eng-chip" data-engine="claude" aria-pressed="false">Claude</button>
         </div>
         <div class="scr-body" id="list-body">
           <!-- issue #36: bounded. #past-pager holds the prev/next controls
@@ -6525,7 +6513,6 @@
           <div id="new-session-engines" role="group" aria-label="Conversation engine">
             <button type="button" class="eng-pick" data-engine="qwen" aria-pressed="true">Qwen Code</button>
             <button type="button" class="eng-pick" data-engine="antigravity" aria-pressed="false">Antigravity</button>
-            <button type="button" class="eng-pick" data-engine="claude" aria-pressed="false">Claude Code</button>
           </div>
           <div class="grp">Recent folders</div>
           <div id="dir-recent">(no recent folders yet)</div>
@@ -30292,7 +30279,7 @@
       const LIST_FOLDERS_MAX = MAX_RECENT + 1;
       const LIST_ENGINE_NAME = 'list-engine';
       const NEW_ENGINE_NAME = 'new-session-engine';
-      const KNOWN_ENGINES = new Set(['qwen', 'antigravity', 'claude']);
+      const KNOWN_ENGINES = new Set(['qwen', 'antigravity']);
       let listEngineFilter =
         uiRead(
           LIST_ENGINE_NAME,
@@ -30367,14 +30354,8 @@
         }
         return out.slice(0, LIST_FOLDERS_MAX);
       }
-      function isHiddenPickerFolder(cwd) {
-        if (typeof cwd !== 'string' || !cwd) return false;
-        return cwd.split(/[\\/]+/).includes('.claude-mem');
-      }
       function listFolders() {
-        const base = listFoldersFrom(pastConvosCwd).filter(
-          (cwd) => !isHiddenPickerFolder(cwd),
-        );
+        const base = listFoldersFrom(pastConvosCwd);
         for (const [, got] of folderRows) {
           if (!got || !Array.isArray(got.raw)) continue;
           for (const s of got.raw) {
@@ -30382,7 +30363,6 @@
               s &&
               typeof s.cwd === 'string' &&
               s.cwd &&
-              !isHiddenPickerFolder(s.cwd) &&
               !base.includes(s.cwd)
             ) {
               base.push(s.cwd);
@@ -32097,15 +32077,12 @@
           tt.textContent = title;
           head.appendChild(tt);
           const rowEng = rowEngineOf(s);
-          if (rowEng === 'antigravity' || rowEng === 'claude') {
+          if (rowEng === 'antigravity') {
             const eng = document.createElement('span');
             eng.className = 'engbadge';
             eng.dataset.engine = rowEng;
-            eng.textContent = rowEng === 'claude' ? 'Claude' : 'Antigravity';
-            eng.title =
-              rowEng === 'claude'
-                ? 'Claude Code conversation'
-                : 'Antigravity conversation';
+            eng.textContent = 'Antigravity';
+            eng.title = 'Antigravity conversation';
             head.appendChild(eng);
           }
           // issue #89: open on the daemon right now, from its own snapshot
@@ -32362,8 +32339,7 @@
         // (see Operations > Rename session's help). So Rename is offered where
         // the daemon's live-state says the conversation is open, and a past
         // row shows no item that could only fail.
-        const isExternalEngine =
-          s.engine === 'antigravity' || s.engine === 'claude';
+        const isExternalEngine = s.engine === 'antigravity';
         if (s.live || isExternalEngine) {
           items.push(['Rename', false, () => renameFromList(s)]);
         }
