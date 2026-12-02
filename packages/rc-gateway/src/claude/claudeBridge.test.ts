@@ -611,7 +611,14 @@ describe('Live ClaudeBridge stream-json (#289)', () => {
 
     // Spawn worker via a turn first.
     const turn = bridge.prompt(CLAUDE_ID, { prompt: 'init' });
-    fake.sendOut({ type: 'result', subtype: 'success', is_error: false });
+    fake.sendOut({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      num_turns: 1,
+      stop_reason: 'end_turn',
+      result: 'ready',
+    });
     await turn;
 
     const mRes = await bridge.setSessionModel(CLAUDE_ID, 'sonnet');
@@ -699,6 +706,148 @@ describe('Live ClaudeBridge stream-json (#289)', () => {
           )?.text,
       );
     expect(texts).toEqual(['Typed on laptop', 'Replied on laptop']);
+    await bridge.shutdown();
+  });
+
+  it('ignores premature queued/empty result frames and waits for the real assistant reply', async () => {
+    const base = await makeClaudeStore();
+    const fake = createFakeClaudeProcess();
+    const bridge = new ClaudeBridge({
+      homeDir: base,
+      defaultWorkspaceCwd: '/home/evan/work',
+      syncDir: join(base, 'sync'),
+      idleWorkerMs: 0,
+      syncPollMs: 0,
+      spawnFn: (() =>
+        fake.proc) as unknown as typeof import('node:child_process').spawn,
+    });
+
+    const streamed: string[] = [];
+    const ac = new AbortController();
+    const subDone = (async () => {
+      for await (const ev of bridge.subscribeEvents(CLAUDE_ID, {
+        signal: ac.signal,
+      })) {
+        if (ev.type === 'session_update') {
+          const u = (ev.data as unknown as { update: Record<string, unknown> })
+            .update;
+          if (u['sessionUpdate'] === 'agent_message_chunk') {
+            streamed.push((u['content'] as { text: string }).text);
+          }
+        }
+        if (ev.type === 'turn_complete') {
+          ac.abort();
+        }
+      }
+    })();
+    await new Promise((r) => setTimeout(r, 10));
+
+    const promptPromise = bridge.prompt(CLAUDE_ID, { prompt: 'Real ask' });
+
+    // 1. Stale queued task-notification flushes with queued_turn_count: 1
+    fake.sendOut({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      queued_turn_count: 1,
+      num_turns: 0,
+      result: '',
+    });
+    // 2. Empty 0-turn synthetic result before any assistant output
+    fake.sendOut({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      queued_turn_count: 0,
+      num_turns: 0,
+      stop_reason: null,
+      result: '',
+    });
+    // 3. Actual assistant response + final result
+    fake.sendOut({
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        delta: { type: 'text_delta', text: 'Real reply!' },
+      },
+    });
+    fake.sendOut({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      queued_turn_count: 0,
+      num_turns: 1,
+      stop_reason: 'end_turn',
+      result: 'Real reply!',
+    });
+
+    const res = await promptPromise;
+    await subDone;
+    expect((res as unknown as { stopReason: string }).stopReason).toBe(
+      'end_turn',
+    );
+    expect(streamed).toEqual(['Real reply!']);
+    expect(fake.proc.kill).not.toHaveBeenCalled();
+    await bridge.shutdown();
+  });
+
+  it('does not kill the live worker on trailing metadata writes after a turn', async () => {
+    const base = await makeClaudeStore();
+    const fake = createFakeClaudeProcess();
+    const bridge = new ClaudeBridge({
+      homeDir: base,
+      defaultWorkspaceCwd: '/home/evan/work',
+      syncDir: join(base, 'sync'),
+      idleWorkerMs: 0,
+      syncPollMs: 40,
+      spawnFn: (() =>
+        fake.proc) as unknown as typeof import('node:child_process').spawn,
+    });
+
+    const ac = new AbortController();
+    const subIter = bridge.subscribeEvents(CLAUDE_ID, { signal: ac.signal });
+    const drain = (async () => {
+      for await (const _ev of subIter) {
+        // keep subscriber alive so diskWatcher runs
+      }
+    })();
+    await new Promise((r) => setTimeout(r, 15));
+
+    const turn = bridge.prompt(CLAUDE_ID, { prompt: 'hello' });
+    fake.sendOut({
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        delta: { type: 'text_delta', text: 'hi' },
+      },
+    });
+    fake.sendOut({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      queued_turn_count: 0,
+      num_turns: 1,
+      stop_reason: 'end_turn',
+      result: 'hi',
+    });
+    await turn;
+
+    // Simulate Claude's trailing cost-state metadata flush right after result.
+    const file = join(
+      claudeProjectsDir(base),
+      '-home-evan-work',
+      `${CLAUDE_ID}.jsonl`,
+    );
+    await appendFile(
+      file,
+      `\n${JSON.stringify({ type: 'cost-state', sessionId: CLAUDE_ID, totalCostUSD: 1 })}`,
+      'utf8',
+    );
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(fake.proc.kill).not.toHaveBeenCalled();
+    ac.abort();
+    await drain;
     await bridge.shutdown();
   });
 });
