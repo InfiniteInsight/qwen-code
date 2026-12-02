@@ -179,18 +179,17 @@ function isAgyBinary(arg: string | undefined): boolean {
   return arg === 'agy' || arg.endsWith('/agy');
 }
 
-function isClaudeBinary(arg: string | undefined): boolean {
-  if (!arg) return false;
-  return arg === 'claude' || arg.endsWith('/claude');
-}
-
 function attachesTo(argv: string[], sessionId: string): boolean {
   const attachAt = argv.indexOf(WRAPPER_SUBCOMMAND);
-  const externalResumeCli =
-    isAgyBinary(argv[0]) ||
-    isAgyBinary(argv[1]) ||
-    isClaudeBinary(argv[0]) ||
-    isClaudeBinary(argv[1]);
+  // Note: Claude Code sessions are intentionally NOT matched by bare
+  // `claude --resume <id>` here. Both the gateway's own headless
+  // `claude -p --input-format stream-json --resume <id>` worker and
+  // unmanaged/detached `crr` tmux panes carry `--resume <id>` without
+  // `qwen-rc attach`, so matching bare `claude` caused "Open in WSL tab" to
+  // falsely report "tab already open" and refuse to open a synced attach tab.
+  // A real synced Claude WSL tab always has `qwen-rc attach --session <id>`
+  // running, which the wrapper branch below matches.
+  const externalResumeCli = isAgyBinary(argv[0]) || isAgyBinary(argv[1]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === ATTACH_FLAG && argv[i + 1] === sessionId) return true;
