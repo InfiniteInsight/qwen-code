@@ -2242,8 +2242,11 @@ export function createCompositeSessionDaemon(
         return antigravity.createOrAttachSession(req);
       }
       if (engine === 'claude') {
-        throw new Error(
-          'Live Claude Code session creation is not enabled yet (read-only in #288; live bridge in #289)',
+        if (!claude) {
+          throw new Error('Claude Code bridge is not configured');
+        }
+        return claude.createOrAttachSession(
+          req as { workspaceCwd?: string; cwd?: string },
         );
       }
       return qwenDaemon.createOrAttachSession(req, clientId);
@@ -2298,8 +2301,13 @@ export function createCompositeSessionDaemon(
         );
       }
       if (ownsClaude(sessionId)) {
-        throw new Error(
-          'Claude Code conversations are read-only in #288 (live prompting lands in #289)',
+        return claude!.prompt(
+          sessionId,
+          req,
+          signal,
+          clientId,
+          onTurnFrame,
+          onTurnSubscribed,
         );
       }
       return qwenDaemon.prompt(
@@ -2317,7 +2325,7 @@ export function createCompositeSessionDaemon(
         return antigravity.cancel(sessionId);
       }
       if (ownsClaude(sessionId)) {
-        return;
+        return claude!.cancel(sessionId);
       }
       return qwenDaemon.cancel(sessionId, clientId);
     },
@@ -2423,7 +2431,7 @@ export function createCompositeSessionDaemon(
         return antigravity.setSessionModel(sessionId, modelId);
       }
       if (ownsClaude(sessionId)) {
-        throw new Error('Claude Code model switching lands in #289');
+        return claude!.setSessionModel(sessionId, modelId);
       }
       return qwenDaemon.setSessionModel(sessionId, modelId, clientId);
     },
@@ -2433,7 +2441,7 @@ export function createCompositeSessionDaemon(
         return antigravity.setSessionApprovalMode(sessionId, mode);
       }
       if (ownsClaude(sessionId)) {
-        throw new Error('Claude Code approval mode switching lands in #289');
+        return claude!.setSessionApprovalMode(sessionId, mode);
       }
       return qwenDaemon.setSessionApprovalMode(sessionId, mode, opts);
     },
@@ -2443,7 +2451,7 @@ export function createCompositeSessionDaemon(
         return antigravity.setSessionConfigOption(sessionId, configId, value);
       }
       if (ownsClaude(sessionId)) {
-        throw new Error('Claude Code config options land in #289');
+        return claude!.setSessionConfigOption(sessionId, configId, value);
       }
       if (typeof qwenDaemon.setSessionConfigOption === 'function') {
         return qwenDaemon.setSessionConfigOption(
