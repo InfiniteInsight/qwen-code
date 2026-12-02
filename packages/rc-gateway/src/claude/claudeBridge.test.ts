@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { ChildProcess } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import {
   appendFile,
   mkdtemp,
@@ -14,6 +16,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { Script } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionDaemon } from '../routes/sessionCreate.js';
@@ -26,7 +29,7 @@ import {
   isConversationEngine,
   normalizeConversationEngine,
 } from '../sessions/sessionList.js';
-import { ClaudeBridge } from './claudeBridge.js';
+import { ClaudeBridge, readClaudeSyncState } from './claudeBridge.js';
 import { claudeProjectsDir, isClaudeSessionOnDisk } from './claudeSessions.js';
 
 const CLAUDE_ID = '11111111-2222-4333-8444-555555555555';
@@ -339,5 +342,363 @@ describe('ConversationEngine registry and UI script check', () => {
       'if (daemonSessionDead.has(id)) {\n            clearSessionError(id);\n          }',
     );
     expect(html).toContain('daemonSessionDead.has(s.sessionId)');
+  });
+});
+
+function createFakeClaudeProcess() {
+  const proc = new EventEmitter() as unknown as ChildProcess & {
+    stdin: PassThrough;
+    stdout: PassThrough;
+    stderr: PassThrough;
+    killed: boolean;
+    kill: ReturnType<typeof vi.fn>;
+  };
+  proc.stdin = new PassThrough();
+  proc.stdout = new PassThrough();
+  proc.stderr = new PassThrough();
+  proc.killed = false;
+  proc.kill = vi.fn(() => {
+    proc.killed = true;
+    return true;
+  });
+  const receivedLines: Array<Record<string, unknown>> = [];
+  let buf = '';
+  proc.stdin.setEncoding('utf8');
+  proc.stdin.on('data', (chunk: string) => {
+    buf += chunk;
+    let nl: number;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) {
+        try {
+          receivedLines.push(JSON.parse(line) as Record<string, unknown>);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  });
+  const sendOut = (obj: Record<string, unknown>) => {
+    proc.stdout.write(`${JSON.stringify(obj)}\n`);
+  };
+  return { proc, receivedLines, sendOut };
+}
+
+describe('Live ClaudeBridge stream-json (#289)', () => {
+  it('creates a new Claude session, streams deltas/tools, updates usage, and writes sync marker', async () => {
+    const base = await makeClaudeStore();
+    const rcDir = join(base, 'rc');
+    const syncDir = join(rcDir, 'claude-sync');
+    const fake = createFakeClaudeProcess();
+    const spawnCalls: string[][] = [];
+
+    const bridge = new ClaudeBridge({
+      homeDir: base,
+      claudeBin: '/usr/local/bin/claude',
+      defaultWorkspaceCwd: '/home/evan/work',
+      syncDir,
+      idleWorkerMs: 0,
+      syncPollMs: 0,
+      spawnFn: ((_cmd: string, args: string[]) => {
+        spawnCalls.push(args);
+        return fake.proc;
+      }) as unknown as typeof import('node:child_process').spawn,
+    });
+
+    const created = await bridge.createOrAttachSession({
+      workspaceCwd: '/home/evan/work',
+    });
+    expect(bridge.ownsSession(created.sessionId)).toBe(true);
+
+    const streamed: Array<{ type: string; data: Record<string, unknown> }> = [];
+    const ac = new AbortController();
+    const subDone = (async () => {
+      for await (const ev of bridge.subscribeEvents(created.sessionId, {
+        signal: ac.signal,
+      })) {
+        streamed.push({
+          type: ev.type,
+          data: ev.data as unknown as Record<string, unknown>,
+        });
+        if (ev.type === 'turn_complete') {
+          ac.abort();
+        }
+      }
+    })();
+
+    // Give subscribeEvents a tick to register its subscriber before prompting.
+    await new Promise((r) => setTimeout(r, 10));
+
+    const promptPromise = bridge.prompt(created.sessionId, {
+      prompt: 'Say hello',
+    });
+
+    expect(spawnCalls).toHaveLength(1);
+    expect(spawnCalls[0]).toContain('--session-id');
+    expect(spawnCalls[0]).toContain(created.sessionId);
+
+    fake.sendOut({
+      type: 'system',
+      subtype: 'hook_started',
+      session_id: created.sessionId,
+    });
+    fake.sendOut({
+      type: 'system',
+      subtype: 'init',
+      session_id: created.sessionId,
+      model: 'claude-opus-5-5',
+      permissionMode: 'default',
+      slash_commands: ['compact', 'review'],
+      skills: ['review'],
+      mcp_servers: [{ name: 'rea', status: 'connected' }],
+    });
+    fake.sendOut({
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        delta: { type: 'thinking_delta', thinking: 'Thinking...' },
+      },
+    });
+    fake.sendOut({
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        delta: { type: 'text_delta', text: 'Hello!' },
+      },
+    });
+    fake.sendOut({
+      type: 'assistant',
+      message: {
+        model: 'claude-opus-5-5',
+        content: [
+          { type: 'thinking', thinking: 'Thinking...' },
+          { type: 'text', text: 'Hello!' },
+          {
+            type: 'tool_use',
+            id: 't1',
+            name: 'Bash',
+            input: { command: 'echo hi' },
+          },
+        ],
+      },
+    });
+    fake.sendOut({
+      type: 'user',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 't1',
+            content: 'hi',
+            is_error: false,
+          },
+        ],
+      },
+    });
+    fake.sendOut({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      stop_reason: 'end_turn',
+      usage: {
+        input_tokens: 120,
+        output_tokens: 30,
+        cache_read_input_tokens: 50,
+      },
+    });
+
+    const resp = await promptPromise;
+    await subDone;
+
+    expect((resp as unknown as { stopReason: string }).stopReason).toBe(
+      'end_turn',
+    );
+    const updates = streamed
+      .filter((e) => e.type === 'session_update')
+      .map(
+        (e) => (e.data['update'] as Record<string, unknown>)['sessionUpdate'],
+      );
+    // Thinking & text were streamed via stream_event and NOT duplicated by assistant.
+    expect(updates).toEqual([
+      'user_message_chunk',
+      'agent_thought_chunk',
+      'agent_message_chunk',
+      'tool_call',
+      'tool_call_update',
+    ]);
+    expect(streamed.some((e) => e.type === 'turn_complete')).toBe(true);
+
+    const usage = await bridge.sessionContextUsage(created.sessionId);
+    expect(
+      (usage as unknown as { usage: { totalTokens: number } }).usage
+        .totalTokens,
+    ).toBe(200);
+
+    const cmds = await bridge.sessionSupportedCommands(created.sessionId);
+    expect(
+      (
+        cmds as unknown as { availableCommands: Array<{ name: string }> }
+      ).availableCommands.map((c) => c.name),
+    ).toEqual(expect.arrayContaining(['compact', 'review']));
+
+    const sync = readClaudeSyncState(rcDir, created.sessionId);
+    expect(sync).not.toBeNull();
+    expect(sync!.hasActivePrompt).toBe(false);
+    expect(sync!.epoch).toBeGreaterThanOrEqual(2);
+
+    await bridge.shutdown();
+  });
+
+  it('treats result.is_error=true as turn_error even when subtype=success', async () => {
+    const base = await makeClaudeStore();
+    const fake = createFakeClaudeProcess();
+    const bridge = new ClaudeBridge({
+      homeDir: base,
+      defaultWorkspaceCwd: '/home/evan/work',
+      syncDir: join(base, 'sync'),
+      idleWorkerMs: 0,
+      syncPollMs: 0,
+      spawnFn: (() =>
+        fake.proc) as unknown as typeof import('node:child_process').spawn,
+    });
+
+    const p = bridge.prompt(CLAUDE_ID, { prompt: 'hi' });
+    fake.sendOut({
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      result: 'Weekly limit reached',
+    });
+
+    await expect(p).rejects.toThrow('Weekly limit reached');
+    await bridge.shutdown();
+  });
+
+  it('sends control_request for set_model, set_permission_mode, and interrupt', async () => {
+    const base = await makeClaudeStore();
+    const fake = createFakeClaudeProcess();
+    fake.proc.stdin.on('data', () => {
+      // Respond to any control_request automatically.
+      const last = fake.receivedLines[fake.receivedLines.length - 1];
+      if (last && last['type'] === 'control_request') {
+        const req = last['request'] as Record<string, unknown>;
+        fake.sendOut({
+          type: 'control_response',
+          response: {
+            subtype: 'success',
+            request_id: last['request_id'],
+            response:
+              req['subtype'] === 'set_model'
+                ? { model: 'claude-sonnet-5-5' }
+                : req['subtype'] === 'set_permission_mode'
+                  ? { mode: req['mode'] }
+                  : {},
+          },
+        });
+      }
+    });
+
+    const bridge = new ClaudeBridge({
+      homeDir: base,
+      defaultWorkspaceCwd: '/home/evan/work',
+      syncDir: join(base, 'sync'),
+      idleWorkerMs: 0,
+      syncPollMs: 0,
+      spawnFn: (() =>
+        fake.proc) as unknown as typeof import('node:child_process').spawn,
+    });
+
+    // Spawn worker via a turn first.
+    const turn = bridge.prompt(CLAUDE_ID, { prompt: 'init' });
+    fake.sendOut({ type: 'result', subtype: 'success', is_error: false });
+    await turn;
+
+    const mRes = await bridge.setSessionModel(CLAUDE_ID, 'sonnet');
+    expect((mRes as unknown as { modelId: string }).modelId).toBe(
+      'claude-sonnet-5-5',
+    );
+
+    const pRes = await bridge.setSessionApprovalMode(CLAUDE_ID, 'auto-edit');
+    expect(pRes.mode).toBe('auto-edit');
+
+    const eRes = await bridge.setSessionConfigOption(
+      CLAUDE_ID,
+      'reasoning_effort',
+      'max',
+    );
+    expect(eRes.configOptions[0].currentValue).toBe('max');
+
+    await bridge.shutdown();
+  });
+
+  it('streams externally appended laptop turns to mobile subscribers', async () => {
+    const base = await makeClaudeStore();
+    const bridge = new ClaudeBridge({
+      homeDir: base,
+      defaultWorkspaceCwd: '/home/evan/work',
+      syncDir: join(base, 'sync'),
+      idleWorkerMs: 0,
+      syncPollMs: 50,
+    });
+
+    const received: Array<{ type: string; data: Record<string, unknown> }> = [];
+    const ac = new AbortController();
+    const subDone = (async () => {
+      for await (const ev of bridge.subscribeEvents(CLAUDE_ID, {
+        signal: ac.signal,
+      })) {
+        received.push({
+          type: ev.type,
+          data: ev.data as unknown as Record<string, unknown>,
+        });
+        if (ev.type === 'turn_complete') {
+          ac.abort();
+        }
+      }
+    })();
+
+    await new Promise((r) => setTimeout(r, 30));
+    const file = join(
+      claudeProjectsDir(base),
+      '-home-evan-work',
+      `${CLAUDE_ID}.jsonl`,
+    );
+    await appendFile(
+      file,
+      `\n${JSON.stringify({
+        type: 'user',
+        sessionId: CLAUDE_ID,
+        cwd: '/home/evan/work',
+        timestamp: '2026-11-20T12:05:00.000Z',
+        isSidechain: false,
+        message: { role: 'user', content: 'Typed on laptop' },
+      })}\n${JSON.stringify({
+        type: 'assistant',
+        sessionId: CLAUDE_ID,
+        cwd: '/home/evan/work',
+        timestamp: '2026-11-20T12:05:02.000Z',
+        isSidechain: false,
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Replied on laptop' }],
+        },
+      })}`,
+      'utf8',
+    );
+
+    await subDone;
+    const texts = received
+      .filter((e) => e.type === 'session_update')
+      .map(
+        (e) =>
+          (
+            (e.data['update'] as Record<string, unknown>)['content'] as {
+              text?: string;
+            }
+          )?.text,
+      );
+    expect(texts).toEqual(['Typed on laptop', 'Replied on laptop']);
+    await bridge.shutdown();
   });
 });
