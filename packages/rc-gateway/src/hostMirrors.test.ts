@@ -270,6 +270,45 @@ describe('isSessionMirrored', () => {
         await rm(root, { recursive: true, force: true });
       }
     });
+
+    it('ignores headless claude -p workers and unmanaged claude --resume tabs, counting only qwen-rc attach', async () => {
+      const headlessWorker = async () =>
+        procs([
+          '/home/evan/.local/bin/claude',
+          '-p',
+          '--input-format',
+          'stream-json',
+          '--output-format',
+          'stream-json',
+          '--resume',
+          SESSION,
+        ]);
+      expect(
+        await isSessionMirrored(SESSION, headlessWorker, livePty),
+      ).toBe(false);
+
+      const unmanagedClaude = async () =>
+        procs([
+          'claude',
+          '--resume',
+          SESSION,
+          '--dangerously-skip-permissions',
+        ]);
+      expect(
+        await isSessionMirrored(SESSION, unmanagedClaude, livePty),
+      ).toBe(false);
+
+      const syncedTab = async () =>
+        procs([
+          'node',
+          '/opt/qwen-code/packages/rc-gateway/dist/cli.js',
+          'attach',
+          '--session',
+          SESSION,
+          '/srv/work',
+        ]);
+      expect(await isSessionMirrored(SESSION, syncedTab, livePty)).toBe(true);
+    });
   });
 });
 
