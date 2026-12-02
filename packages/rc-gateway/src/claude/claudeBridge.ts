@@ -137,6 +137,7 @@ interface ActiveClaudeTurn {
   onTurnFrame?: (frameType: string) => void;
   streamedText: boolean;
   streamedThinking: boolean;
+  sawAssistantOutput: boolean;
 }
 
 interface ClaudeWorkerProcess {
@@ -176,6 +177,8 @@ interface ClaudeSessionCache {
   worker?: ClaudeWorkerProcess;
   activeTurn?: ActiveClaudeTurn;
   syncEpoch: number;
+  diskEventCount: number;
+  lastWorkerResultAt?: number;
   diskWatcher?: ReturnType<typeof setInterval>;
 }
 
@@ -620,6 +623,7 @@ export class ClaudeBridge {
       existing.updatedAt = parsed.updatedAt;
       existing.events = parsed.events;
       existing.nextEventId = parsed.events.length + 1;
+      existing.diskEventCount = parsed.events.length;
       existing.hasMore = parsed.hasMore;
       this.cache.delete(sessionId);
       this.cache.set(sessionId, existing);
@@ -654,6 +658,7 @@ export class ClaudeBridge {
       },
       subscribers: new Set(),
       syncEpoch: 0,
+      diskEventCount: parsed.events.length,
     };
     this.cache.set(sessionId, entry);
     this.evictCacheIfFull();
@@ -728,6 +733,7 @@ export class ClaudeBridge {
       },
       subscribers: new Set(),
       syncEpoch: 0,
+      diskEventCount: 0,
     };
     this.cache.set(sessionId, entry);
     this.evictCacheIfFull();
@@ -949,7 +955,10 @@ export class ClaudeBridge {
       const delta = ev['delta'] as Record<string, unknown> | undefined;
       if (!delta) return;
       if (delta['type'] === 'text_delta' && typeof delta['text'] === 'string') {
-        if (entry.activeTurn) entry.activeTurn.streamedText = true;
+        if (entry.activeTurn) {
+          entry.activeTurn.streamedText = true;
+          entry.activeTurn.sawAssistantOutput = true;
+        }
         this.emitSessionUpdate(entry, {
           sessionUpdate: 'agent_message_chunk',
           content: { type: 'text', text: delta['text'] },
@@ -958,7 +967,10 @@ export class ClaudeBridge {
         delta['type'] === 'thinking_delta' &&
         typeof delta['thinking'] === 'string'
       ) {
-        if (entry.activeTurn) entry.activeTurn.streamedThinking = true;
+        if (entry.activeTurn) {
+          entry.activeTurn.streamedThinking = true;
+          entry.activeTurn.sawAssistantOutput = true;
+        }
         this.emitSessionUpdate(entry, {
           sessionUpdate: 'agent_thought_chunk',
           content: { type: 'text', text: delta['thinking'] },
@@ -981,20 +993,27 @@ export class ClaudeBridge {
           const b = block as Record<string, unknown>;
           const bt = b['type'];
           if (bt === 'thinking' && typeof b['thinking'] === 'string') {
-            if (!entry.activeTurn?.streamedThinking && b['thinking']) {
-              this.emitSessionUpdate(entry, {
-                sessionUpdate: 'agent_thought_chunk',
-                content: { type: 'text', text: b['thinking'] },
-              });
+            if (b['thinking']) {
+              if (entry.activeTurn) entry.activeTurn.sawAssistantOutput = true;
+              if (!entry.activeTurn?.streamedThinking) {
+                this.emitSessionUpdate(entry, {
+                  sessionUpdate: 'agent_thought_chunk',
+                  content: { type: 'text', text: b['thinking'] },
+                });
+              }
             }
           } else if (bt === 'text' && typeof b['text'] === 'string') {
-            if (!entry.activeTurn?.streamedText && b['text']) {
-              this.emitSessionUpdate(entry, {
-                sessionUpdate: 'agent_message_chunk',
-                content: { type: 'text', text: b['text'] },
-              });
+            if (b['text']) {
+              if (entry.activeTurn) entry.activeTurn.sawAssistantOutput = true;
+              if (!entry.activeTurn?.streamedText) {
+                this.emitSessionUpdate(entry, {
+                  sessionUpdate: 'agent_message_chunk',
+                  content: { type: 'text', text: b['text'] },
+                });
+              }
             }
           } else if (bt === 'tool_use') {
+            if (entry.activeTurn) entry.activeTurn.sawAssistantOutput = true;
             const toolCallId =
               typeof b['id'] === 'string' ? b['id'] : randomUUID();
             const title = typeof b['name'] === 'string' ? b['name'] : 'tool';
@@ -1058,6 +1077,33 @@ export class ClaudeBridge {
     }
 
     if (type === 'result') {
+      const queuedTurnCount =
+        typeof rec['queued_turn_count'] === 'number'
+          ? rec['queued_turn_count']
+          : 0;
+      const isError = rec['is_error'] === true;
+      const resultText =
+        typeof rec['result'] === 'string' ? rec['result'] : undefined;
+      const numTurns =
+        typeof rec['num_turns'] === 'number' ? rec['num_turns'] : undefined;
+      // On `--resume`, Claude may flush a stale queued `<task-notification>`
+      // before processing the user's pending prompt, emitting an intermediate
+      // `result` with `queued_turn_count > 0` or an empty 0-turn synthetic
+      // result before any assistant output has arrived. Never prematurely
+      // complete the user's turn on those frames.
+      if (queuedTurnCount > 0) {
+        return;
+      }
+      if (
+        entry.activeTurn &&
+        !entry.activeTurn.sawAssistantOutput &&
+        !isError &&
+        (!resultText || resultText.trim().length === 0) &&
+        (numTurns === 0 || rec['stop_reason'] == null)
+      ) {
+        return;
+      }
+
       const usage = rec['usage'] as Record<string, unknown> | undefined;
       if (usage) {
         const inputTokens =
@@ -1077,7 +1123,10 @@ export class ClaudeBridge {
           totalTokens: inputTokens + outputTokens + cacheReadTokens,
         };
       }
-      // Refresh disk stat watermark so the external watcher doesn't re-emit our own turn.
+      // Refresh disk stat + diskEventCount watermark so the external watcher
+      // doesn't re-emit our own turn or kill our live worker during Claude's
+      // trailing metadata flush.
+      entry.lastWorkerResultAt = Date.now();
       const loc = findClaudeSessionLocation(entry.sessionId, this.homeDir);
       if (loc) {
         try {
@@ -1086,15 +1135,20 @@ export class ClaudeBridge {
           entry.mtimeMs = st.mtimeMs;
           entry.size = st.size;
           entry.createdInMemory = false;
+          const postParsed = readClaudeTranscriptEvents(
+            entry.sessionId,
+            this.homeDir,
+            { fallbackCwd: entry.workspaceCwd },
+          );
+          if (postParsed) {
+            entry.diskEventCount = postParsed.events.length;
+          }
         } catch {
           // ignore
         }
       }
       const turn = entry.activeTurn;
       entry.activeTurn = undefined;
-      const isError = rec['is_error'] === true;
-      const resultText =
-        typeof rec['result'] === 'string' ? rec['result'] : undefined;
       const stopReason =
         typeof rec['stop_reason'] === 'string'
           ? rec['stop_reason']
@@ -1204,9 +1258,6 @@ export class ClaudeBridge {
     ) {
       return false;
     }
-    const prevCount = entry.events.filter(
-      (e) => e.type === 'session_update',
-    ).length;
     const parsed = readClaudeTranscriptEvents(entry.sessionId, this.homeDir, {
       fallbackCwd: entry.workspaceCwd,
     });
@@ -1219,14 +1270,28 @@ export class ClaudeBridge {
     if (parsed.model) entry.model = parsed.model;
     entry.updatedAt = parsed.updatedAt;
 
-    // Recycle idle worker so the next mobile prompt spawns fresh with --resume
-    // and sees the turns written from the laptop WSL tab.
-    if (entry.worker) {
-      this.killWorker(entry);
+    // Immediately after our own worker completes a turn, Claude may still flush
+    // trailing records (`cost-state`, `last-prompt`, `bridge-session`) to disk.
+    // Absorb those without killing our worker or re-emitting our own turn.
+    if (
+      entry.lastWorkerResultAt !== undefined &&
+      Date.now() - entry.lastWorkerResultAt < 3000
+    ) {
+      entry.diskEventCount = parsed.events.length;
+      return false;
     }
 
-    if (parsed.events.length > prevCount) {
-      const delta = parsed.events.slice(prevCount);
+    const prevDiskCount = entry.diskEventCount;
+    entry.diskEventCount = parsed.events.length;
+
+    if (parsed.events.length > prevDiskCount) {
+      // Recycle idle worker only when genuinely new external conversation turns
+      // appeared on disk (e.g., typed in a laptop WSL tab) so the next mobile
+      // prompt spawns fresh with `--resume` and sees them.
+      if (entry.worker) {
+        this.killWorker(entry);
+      }
+      const delta = parsed.events.slice(prevDiskCount);
       for (const ev of delta) {
         const data = ev.data as unknown as Record<string, unknown> | undefined;
         const update = data?.['update'] as Record<string, unknown> | undefined;
@@ -1301,6 +1366,7 @@ export class ClaudeBridge {
         onTurnFrame,
         streamedText: false,
         streamedThinking: false,
+        sawAssistantOutput: false,
       };
 
       const onAbort = () => {
@@ -1463,6 +1529,7 @@ export class ClaudeBridge {
     const entry = this.hydrateFromDisk(sessionId);
     const signal = opts?.signal;
     if (signal?.aborted) return;
+    opts?.onEpoch?.(entry.eventEpoch);
 
     const from =
       opts?.lastEventId ??
