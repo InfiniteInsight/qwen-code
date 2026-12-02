@@ -17,7 +17,7 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DaemonEvent } from '@qwen-code/sdk';
@@ -288,6 +288,48 @@ function readTranscriptMetadata(
   return harvest(merged);
 }
 
+const METADATA_CACHE_MAX_ENTRIES = 8_192;
+const STAT_YIELD_BATCH = 64;
+const COLD_READ_YIELD_BATCH = 8;
+
+interface CachedTranscriptMetadata {
+  mtimeMs: number;
+  size: number;
+  meta: TranscriptMetadata;
+}
+
+const metadataCache = new Map<string, CachedTranscriptMetadata>();
+
+function getCachedTranscriptMetadata(
+  path: string,
+  mtimeMs: number,
+  size: number,
+): { meta: TranscriptMetadata; cacheHit: boolean } {
+  const key = resolve(path);
+  const existing = metadataCache.get(key);
+  if (existing && existing.mtimeMs === mtimeMs && existing.size === size) {
+    // Refresh insertion order for bounded LRU eviction.
+    metadataCache.delete(key);
+    metadataCache.set(key, existing);
+    return { meta: existing.meta, cacheHit: true };
+  }
+  const meta = readTranscriptMetadata(path, size);
+  metadataCache.set(key, { mtimeMs, size, meta });
+  if (metadataCache.size > METADATA_CACHE_MAX_ENTRIES) {
+    const oldest = metadataCache.keys().next().value;
+    if (oldest !== undefined) metadataCache.delete(oldest);
+  }
+  return { meta, cacheHit: false };
+}
+
+function invalidateMetadataCachePath(path: string): void {
+  metadataCache.delete(resolve(path));
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolvePromise) => setImmediate(resolvePromise));
+}
+
 /**
  * Internal plugin directories (such as `claude-mem` background observer
  * sessions under `~/.claude-mem/observer-sessions*`) write transcripts into
@@ -303,6 +345,117 @@ function isExcludedClaudeCwd(cwd: string | undefined): boolean {
   return cwd.split(/[\\/]+/).some((seg) => seg === '.claude-mem');
 }
 
+interface ScannedClaudeTranscript {
+  sessionId: string;
+  mtimeMs: number;
+  meta: TranscriptMetadata;
+}
+
+const inFlightProjectScans = new Map<
+  string,
+  Promise<ScannedClaudeTranscript[]>
+>();
+
+async function scanClaudeProjectsDir(
+  projectsDir: string,
+): Promise<ScannedClaudeTranscript[]> {
+  const dirKey = resolve(projectsDir);
+  const active = inFlightProjectScans.get(dirKey);
+  if (active) return active;
+
+  const run = (async (): Promise<ScannedClaudeTranscript[]> => {
+    if (!existsSync(projectsDir)) return [];
+    // Collect depth-2 candidates only: direct .jsonl children of each projects/
+    // entry. Nested subagent and tool-result files are never visited.
+    const candidates: Array<{
+      sessionId: string;
+      path: string;
+      mtimeMs: number;
+      size: number;
+    }> = [];
+    let entries: string[];
+    try {
+      entries = await readdir(projectsDir);
+    } catch {
+      return [];
+    }
+    let statCount = 0;
+    for (const entry of entries) {
+      if (isExcludedClaudeProjectDir(entry)) continue;
+      const dir = join(projectsDir, entry);
+      let names: string[];
+      try {
+        names = await readdir(dir);
+      } catch {
+        continue; // not a directory, or unreadable
+      }
+      for (const name of names) {
+        if (!name.endsWith('.jsonl')) continue;
+        const sessionId = name.slice(0, -'.jsonl'.length);
+        // Guards the path-join and rejects `agent-<hash>` sidecars.
+        if (!isValidSessionId(sessionId)) continue;
+        const path = join(dir, name);
+        try {
+          const st = statSync(path);
+          if (!st.isFile()) continue;
+          candidates.push({
+            sessionId,
+            path,
+            mtimeMs: st.mtimeMs,
+            size: st.size,
+          });
+        } catch {
+          continue;
+        }
+        if (++statCount % STAT_YIELD_BATCH === 0) {
+          await yieldToEventLoop();
+        }
+      }
+    }
+
+    candidates.sort(
+      (a, b) => b.mtimeMs - a.mtimeMs || (a.sessionId < b.sessionId ? -1 : 1),
+    );
+
+    // Candidates are sorted newest-first, so the first row seen for an id is
+    // the current transcript for it. One session id can exist under two
+    // workspace dirs, and /rc/sessions keys rows by id, so a repeat would
+    // collide.
+    const seenIds = new Set<string>();
+    const scanned: ScannedClaudeTranscript[] = [];
+    let coldReads = 0;
+    for (const cand of candidates) {
+      if (seenIds.has(cand.sessionId)) continue;
+      seenIds.add(cand.sessionId);
+      const { meta, cacheHit } = getCachedTranscriptMetadata(
+        cand.path,
+        cand.mtimeMs,
+        cand.size,
+      );
+      if (!isExcludedClaudeCwd(meta.cwd)) {
+        scanned.push({
+          sessionId: cand.sessionId,
+          mtimeMs: cand.mtimeMs,
+          meta,
+        });
+      }
+      if (!cacheHit && ++coldReads % COLD_READ_YIELD_BATCH === 0) {
+        await yieldToEventLoop();
+      }
+    }
+    return scanned;
+  })();
+
+  inFlightProjectScans.set(dirKey, run);
+  try {
+    return await run;
+  } finally {
+    if (inFlightProjectScans.get(dirKey) === run) {
+      inFlightProjectScans.delete(dirKey);
+    }
+  }
+}
+
 /**
  * Lists Claude conversations newest-first. Returns `[]` when there is no
  * `projects/` dir, so a host with Claude Code installed but unused (or a
@@ -316,55 +469,14 @@ export async function listClaudeSessions(
   const projectsDir = isArchived
     ? claudeArchivedProjectsDir(homeDir)
     : claudeProjectsDir(homeDir);
-  if (!existsSync(projectsDir)) return [];
 
-  // Collect depth-2 candidates only: direct .jsonl children of each projects/
-  // entry. Nested subagent and tool-result files are never visited.
-  const candidates: Array<{
-    sessionId: string;
-    path: string;
-    mtimeMs: number;
-  }> = [];
-  let entries: string[];
-  try {
-    entries = await readdir(projectsDir);
-  } catch {
-    return [];
-  }
-  for (const entry of entries) {
-    if (isExcludedClaudeProjectDir(entry)) continue;
-    const dir = join(projectsDir, entry);
-    let names: string[];
-    try {
-      names = await readdir(dir);
-    } catch {
-      continue; // not a directory, or unreadable
-    }
-    for (const name of names) {
-      if (!name.endsWith('.jsonl')) continue;
-      const sessionId = name.slice(0, -'.jsonl'.length);
-      // Guards the path-join and rejects `agent-<hash>` sidecars.
-      if (!isValidSessionId(sessionId)) continue;
-      const path = join(dir, name);
-      try {
-        const st = await stat(path);
-        if (!st.isFile()) continue;
-        candidates.push({ sessionId, path, mtimeMs: st.mtimeMs });
-      } catch {
-        continue;
-      }
-    }
-  }
-
-  // Same cap the qwen scan uses, so wiring this in cannot raise the per-call
-  // transcript-open budget of one /rc/sessions request.
   const cap = Math.max(
     0,
     Math.min(opts.limit ?? MAX_LIST_SESSIONS, MAX_LIST_SESSIONS),
   );
-  candidates.sort(
-    (a, b) => b.mtimeMs - a.mtimeMs || (a.sessionId < b.sessionId ? -1 : 1),
-  );
+  if (cap === 0) return [];
+
+  const scanned = await scanClaudeProjectsDir(projectsDir);
 
   const targetWorkspaces =
     opts.workspaces && opts.workspaces.length > 0
@@ -372,20 +484,9 @@ export async function listClaudeSessions(
       : undefined;
 
   const out: ClaudeSessionListItem[] = [];
-  // Candidates are sorted newest-first, so the first row seen for an id is the
-  // current transcript for it. One session id can exist under two workspace
-  // dirs, and /rc/sessions keys rows by id, so a repeat would collide.
-  const emitted = new Set<string>();
-  for (const cand of candidates) {
-    if (emitted.has(cand.sessionId)) continue;
+  for (const item of scanned) {
     if (out.length >= cap) break;
-    let size = 0;
-    try {
-      size = statSync(cand.path).size;
-    } catch {
-      continue;
-    }
-    const meta = readTranscriptMetadata(cand.path, size);
+    const { meta } = item;
     const cwd = meta.cwd ?? opts.fallbackCwd;
     if (isExcludedClaudeCwd(cwd)) continue;
     if (!opts.includeAllWorkspaces && targetWorkspaces) {
@@ -396,12 +497,11 @@ export async function listClaudeSessions(
     // round. `??` binds looser than `?:`, so this stays an explicit branch.
     const stampMs =
       meta.lastTimestampMs ??
-      (Number.isFinite(cand.mtimeMs) ? cand.mtimeMs : Date.now());
+      (Number.isFinite(item.mtimeMs) ? item.mtimeMs : Date.now());
     const updatedAt = new Date(stampMs).toISOString();
-    emitted.add(cand.sessionId);
     out.push({
       engine: 'claude',
-      sessionId: cand.sessionId,
+      sessionId: item.sessionId,
       ...(cwd ? { cwd } : {}),
       ...(meta.title
         ? { title: meta.title, titleSource: meta.titleSource ?? 'auto' }
@@ -497,7 +597,7 @@ export function findClaudeSession(
   } catch {
     return undefined;
   }
-  const meta = readTranscriptMetadata(loc.path, st.size);
+  const { meta } = getCachedTranscriptMetadata(loc.path, st.mtimeMs, st.size);
   const cwd = meta.cwd ?? fallbackCwd;
   const stampMs =
     meta.lastTimestampMs ??
@@ -536,6 +636,7 @@ export function renameClaudeSessionOnDisk(
   });
   try {
     appendFileSync(loc.path, `\n${record}\n`, 'utf8');
+    invalidateMetadataCachePath(loc.path);
     return true;
   } catch {
     return false;
@@ -556,6 +657,8 @@ export function archiveClaudeSessionOnDisk(
   );
   mkdirSync(dirname(dest), { recursive: true });
   renameSync(loc.path, dest);
+  invalidateMetadataCachePath(loc.path);
+  invalidateMetadataCachePath(dest);
   return 'archived';
 }
 
@@ -573,6 +676,8 @@ export function unarchiveClaudeSessionOnDisk(
   );
   mkdirSync(dirname(dest), { recursive: true });
   renameSync(loc.path, dest);
+  invalidateMetadataCachePath(loc.path);
+  invalidateMetadataCachePath(dest);
   return 'unarchived';
 }
 
@@ -596,6 +701,7 @@ export function deleteClaudeSessionOnDisk(
       const file = join(root, entry, `${sessionId}.jsonl`);
       if (existsSync(file)) {
         rmSync(file, { force: true });
+        invalidateMetadataCachePath(file);
         removed = true;
       }
       const subDir = join(root, entry, sessionId);
@@ -612,6 +718,9 @@ const MAX_TRANSCRIPT_READ_BYTES = 8 * 1024 * 1024;
 
 export interface ParsedClaudeTranscript {
   sessionId: string;
+  path?: string;
+  mtimeMs?: number;
+  size?: number;
   cwd?: string;
   title?: string;
   model?: string;
@@ -889,7 +998,7 @@ export function readClaudeTranscriptEvents(
 
   // If the tail slice missed cwd/title, harvest them from the bounded head+tail metadata.
   if (!cwd || !title) {
-    const meta = readTranscriptMetadata(loc.path, st.size);
+    const { meta } = getCachedTranscriptMetadata(loc.path, st.mtimeMs, st.size);
     cwd ??= meta.cwd;
     title ??= meta.title;
   }
@@ -898,6 +1007,9 @@ export function readClaudeTranscriptEvents(
     lastTimestampMs ?? (Number.isFinite(st.mtimeMs) ? st.mtimeMs : Date.now());
   return {
     sessionId,
+    path: loc.path,
+    mtimeMs: st.mtimeMs,
+    size: st.size,
     ...((cwd ?? opts.fallbackCwd) ? { cwd: cwd ?? opts.fallbackCwd } : {}),
     ...(title ? { title } : {}),
     ...(model ? { model } : {}),

@@ -22885,8 +22885,14 @@
       // in startHealthPoll().
       // #184: the gateway's dot lived in the tab bar. Its fact now colours
       // the status line, which says so in words, and names when it was read.
+      let healthPollId = null;
+      let healthRecoveryTimer = null;
       function setStatusDot(ok) {
         gatewayOk = !!ok;
+        if (gatewayOk && healthRecoveryTimer) {
+          clearTimeout(healthRecoveryTimer);
+          healthRecoveryTimer = null;
+        }
         $('h1-status').title =
           (ok ? 'Gateway reachable' : 'Gateway unreachable') +
           ' · ' +
@@ -22898,15 +22904,28 @@
       // populates for owner tokens with a configured clients.toml - see
       // loadDaemonManifest above). A bare, unauthenticated /rc/health probe
       // covers every pairing, not just multi-daemon setups.
-      let healthPollId = null;
+      function probeGatewayHealth() {
+        if (document.hidden) return; // pause while backgrounded, like pollDaemonHealths
+        const armFastRetry = () => {
+          if (healthRecoveryTimer) return;
+          healthRecoveryTimer = setTimeout(() => {
+            healthRecoveryTimer = null;
+            probeGatewayHealth();
+          }, 10000);
+        };
+        fetch('/rc/health', { signal: AbortSignal.timeout(10000) })
+          .then((res) => {
+            setStatusDot(res.ok);
+            if (!res.ok) armFastRetry();
+          })
+          .catch(() => {
+            setStatusDot(false);
+            armFastRetry();
+          });
+      }
       function startHealthPoll() {
         if (healthPollId) return;
-        healthPollId = setInterval(() => {
-          if (document.hidden) return; // pause while backgrounded, like pollDaemonHealths
-          fetch('/rc/health', { signal: AbortSignal.timeout(10000) })
-            .then((res) => setStatusDot(res.ok))
-            .catch(() => setStatusDot(false));
-        }, 60000);
+        healthPollId = setInterval(probeGatewayHealth, 60000);
       }
 
       // Task #27: gate the workspace-control sections on the daemon's
@@ -30901,6 +30920,7 @@
         }
         if (ev.type === 'replay_complete') {
           slot.insideReplay = false;
+          slot.bgResyncCount = 0;
           armBgIdleVerify(slot);
           renderLiveStrip();
           return;
@@ -31059,7 +31079,9 @@
         const watermark =
           stBody && typeof stBody.lastEventId === 'number' && stBody.lastEventId >= 0
             ? stBody.lastEventId
-            : typeof slot.lastSeenEventId === 'number' && slot.lastSeenEventId > 0
+            : !slot.needsResync &&
+                typeof slot.lastSeenEventId === 'number' &&
+                slot.lastSeenEventId > 0
               ? slot.lastSeenEventId
               : null;
         slot.lastSeenEventId = watermark;
@@ -31227,6 +31249,7 @@
             if (!res.ok || slot.bgStream !== bg) {
               if (res && slot.bgStream === bg) {
                 if (res.status === 412) {
+                  slot.needsResync = true;
                   needsBgResync = true;
                 } else if (res.status >= 500) {
                   markSessionError(slot.sessionId, 'daemon unavailable', true);
@@ -31289,9 +31312,13 @@
                   eid = ev.id;
                 }
                 if (ev && ev.type === 'state_resync_required') {
+                  slot.needsResync = true;
                   needsBgResync = true;
                   ctl.abort();
                   break;
+                }
+                if (!slot.insideReplay && ev && ev.type === 'session_update') {
+                  slot.bgResyncCount = 0;
                 }
                 applyBackgroundFrame(slot, ev, eid);
               }
@@ -31307,11 +31334,20 @@
               bg.alive = false;
               slot.bgStream = null;
               if (needsBgResync) {
-                void resyncWarmSlotInBackground(slot).then((ok) => {
-                  if (ok && warmSessions.get(slot.sessionId) === slot) {
-                    startBackgroundWarmStream(slot, false);
-                  }
-                });
+                const resyncAttempt = (slot.bgResyncCount || 0) + 1;
+                slot.bgResyncCount = resyncAttempt;
+                if (resyncAttempt > 4) {
+                  scheduleBgStreamRetry(slot);
+                } else {
+                  void resyncWarmSlotInBackground(slot).then((ok) => {
+                    if (!ok || warmSessions.get(slot.sessionId) !== slot) return;
+                    if (resyncAttempt === 1) {
+                      startBackgroundWarmStream(slot, false);
+                    } else {
+                      scheduleBgStreamRetry(slot);
+                    }
+                  });
+                }
               } else if (shouldRetry) {
                 if (slot.turnOpen || slot.daemonTurnActive) {
                   void rcCall(
@@ -31592,9 +31628,15 @@
         renderStatusLine();
         renderStored();
 
+        const watchCursor =
+          slot.lastSeenEventId != null
+            ? slot.lastSeenEventId
+            : slot.model.items.length > 0 || slot.everConnected
+              ? null
+              : 0;
         void startWatch(
           sessionId,
-          slot.lastSeenEventId ?? 0,
+          watchCursor,
           nextTitle,
           { keepWarm: true },
         );
@@ -31669,6 +31711,9 @@
         if (!s || !s.live) {
           return s && s.sessionId && sessionErrors.has(s.sessionId) ? 'off' : 'warm';
         }
+        if (s.sessionId && daemonSessionDead.has(s.sessionId)) {
+          dropSessionErrorQuiet(s.sessionId);
+        }
         if (s.liveState && typeof liveDotState === 'function') {
           const lsState = liveDotState(s.liveState);
           if (lsState === 'wait' || lsState === 'run' || lsState === 'bg') {
@@ -31738,7 +31783,11 @@
             (ls && (ls.hasActivePrompt === true || ls.activeWorkState === 'active'));
           const isBg =
             slot.bgHasBgTasks || (ls && ls.hasRunningBackgroundTasks === true);
-          if (isWaiting || isWorking || isBg) {
+          const isAliveNow =
+            (curRow && curRow.live) ||
+            isSessionLiveInList(sid) ||
+            (slot.bgStream && slot.bgStream.alive);
+          if (isWaiting || isWorking || isBg || (isAliveNow && daemonSessionDead.has(sid))) {
             dropSessionErrorQuiet(sid);
           }
           const st = isWaiting
@@ -31749,7 +31798,7 @@
                 ? 'bg'
                 : sessionErrors.has(sid)
                   ? 'off'
-                  : (curRow && curRow.live) || isSessionLiveInList(sid) || (slot.bgStream && slot.bgStream.alive)
+                  : isAliveNow
                     ? 'idle'
                     : 'warm';
           // A connected warm slot's real-time SSE state is authoritative over a
@@ -33244,6 +33293,7 @@
             if (liveStateRefuses(res.status, failBody)) liveStateRefused.add(cwd); // R8
             return null;
           }
+          if (!gatewayOk) setStatusDot(true);
           const j = await res.json();
           if (!j || !Array.isArray(j.sessions)) return null;
           const m = new Map();
@@ -33359,7 +33409,10 @@
         if (
           s &&
           s.sessionId &&
-          (lsState === 'wait' || lsState === 'run' || lsState === 'bg')
+          (lsState === 'wait' ||
+            lsState === 'run' ||
+            lsState === 'bg' ||
+            daemonSessionDead.has(s.sessionId))
         ) {
           dropSessionErrorQuiet(s.sessionId);
         }
@@ -33515,6 +33568,7 @@
             folderReadFailures.set(cwd, describeFailure(res, failBody, did));
             return null;
           }
+          if (!gatewayOk) setStatusDot(true);
           const body = await res.json();
           folderReadFailures.delete(cwd);
           // issue #36: pass the server's `truncated` flag through so the
@@ -34670,12 +34724,13 @@
             return;
           }
           goneResumed.delete(id);
+          if (!gatewayOk) setStatusDot(true);
           setStatus('streaming');
           watchStreamAlive = true;
           lastWatchByteAt = Date.now();
           watchRetryAttempt = 0; // healthy connect: reset the self-heal backoff
           if (daemonSessionDead.has(id)) {
-            daemonSessionDead.delete(id);
+            clearSessionError(id);
           }
           renderStatusLine();
           $('composer').style.display = '';

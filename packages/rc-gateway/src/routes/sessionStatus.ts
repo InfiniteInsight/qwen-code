@@ -8,6 +8,7 @@ import type { RequestHandler } from 'express';
 import { UnknownSessionError, type SessionDaemon } from '../daemonPool.js';
 import { isSessionLevelGone } from '../daemonHttpError.js';
 import { isValidSessionId } from '../sessions/chatsPath.js';
+import { peekWalLatestId } from '../wal.js';
 
 /**
  * GET /session/:id/status - relay the daemon's per-session status summary so
@@ -16,6 +17,11 @@ import { isValidSessionId } from '../sessions/chatsPath.js';
  * the daemon's `DaemonSessionSummary`; its `pendingInteractions` array (when
  * present) holds the interactions still awaiting an answer, render-ready.
  *
+ * When `walDir` is provided, attaches `lastEventId` from the gateway's
+ * per-session WAL high-water mark so warm-stream read-only hydration and
+ * `state_resync_required` recovery can anchor directly at the WAL head instead
+ * of re-replaying from pre-gap cursors.
+ *
  * Read-scoped, bare namespace (transparent-proxy topology - 1:1 with the
  * daemon's own `GET /session/:id/status`). The gateway holds the daemon token;
  * the daemon does the work. Not audited: a status read is a poll (like the
@@ -23,6 +29,7 @@ import { isValidSessionId } from '../sessions/chatsPath.js';
  */
 export function createSessionStatusRoute(
   daemon: Pick<SessionDaemon, 'sessionStatus'>,
+  walDir?: string,
 ): RequestHandler {
   return async (req, res) => {
     const sessionId = req.params.id;
@@ -36,6 +43,13 @@ export function createSessionStatusRoute(
     }
     try {
       const status = await daemon.sessionStatus(sessionId);
+      if (walDir !== undefined && status && typeof status === 'object') {
+        const walHead = peekWalLatestId(walDir, sessionId);
+        if (typeof walHead === 'number') {
+          res.status(200).json({ ...status, lastEventId: walHead });
+          return;
+        }
+      }
       res.status(200).json(status);
     } catch (err) {
       // A session the daemon no longer knows is a 404, not the generic 502.

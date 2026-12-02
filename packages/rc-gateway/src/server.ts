@@ -1245,7 +1245,7 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     '/session/:id/status',
     requireScope(SESSION_READ, audit),
     enforceSessionLock(audit),
-    createSessionStatusRoute(deps.daemon),
+    createSessionStatusRoute(deps.daemon, deps.walDir),
   );
   // GET /session/:id/tasks - read-scope; the run log (agent, shell, monitor and
   // workflow tasks). 1:1 with the daemon's own route, and not audited, because a

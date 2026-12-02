@@ -4,7 +4,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Script } from 'node:vm';
@@ -276,5 +283,61 @@ describe('ConversationEngine registry and UI script check', () => {
       expect(() => new Script(body)).not.toThrow();
     }
     expect(count).toBeGreaterThan(0);
+  });
+
+  it('reuses cached Claude transcripts until the on-disk jsonl changes (#293)', async () => {
+    const base = await makeClaudeStore();
+    const bridge = new ClaudeBridge({
+      homeDir: base,
+      defaultWorkspaceCwd: '/home/evan/work',
+    });
+
+    const first = await bridge.getSessionTranscriptPage(CLAUDE_ID, {
+      limit: 10,
+    });
+    const second = await bridge.getSessionTranscriptPage(CLAUDE_ID, {
+      limit: 10,
+    });
+    expect(second.snapshot).toBe(first.snapshot);
+    expect(second.events).toHaveLength(3);
+
+    const file = join(
+      claudeProjectsDir(base),
+      '-home-evan-work',
+      `${CLAUDE_ID}.jsonl`,
+    );
+    await appendFile(
+      file,
+      `\n${JSON.stringify({
+        type: 'assistant',
+        sessionId: CLAUDE_ID,
+        cwd: '/home/evan/work',
+        timestamp: '2026-11-20T12:00:09.000Z',
+        isSidechain: false,
+        message: {
+          role: 'assistant',
+          model: 'claude-opus-5-5',
+          content: [{ type: 'text', text: 'Appended reply.' }],
+        },
+      })}`,
+      'utf8',
+    );
+
+    const third = await bridge.getSessionTranscriptPage(CLAUDE_ID, {
+      limit: 10,
+    });
+    expect(third.snapshot).toBe(first.snapshot);
+    expect(third.events).toHaveLength(4);
+  });
+
+  it('guards warm-stream resync watermarks and clears stale daemon-dead dots in public/index.html (#293)', async () => {
+    const htmlPath = resolve(import.meta.dirname, '../../public/index.html');
+    const html = await readFile(htmlPath, 'utf8');
+    expect(html).toContain('!slot.needsResync &&');
+    expect(html).toContain('slot.bgResyncCount');
+    expect(html).toContain(
+      'if (daemonSessionDead.has(id)) {\n            clearSessionError(id);\n          }',
+    );
+    expect(html).toContain('daemonSessionDead.has(s.sessionId)');
   });
 });

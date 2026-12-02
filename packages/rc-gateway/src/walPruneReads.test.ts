@@ -18,7 +18,10 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { segmentReads } = vi.hoisted(() => ({ segmentReads: [] as string[] }));
+const { segmentReads, walDirScans } = vi.hoisted(() => ({
+  segmentReads: [] as string[],
+  walDirScans: [] as string[],
+}));
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -28,7 +31,13 @@ vi.mock('node:fs', async (importOriginal) => {
       ...args,
     );
   }) as typeof actual.readFileSync;
-  const wrapped = { ...actual, readFileSync };
+  const readdirSync = ((...args: Parameters<typeof actual.readdirSync>) => {
+    walDirScans.push(String(args[0]));
+    return (actual.readdirSync as unknown as (...a: unknown[]) => unknown)(
+      ...args,
+    );
+  }) as typeof actual.readdirSync;
+  const wrapped = { ...actual, readFileSync, readdirSync };
   return { ...wrapped, default: wrapped };
 });
 
@@ -134,5 +143,28 @@ describe('SessionWal append reads', () => {
 
     expect(segmentReads).toEqual([]);
     expect(wal.earliestId()).toBe(37);
+  });
+
+  it('calls neither readdirSync nor readFileSync on steady non-rotating appends past maxEvents (#293)', () => {
+    const wal = new SessionWal({
+      dir,
+      sessionId: SESSION_ID,
+      maxEvents: 100,
+      segmentMaxBytes: 64 * 1024 * 1024,
+      compactAfterBytes: 64 * 1024 * 1024,
+    });
+    for (let id = 1; id <= 100; id++) wal.append(frame(id));
+
+    segmentReads.length = 0;
+    walDirScans.length = 0;
+    // Cross the 4,096-entry amortized framesHead compaction threshold multiple times.
+    for (let id = 101; id <= 10_100; id++) wal.append(frame(id));
+
+    expect(segmentReads).toEqual([]);
+    expect(walDirScans).toEqual([]);
+    expect(wal.count()).toBe(100);
+    expect(wal.earliestId()).toBe(10_001);
+    expect(wal.latestId()).toBe(10_100);
+    wal.close();
   });
 });
