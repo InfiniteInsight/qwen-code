@@ -20,6 +20,7 @@ import {
 } from '@qwen-code/qwen-code-core';
 import type { DaemonLogger } from './daemon-logger.js';
 import type { DaemonTrustPolicySnapshot } from '../config/daemon-trust-policy.js';
+import { SettingsWatcher } from '../config/settingsWatcher.js';
 import type {
   DaemonMetricsBucket,
   DaemonPerfSnapshot,
@@ -698,6 +699,11 @@ export interface ServeAppDeps {
   ) => Promise<void>;
   updateModelContextWindow?: import('./routes/workspace-models.js').WorkspaceModelsRouteDeps['updateModelContextWindow'];
   sessionArtifactsPersistenceAvailable?: boolean;
+  /**
+   * Optional override for on-disk `settings.json` watcher (`modelProviders`
+   * hot-reload). Defaults to enabled in production and disabled under Vitest.
+   */
+  watchSettingsOnDisk?: boolean;
   /**
    * Test/embed override for the native directory picker probe. Production
    * evaluates `isNativeDirectoryPickerAvailable()`; tests pin this so the
@@ -3260,6 +3266,68 @@ export function createServeApp(
     }
   };
 
+  // Watch user + workspace settings.json on disk so hand-edits to
+  // `modelProviders` hot-reload into live serve sessions without needing a
+  // daemon restart (mirrors interactive mode's SettingsWatcher in llm.tsx).
+  const serveSettingsWatcher = (() => {
+    const enabled = deps.watchSettingsOnDisk ?? !process.env['VITEST'];
+    if (!enabled) return undefined;
+    try {
+      const trusted = isPrimaryWorkspaceTrusted();
+      const watchedSettings = loadSettings(primaryBoundWorkspace, {
+        skipLoadEnvironment: true,
+        skipWorkspaceSettings: !trusted,
+        workspaceTrusted: trusted,
+      });
+      const watcher = new SettingsWatcher(watchedSettings);
+      let lastModelProviders = JSON.stringify(
+        watchedSettings.merged.modelProviders ?? {},
+      );
+      watcher.addChangeListener(async (events) => {
+        const nextModelProviders = JSON.stringify(
+          watchedSettings.merged.modelProviders ?? {},
+        );
+        if (nextModelProviders === lastModelProviders) {
+          return;
+        }
+        lastModelProviders = nextModelProviders;
+        const scope = events.some((e) => e.scope === SettingScope.User)
+          ? SettingScope.User
+          : SettingScope.Workspace;
+        try {
+          const result = await syncModelProvidersRuntime(
+            'SettingsWatcher settings.json',
+            scope,
+          );
+          daemonLog?.info(
+            `[serve] settings.json modelProviders hot-reload (${scope}): ${result.status}`,
+          );
+          broadcastSettingsChanged(
+            'modelProviders',
+            watchedSettings.merged.modelProviders,
+            scope === SettingScope.User ? 'user' : 'workspace',
+            undefined,
+          );
+        } catch (err) {
+          daemonLog?.warn(
+            `[serve] settings.json modelProviders hot-reload failed: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      });
+      watcher.startWatching();
+      return watcher;
+    } catch (err) {
+      daemonLog?.warn(
+        `[serve] Failed to start settings.json watcher: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return undefined;
+    }
+  })();
+
   if (deps.persistSetting) {
     const persistSetting = deps.persistSetting;
     registerWorkspaceSettingsRoutes(app, {
@@ -4242,6 +4310,9 @@ export function createServeApp(
       stopAppResource(locals.stopExtensionGenerationReconciler);
       stopAppResource(locals.stopSessionAgentOrchestrators);
       stopAppResource(locals.stopHostedMountHandbacks);
+      stopAppResource(() => {
+        void serveSettingsWatcher?.stopWatching();
+      });
       stopAppResource(() => deviceFlowRegistry.dispose());
       stopAppResource(() => rateLimiter?.setDraining(true));
       stopAppResource(() => rateLimiter?.dispose());
