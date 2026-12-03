@@ -37,6 +37,9 @@ const {
   resolveWalRetention,
   sweepWalDir,
   formatHostTabsLine,
+  resolveGatewayHeapMb,
+  buildGatewayServeCmd,
+  formatHeapCeilingsLine,
   runServe,
 } = await import('./cli.js');
 
@@ -58,6 +61,8 @@ const PARSE_SERVE_FLAGS_ENV = [
   'QWEN_RC_LLAMA_SWAP_URL',
   'QWEN_RC_MAX_ATTACHMENT_BYTES',
   'QWEN_RC_MAX_DAEMONS',
+  'QWEN_RC_DAEMON_HEAP_MB',
+  'QWEN_RC_GATEWAY_HEAP_MB',
   'QWEN_RC_PROMPT_TIMEOUT_SEC',
   'QWEN_RC_NO_WAL',
   'QWEN_RC_REOPEN_CRASHED_TABS',
@@ -658,5 +663,76 @@ describe('--reopen-crashed-tabs (#212)', () => {
       '--reopen-crashed-tabs to reopen automatically',
     );
     expect(formatHostTabsLine(true)).toContain('reopened automatically once');
+  });
+});
+
+describe('gateway and pooled daemon heap ceilings (#291)', () => {
+  it('reads --daemon-heap-mb in both forms and from QWEN_RC_DAEMON_HEAP_MB, flag over env', () => {
+    expect(parseServeFlags([]).daemonHeapMb).toBeUndefined();
+    expect(parseServeFlags(['--daemon-heap-mb', '8192'])).toMatchObject({
+      daemonHeapMb: 8192,
+      daemonHeapMbFrom: '--daemon-heap-mb',
+    });
+    expect(parseServeFlags(['--daemon-heap-mb=12288'])).toMatchObject({
+      daemonHeapMb: 12288,
+      daemonHeapMbFrom: '--daemon-heap-mb',
+    });
+    process.env.QWEN_RC_DAEMON_HEAP_MB = '6144';
+    expect(parseServeFlags([])).toMatchObject({
+      daemonHeapMb: 6144,
+      daemonHeapMbFrom: 'QWEN_RC_DAEMON_HEAP_MB',
+    });
+    expect(parseServeFlags(['--daemon-heap-mb', '10240']).daemonHeapMb).toBe(
+      10240,
+    );
+  });
+
+  it('rejects invalid --daemon-heap-mb and QWEN_RC_GATEWAY_HEAP_MB values', () => {
+    expect(() => parseServeFlags(['--daemon-heap-mb', '0'])).toThrow(
+      /--daemon-heap-mb: expected a positive whole number, got "0"/,
+    );
+    expect(() => resolveGatewayHeapMb('nope')).toThrow(
+      /QWEN_RC_GATEWAY_HEAP_MB: expected a positive whole number, got "nope"/,
+    );
+  });
+
+  it('builds gateway serveCmd with explicit --max-old-space-size for systemd-run', () => {
+    expect(resolveGatewayHeapMb(undefined)).toBe(8192);
+    expect(resolveGatewayHeapMb('12288')).toBe(12288);
+    expect(buildGatewayServeCmd('/usr/bin/node', '/app/cli.js')).toEqual([
+      '/usr/bin/node',
+      '--max-old-space-size=8192',
+      '/app/cli.js',
+    ]);
+    expect(buildGatewayServeCmd('/usr/bin/node', '/app/cli.js', 16384)).toEqual(
+      ['/usr/bin/node', '--max-old-space-size=16384', '/app/cli.js'],
+    );
+  });
+
+  it('formats the boot heap-ceiling line for both spawned and attached daemons', () => {
+    expect(
+      formatHeapCeilingsLine({
+        gatewayHeapLimitBytes: 8240 * 1024 * 1024,
+      }),
+    ).toBe(
+      'qwen-rc serve: heap ceiling gateway 8240 MiB (V8 heap_size_limit); pooled daemons 8192 MiB (default)',
+    );
+    expect(
+      formatHeapCeilingsLine({
+        gatewayHeapLimitBytes: 8240 * 1024 * 1024,
+        daemonHeapMb: 12288,
+        daemonHeapMbFrom: '--daemon-heap-mb',
+      }),
+    ).toBe(
+      'qwen-rc serve: heap ceiling gateway 8240 MiB (V8 heap_size_limit); pooled daemons 12288 MiB (--daemon-heap-mb)',
+    );
+    expect(
+      formatHeapCeilingsLine({
+        gatewayHeapLimitBytes: 4137 * 1024 * 1024,
+        attached: true,
+      }),
+    ).toBe(
+      'qwen-rc serve: heap ceiling gateway 4137 MiB (V8 heap_size_limit); daemon attached (external)',
+    );
   });
 });

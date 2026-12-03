@@ -8,6 +8,15 @@ import { randomBytes } from 'node:crypto';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { DaemonClient } from '@qwen-code/sdk';
 
+/**
+ * Default V8 old-space heap ceiling (in MiB) for the gateway and for spawned
+ * `qwen serve` daemons (#291). Unflagged 64-bit Node defaults to ~4 GiB
+ * (`heap_size_limit` ~4137 MiB), which both the gateway main process and
+ * pooled `qwen serve` daemons hit under multi-session load on a 78 GiB host.
+ */
+export const DEFAULT_GATEWAY_HEAP_MB = 8192;
+export const DEFAULT_DAEMON_HEAP_MB = 8192;
+
 export interface SpawnedDaemon {
   baseUrl: string;
   token: string | undefined;
@@ -73,6 +82,15 @@ export interface StartDaemonOptions {
    * upload path. Unset leaves whatever the daemon would inherit untouched.
    */
   maxAttachmentBytes?: number;
+  /**
+   * V8 old-space heap ceiling in MiB passed to spawned `qwen serve` daemons
+   * via `NODE_OPTIONS=--max-old-space-size=<mb>` (#291). Defaults to
+   * `DEFAULT_DAEMON_HEAP_MB` (8192). Works across `node` binaries, shebang
+   * scripts, and bash shims (`qwen-fork`); `qwen serve` scrubs inherited
+   * `NODE_OPTIONS` after boot so ACP children and tool subprocesses do not
+   * inherit the daemon's ceiling.
+   */
+  daemonHeapMb?: number;
 }
 
 export interface DaemonHandle {
@@ -123,20 +141,46 @@ export function buildServeArgs(port: number, workspaceCwd?: string): string[] {
 }
 
 /**
+ * Return `NODE_OPTIONS` with any prior `--max-old-space-size` /
+ * `--max_old_space_size` token replaced by `--max-old-space-size=<heapMb>`,
+ * preserving unrelated options (#291).
+ */
+export function withNodeMaxOldSpaceSize(
+  existingNodeOptions: string | undefined,
+  heapMb: number,
+): string {
+  const stripped = (existingNodeOptions ?? '')
+    .replace(/--max[-_]old[-_]space[-_]size(?:=\S+|\s+\S+)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const flag = `--max-old-space-size=${heapMb}`;
+  return stripped ? `${stripped} ${flag}` : flag;
+}
+
+/**
  * The environment a spawned daemon runs with: the gateway's own, the daemon
- * token, and (when the gateway has a configured attachment limit) that limit
- * as the daemon's per-attachment cap.
+ * token, an explicit V8 old-space ceiling (#291), and (when the gateway has a
+ * configured attachment limit) that limit as the daemon's per-attachment cap.
  */
 export function buildDaemonEnv(
   base: NodeJS.ProcessEnv,
   token: string,
   maxAttachmentBytes?: number,
+  daemonHeapMb: number = DEFAULT_DAEMON_HEAP_MB,
 ): NodeJS.ProcessEnv {
   return {
     ...base,
     QWEN_SERVER_TOKEN: token,
     ...(maxAttachmentBytes !== undefined
       ? { QWEN_SESSION_ATTACHMENT_MAX_ITEM_BYTES: String(maxAttachmentBytes) }
+      : {}),
+    ...(daemonHeapMb > 0
+      ? {
+          NODE_OPTIONS: withNodeMaxOldSpaceSize(
+            base['NODE_OPTIONS'],
+            daemonHeapMb,
+          ),
+        }
       : {}),
   };
 }
@@ -148,6 +192,7 @@ function defaultSpawner(
   port: number,
   workspaceCwd?: string,
   maxAttachmentBytes?: number,
+  daemonHeapMb?: number,
 ): SpawnedDaemon {
   // Ephemeral-port (0) read-back from the daemon's stdout is not implemented;
   // polling http://127.0.0.1:0 would never connect. Fail loudly instead of
@@ -170,7 +215,12 @@ function defaultSpawner(
   // daemon, which reparents to init and survives. Group-kill reaches both. We do
   // NOT `unref()` - we keep tracking the child.
   const spawnOpts: SpawnOptions = {
-    env: buildDaemonEnv(process.env, token, maxAttachmentBytes),
+    env: buildDaemonEnv(
+      process.env,
+      token,
+      maxAttachmentBytes,
+      daemonHeapMb ?? DEFAULT_DAEMON_HEAP_MB,
+    ),
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
     ...(workspaceCwd && { cwd: workspaceCwd }),
@@ -233,8 +283,9 @@ function defaultSpawner(
     child.on('exit', (code, signal) => {
       const how = signal ? `signal ${signal}` : `code ${code}`;
       const tail = stderrTail.trim();
+      const where = workspaceCwd ? ` [workspace=${workspaceCwd}]` : '';
       const reason =
-        `"${qwenBin} serve" exited with ${how}` +
+        `"${qwenBin} serve"${where} exited with ${how}` +
         (tail ? `: ${tail.slice(-500)}` : '');
       // The shim exited; the daemon grandchild (or an orphaned MCP/tool
       // descendant after an unexpected daemon crash) may linger. Reap any
@@ -316,6 +367,7 @@ export async function startDaemon(
           port,
           opts.workspaceCwd,
           opts.maxAttachmentBytes,
+          opts.daemonHeapMb,
         );
     daemon = new DaemonClient({
       baseUrl: spawned.baseUrl,
