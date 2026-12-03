@@ -169,7 +169,12 @@ describe('GET /session/:id/status', () => {
     expect(sharedWalCount()).toBe(beforeHandles);
 
     const wal = getSharedWal(tmpWalDir, SID);
-    wal.append({ id: 4158, v: 1, type: 'session_update', data: { text: 'ok' } });
+    wal.append({
+      id: 4158,
+      v: 1,
+      type: 'session_update',
+      data: { text: 'ok' },
+    });
     wal.append({
       id: 4159,
       v: 1,

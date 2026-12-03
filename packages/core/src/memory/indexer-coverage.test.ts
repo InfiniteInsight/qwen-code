@@ -20,7 +20,10 @@ import {
 } from './paths.js';
 import { ensureAutoMemoryScaffold } from './store.js';
 import { MAX_SCANNED_MEMORY_FILES } from './structured-scan.js';
-import { INDEX_TRUNCATION_WARNING } from './index-budget.js';
+import {
+  INDEX_SCAN_CAP_NOTICE_START,
+  INDEX_TRUNCATION_NOTICE_START,
+} from './index-budget.js';
 
 const BUDGET_ENV = {
   lines: 'QWEN_MEMORY_INDEX_MAX_LINES',
@@ -137,7 +140,8 @@ describe('auto-memory index coverage', () => {
     expect(
       targets.has(`bulk/doc-${String(count - 1).padStart(4, '0')}.md`),
     ).toBe(true);
-    expect(content).not.toContain(INDEX_TRUNCATION_WARNING);
+    expect(content).not.toContain(INDEX_TRUNCATION_NOTICE_START.trimStart());
+    expect(content).not.toContain(INDEX_SCAN_CAP_NOTICE_START.trimStart());
   });
 
   it('indexes every user-level file past the scan file cap when the budget fits them', async () => {
@@ -155,7 +159,8 @@ describe('auto-memory index coverage', () => {
 
     expect(linkTargets(content).size).toBe(count);
     expect(content).toContain('bulk/doc-0000.md');
-    expect(content).not.toContain(INDEX_TRUNCATION_WARNING);
+    expect(content).not.toContain(INDEX_TRUNCATION_NOTICE_START.trimStart());
+    expect(content).not.toContain(INDEX_SCAN_CAP_NOTICE_START.trimStart());
   });
 
   it('writes the truncation warning when the corpus exceeds the line budget', async () => {
@@ -180,7 +185,7 @@ describe('auto-memory index coverage', () => {
     );
 
     expect(persisted).toBe(content);
-    expect(persisted).toContain(INDEX_TRUNCATION_WARNING);
+    expect(persisted).toContain(INDEX_SCAN_CAP_NOTICE_START.trimStart());
     const targets = linkTargets(persisted);
     expect(targets.size).toBe(MAX_SCANNED_MEMORY_FILES);
     expect(targets.has('bulk/doc-0000.md')).toBe(false);
