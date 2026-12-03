@@ -571,6 +571,15 @@ export const MainContent = ({
     ],
   );
 
+  // Constrain Ink's position:absolute <Static> container to terminalWidth so
+  // nested fixed-prefix rows (e.g. Markdown list items inside prefixed
+  // assistant messages) cannot inflate its Yoga shrink-to-fit width past the
+  // terminal edge and trigger mid-word soft wraps in scrollback.
+  const staticStyle = useMemo(
+    () => ({ width: terminalWidth }),
+    [terminalWidth],
+  );
+
   if (useVirtualScroll) {
     const scrollContainerHeight = Math.max(
       0,
@@ -645,6 +654,7 @@ export const MainContent = ({
       <Static
         key={`${historyRemountKey}-${uiState.currentModel}`}
         items={staticItems}
+        style={staticStyle}
       >
         {renderStaticItem}
       </Static>
