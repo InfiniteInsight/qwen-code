@@ -150,8 +150,13 @@ export class SessionWal {
    * Per-frame metadata for every retained event across all segments, in
    * ascending id order. Used to compute counts/horizon and to enforce the
    * bound by dropping leading frames / pruning segments.
+   *
+   * `framesHead` indexes the first live entry in `frames` so dropping one
+   * frame per streaming token past `maxEvents` (100,000) advances an integer
+   * in O(1) instead of copying a 100k-element array on every append.
    */
   private frames: FrameMeta[] = [];
+  private framesHead = 0;
   /**
    * Last frame id in file order per segment, keyed by numeric suffix (0 = the
    * active segment). A rotated segment is never written again, so its id is
@@ -242,7 +247,7 @@ export class SessionWal {
    * evicted handle's count is corrected by its next append anyway.
    */
   count(): number {
-    return this.frames.length;
+    return this.frames.length - this.framesHead;
   }
 
   // -- write path ---------------------------------------------------------
@@ -437,6 +442,7 @@ export class SessionWal {
    */
   private recover(): void {
     this.frames = [];
+    this.framesHead = 0;
     this.segLastId.clear();
     this._earliest = null;
     this._latest = null;
@@ -523,6 +529,11 @@ export class SessionWal {
     // frame yet, so its (absent) entry is not restored here.
     const shifted = new Map<number, number | null>();
     for (const [n, last] of this.segLastId) shifted.set(n + 1, last);
+    for (const n of suffixes) {
+      if (!shifted.has(n + 1)) {
+        shifted.set(n + 1, undefined as unknown as number | null);
+      }
+    }
     this.segLastId = shifted;
     this.activeBytes = 0;
     // The renamed-away file took the active segment's frames (and any dead head
@@ -565,22 +576,23 @@ export class SessionWal {
    * only asked to open.
    */
   private applyBound(): void {
-    if (this.frames.length === 0) {
+    const total = this.frames.length - this.framesHead;
+    if (total <= 0) {
       return;
     }
 
     // Bound A: event count. The oldest index we may keep.
     let keepFromCount = 0;
-    if (this.frames.length > this.maxEvents) {
-      keepFromCount = this.frames.length - this.maxEvents;
+    if (total > this.maxEvents) {
+      keepFromCount = total - this.maxEvents;
     }
 
     // Bound B: wall-clock horizon.
     const cutoffMs = this.now() - this.horizonSec * 1000;
     let keepFromHorizon = 0;
     while (
-      keepFromHorizon < this.frames.length &&
-      this.frames[keepFromHorizon]!.appendedAtMs < cutoffMs
+      keepFromHorizon < total &&
+      this.frames[this.framesHead + keepFromHorizon]!.appendedAtMs < cutoffMs
     ) {
       keepFromHorizon += 1;
     }
@@ -600,7 +612,7 @@ export class SessionWal {
     // path, with no frame written.
     const dropCount = Math.min(
       Math.max(keepFromCount, keepFromHorizon),
-      this.frames.length - 1,
+      total - 1,
     );
     if (dropCount <= 0) {
       return;
@@ -612,18 +624,24 @@ export class SessionWal {
     // range; frames dropped from further back live in rotated segments, where
     // the write-path callers' pruneEmptySegments() deletes the whole file once
     // this index no longer reaches into it.
-    const firstActiveIdx = this.frames.length - this.activeFrameCount;
+    const firstActiveIdx = total - this.activeFrameCount;
     if (dropCount > firstActiveIdx) {
-      for (let i = Math.max(0, firstActiveIdx); i < dropCount; i++) {
-        this.deadBytes += this.frames[i]!.frameBytes;
+      const start = Math.max(0, firstActiveIdx);
+      for (let i = start; i < dropCount; i++) {
+        this.deadBytes += this.frames[this.framesHead + i]!.frameBytes;
       }
-      this.activeFrameCount -= dropCount - Math.max(0, firstActiveIdx);
+      this.activeFrameCount -= dropCount - start;
     }
 
-    this.frames = this.frames.slice(dropCount);
-    this._earliest = this.frames.length > 0 ? this.frames[0]!.id : null;
-    if (this.frames.length === 0) {
+    this.framesHead += dropCount;
+    const remaining = this.frames.length - this.framesHead;
+    this._earliest = remaining > 0 ? this.frames[this.framesHead]!.id : null;
+    if (remaining === 0) {
       this._latest = null;
+    }
+    if (this.framesHead >= 4_096 && this.framesHead * 4 >= this.frames.length) {
+      this.frames = this.frames.slice(this.framesHead);
+      this.framesHead = 0;
     }
   }
 
@@ -731,8 +749,19 @@ export class SessionWal {
    * earliest retained id. We never delete the active segment here.
    */
   private pruneEmptySegments(): void {
+    if (
+      this.segLastId.size === 0 ||
+      (this.segLastId.size === 1 && this.segLastId.has(0))
+    ) {
+      return;
+    }
     const earliest = this._earliest;
-    for (const n of this.rotatedSuffixesDescending()) {
+    const rotated: number[] = [];
+    for (const n of this.segLastId.keys()) {
+      if (n >= 1) rotated.push(n);
+    }
+    rotated.sort((a, b) => b - a);
+    for (const n of rotated) {
       const path = this.segPath(n);
       // A rotated segment is immutable, so its last id is read once and kept.
       // Re-reading it here cost a full segment scan on every append once the
@@ -855,6 +884,26 @@ export function getSharedWal(dir: string, sessionId: string): SessionWal {
     victim?.markEvicted();
   }
   return wal;
+}
+
+/**
+ * Latest WAL event id for `sessionId` when a WAL exists in memory or on disk,
+ * or `null` without allocating/evicting registry handles when no log exists.
+ */
+export function peekWalLatestId(dir: string, sessionId: string): number | null {
+  const key = `${dir}/${sessionId}`;
+  const existing = sharedWalRegistry.get(key);
+  if (existing !== undefined) {
+    return existing.latestId();
+  }
+  const walDir = join(dir, 'wal');
+  if (
+    !existsSync(join(walDir, `${sessionId}.log`)) &&
+    !existsSync(join(walDir, `${sessionId}.log.1`))
+  ) {
+    return null;
+  }
+  return getSharedWal(dir, sessionId).latestId();
 }
 
 /** Drop a session's WAL handle, closing its fd. Used when a session ends. */

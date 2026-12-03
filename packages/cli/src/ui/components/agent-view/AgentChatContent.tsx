@@ -362,6 +362,11 @@ export const AgentChatContent = ({
   // renderRangeEnd]` unmounts the dialog together with its `useKeypress`
   // subscription, which blocks the agent round with nothing on screen to
   // answer and no timeout to recover it.
+  const staticStyle = useMemo(
+    () => ({ width: terminalWidth }),
+    [terminalWidth],
+  );
+
   const approvalPending = pendingApprovals.size > 0;
 
   // Two halves, both required. Quieting the viewport alone would trap a user
@@ -440,6 +445,7 @@ export const AgentChatContent = ({
           all items on the cleared screen. */}
       <Static
         key={`agent-${instanceKey}-${historyRemountKey}`}
+        style={staticStyle}
         items={[
           <AgentHeader
             key="agent-header"

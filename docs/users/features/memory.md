@@ -107,6 +107,8 @@ The warning for a partially loaded index distinguishes the line and character bu
 
 A bounded, single-paragraph trailing writer notice is excluded from prompt budgeting. When all saved entries fit, Qwen preserves that notice without claiming that more entries were omitted while loading. Regenerating a saturated index can refill space freed by shorter descriptions, so the size of the saved file need not shrink immediately. For project, user, and team memory, edit the topic files' `description` frontmatter and check the regenerated index. An empty description can fall back to the memory type, so shortening frontmatter does not guarantee that every entry will fit. Direct index-line edits can be replaced by the next managed write. Keep full link targets intact even when a link exceeds 150 units; shorten display metadata or prune or merge topic files instead of cutting links.
 
+A link entry costs 45-140 code units before any description, and only the description after the em dash separator can be trimmed. So the character budget, not your prose, decides how many topic files a store can index: a store whose link targets alone exceed the limit cannot be fixed by shortening descriptions. Raise the budget for one install with `QWEN_MEMORY_INDEX_MAX_LINES` and `QWEN_MEMORY_INDEX_MAX_CHARS`, which have to be in the environment before Qwen Code starts (for example `export QWEN_MEMORY_INDEX_MAX_CHARS=40000`). A `.env` file is read later than these values, so an entry there may not apply. Both accept the default up to their ceiling, and the index is injected into every prompt, so a larger budget means a larger prompt.
+
 #### Pinned memory
 
 Put hand-curated documents that automatic memory maintenance should preserve

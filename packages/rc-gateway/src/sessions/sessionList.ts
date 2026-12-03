@@ -13,6 +13,10 @@ import { parentOf, spawnedByOf } from './lineage.js';
 /** One node in a flat workspace session listing. */
 export interface SessionListItem {
   sessionId: string;
+  /** Conversation engine ('qwen' by default when omitted; 'antigravity' for Antigravity CLI conversations). */
+  engine?: 'qwen' | 'antigravity';
+  /** Workspace directory for this conversation when known per-row. */
+  cwd?: string;
   /** The fork parent, when this session is a fork. Omitted for a root. */
   parentSessionId?: string;
   /**

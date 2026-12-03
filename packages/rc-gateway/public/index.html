@@ -2805,6 +2805,51 @@
       #list-folder .chg {
         flex: none;
       }
+      /* Engine filter chip bar (All | Qwen | Antigravity) under the folder line */
+      #list-engines {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 16px;
+        border-bottom: 1px solid var(--g1-line);
+        background: var(--g1-page);
+      }
+      #list-engines .eng-chip,
+      #new-session-engines .eng-pick {
+        flex: 0 0 auto;
+        min-height: 28px;
+        padding: 0 12px;
+        border: 1px solid var(--g1-edge);
+        border-radius: 14px;
+        background: transparent;
+        color: var(--g1-ink-mid);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #list-engines .eng-chip[aria-pressed='true'],
+      #new-session-engines .eng-pick[aria-pressed='true'] {
+        background: var(--g1-on);
+        border-color: var(--g1-link);
+        color: var(--g1-ink-hi);
+      }
+      #list-engines .eng-chip[data-engine='antigravity'][aria-pressed='true'],
+      #new-session-engines .eng-pick[data-engine='antigravity'][aria-pressed='true'] {
+        background: rgba(163, 113, 247, 0.18);
+        border-color: #a371f7;
+        color: #e2c5ff;
+      }
+      #new-session-engines {
+        display: flex;
+        gap: 8px;
+        padding: 4px 16px 8px;
+      }
+      #new-session-engines .eng-pick {
+        min-height: 34px;
+        padding: 0 14px;
+        font-size: 13px;
+      }
       /* The rows scroll; the head, the folder line and the button below do
          not. A block box rather than a flex one, so the rows take its width
          and a long preview ellipsizes instead of widening the list. */
@@ -2953,6 +2998,18 @@
       }
       #past-list .s .tabbadge[data-state='ghost'] {
         color: var(--g1-warn);
+      }
+      #past-list .s .engbadge {
+        flex: none;
+        padding: 0 6px;
+        border: 1px solid #a371f7;
+        border-radius: 8px;
+        font-size: 11px;
+        line-height: 16px;
+        font-weight: 600;
+        white-space: nowrap;
+        color: #d2a8ff;
+        background: rgba(163, 113, 247, 0.14);
       }
       #past-list .s .sub {
         font-size: 13px;
@@ -6385,6 +6442,11 @@
           <span class="sp"></span>
           <svg class="chg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
         </button>
+        <div id="list-engines" role="group" aria-label="Filter by engine">
+          <button type="button" class="eng-chip" data-engine="all" aria-pressed="true">All</button>
+          <button type="button" class="eng-chip" data-engine="qwen" aria-pressed="false">Qwen</button>
+          <button type="button" class="eng-chip" data-engine="antigravity" aria-pressed="false">Antigravity</button>
+        </div>
         <div class="scr-body" id="list-body">
           <!-- issue #36: bounded. #past-pager holds the prev/next controls
                (JS-rendered, empty for a single page). -->
@@ -6446,6 +6508,11 @@
               <button id="gh-pick-use" type="button">Clone into this folder</button>
               <button id="gh-pick-cancel" type="button">Cancel</button>
             </div>
+          </div>
+          <div class="grp">Engine</div>
+          <div id="new-session-engines" role="group" aria-label="Conversation engine">
+            <button type="button" class="eng-pick" data-engine="qwen" aria-pressed="true">Qwen Code</button>
+            <button type="button" class="eng-pick" data-engine="antigravity" aria-pressed="false">Antigravity</button>
           </div>
           <div class="grp">Recent folders</div>
           <div id="dir-recent">(no recent folders yet)</div>
@@ -6674,6 +6741,9 @@
                     hidden
                   >
                     Force restart
+                  </button>
+                  <button type="button" id="h1-daemon-retry-resume" hidden>
+                    Retry resume
                   </button>
                   <button type="button" id="h1-daemon-confirm" hidden>
                     Confirm restart
@@ -15872,10 +15942,7 @@
         }
         const isRecordArtifact =
           tname === 'record_artifact' ||
-          /^(record_artifact|recordartifact|recording artifact)\b/i.test(
-            label,
-          ) ||
-          !!(inp && typeof inp.workspacePath === 'string');
+          /^(record_artifact|recordartifact|recording artifact)\b/i.test(label);
         const isImageGen =
           tname === 'image_gen' ||
           /^(image_gen|generateimage|generate an image)\b/i.test(label);
@@ -15912,26 +15979,7 @@
           return out;
         }
         let candidate = '';
-        if (isRecordArtifact && Array.isArray(item.result)) {
-          for (const c of item.result) {
-            const text =
-              c && typeof c.text === 'string'
-                ? c.text
-                : c && c.content && typeof c.content.text === 'string'
-                  ? c.content.text
-                  : '';
-            if (!text) continue;
-            if (/^Recorded \d+ artifacts? from directory\b/m.test(text)) {
-              return out;
-            }
-            const m = text.match(/(?:^|\n)workspacePath:\s*([^\r\n]+)/);
-            if (m && m[1]) {
-              candidate = m[1].trim();
-              break;
-            }
-          }
-        }
-        if (!candidate && inp) {
+        if (inp) {
           candidate =
             strOr(inp.workspacePath, '') ||
             strOr(inp.file_path, '') ||
@@ -17842,7 +17890,10 @@
           return { currentEffort: '', effortName: '', availableEfforts: [] };
         }
         const opt = configOptions.find(
-          (o) => o && typeof o === 'object' && o.id === 'reasoning_effort',
+          (o) =>
+            o &&
+            typeof o === 'object' &&
+            (o.id === 'reasoning_effort' || o.id === 'thought_level'),
         );
         if (!opt) {
           return { currentEffort: '', effortName: '', availableEfforts: [] };
@@ -18335,7 +18386,10 @@
             return;
           }
         }
-        if (su === 'config_options_update' && Array.isArray(u.configOptions)) {
+        if (
+          (su === 'config_options_update' || su === 'config_option_update') &&
+          Array.isArray(u.configOptions)
+        ) {
           if (ctxInfo) {
             applyConfigOptionsUpdate(u.configOptions);
             renderFooter();
@@ -22821,8 +22875,14 @@
       // in startHealthPoll().
       // #184: the gateway's dot lived in the tab bar. Its fact now colours
       // the status line, which says so in words, and names when it was read.
+      let healthPollId = null;
+      let healthRecoveryTimer = null;
       function setStatusDot(ok) {
         gatewayOk = !!ok;
+        if (gatewayOk && healthRecoveryTimer) {
+          clearTimeout(healthRecoveryTimer);
+          healthRecoveryTimer = null;
+        }
         $('h1-status').title =
           (ok ? 'Gateway reachable' : 'Gateway unreachable') +
           ' · ' +
@@ -22834,15 +22894,28 @@
       // populates for owner tokens with a configured clients.toml - see
       // loadDaemonManifest above). A bare, unauthenticated /rc/health probe
       // covers every pairing, not just multi-daemon setups.
-      let healthPollId = null;
+      function probeGatewayHealth() {
+        if (document.hidden) return; // pause while backgrounded, like pollDaemonHealths
+        const armFastRetry = () => {
+          if (healthRecoveryTimer) return;
+          healthRecoveryTimer = setTimeout(() => {
+            healthRecoveryTimer = null;
+            probeGatewayHealth();
+          }, 10000);
+        };
+        fetch('/rc/health', { signal: AbortSignal.timeout(10000) })
+          .then((res) => {
+            setStatusDot(res.ok);
+            if (!res.ok) armFastRetry();
+          })
+          .catch(() => {
+            setStatusDot(false);
+            armFastRetry();
+          });
+      }
       function startHealthPoll() {
         if (healthPollId) return;
-        healthPollId = setInterval(() => {
-          if (document.hidden) return; // pause while backgrounded, like pollDaemonHealths
-          fetch('/rc/health', { signal: AbortSignal.timeout(10000) })
-            .then((res) => setStatusDot(res.ok))
-            .catch(() => setStatusDot(false));
-        }, 60000);
+        healthPollId = setInterval(probeGatewayHealth, 60000);
       }
 
       // Task #27: gate the workspace-control sections on the daemon's
@@ -27826,13 +27899,126 @@
       }
 
       // ---- Conversation GUID copy & per-conversation daemon controls -------
+      const DAEMON_RESTART_CLIENT_TIMEOUT_MS = 70000;
       let convGuidCopiedFor = null;
       let convGuidCopiedTimer = null;
       let daemonRestartArmed = null; // null | 'graceful' | 'force'
-      let daemonCtrlBusy = null; // null | 'reload' | 'restart' | 'force'
+      let daemonCtrlBusy = null; // null | 'reload' | 'restart' | 'force' | 'retry-resume'
+      let daemonBusyStartedAt = 0;
+      let daemonRetryResumeFor = null;
       let daemonNoteText = '';
       let daemonNoteTone = ''; // '' | 'warn' | 'error'
       let daemonNoteFor = null;
+
+      function formatDaemonRestartFailure(res, body) {
+        const b = body && typeof body === 'object' ? body : null;
+        if (b && b.code === 'workspace_pool_full') {
+          const slots = Array.isArray(b.slots) ? b.slots : [];
+          const cap = Number.isFinite(b.maxDaemons) ? b.maxDaemons : slots.length;
+          if (slots.length > 0) {
+            const names = slots.map((s) => {
+              const raw =
+                s && typeof s.workspaceCwd === 'string' ? s.workspaceCwd : '';
+              const parts = raw.replace(/[\\/]+$/, '').split(/[\\/]/);
+              const folder = parts[parts.length - 1] || raw || 'workspace';
+              if (s.idle) return folder + ' (idle)';
+              if (s.state === 'spawning') return folder + ' (starting)';
+              const count = Number.isFinite(s.sessionCount) ? s.sessionCount : 0;
+              return folder + ' (' + count + ')';
+            });
+            const next =
+              typeof b.next === 'string' && b.next.trim()
+                ? b.next.trim()
+                : 'End or archive a conversation in one of those folders to free a slot, or raise QWEN_RC_MAX_DAEMONS.';
+            return (
+              'Pool full (' +
+              slots.length +
+              '/' +
+              cap +
+              ' slots: ' +
+              names.join(', ') +
+              '). ' +
+              next
+            );
+          }
+          if (typeof b.next === 'string' && b.next.trim()) {
+            return (
+              (typeof b.error === 'string' && b.error
+                ? b.error
+                : 'Workspace daemon pool is full') +
+              '. ' +
+              b.next.trim()
+            );
+          }
+        }
+        if (res && typeof failureDetailLine === 'function') {
+          return 'Restart failed: ' + failureDetailLine(res, b);
+        }
+        return b && typeof b.error === 'string' && b.error
+          ? b.error
+          : 'Restart failed' + (res && res.status ? ' (' + res.status + ')' : '');
+      }
+
+      function formatDaemonRestartOutcome(body, force) {
+        const b = body && typeof body === 'object' ? body : {};
+        const restarted = b.restarted !== false;
+        const recovered = b.recovered === true;
+        const timedOut = b.timedOut === true;
+        const total = Number.isFinite(b.sessionCount) ? b.sessionCount : 1;
+        const resumedCount = Array.isArray(b.resumedSessionIds)
+          ? b.resumedSessionIds.length
+          : recovered
+            ? 1
+            : 0;
+        const failedCount = Array.isArray(b.failedSessionIds)
+          ? b.failedSessionIds.length
+          : 0;
+        const pendingCount = Array.isArray(b.pendingSessionIds)
+          ? b.pendingSessionIds.length
+          : 0;
+        const siblingDetail =
+          total > 1
+            ? ' (' +
+              resumedCount +
+              '/' +
+              total +
+              ' workspace conversations resumed' +
+              (pendingCount > 0 ? ', ' + pendingCount + ' still restoring' : '') +
+              (failedCount > 0 ? ', ' + failedCount + ' failed' : '') +
+              ')'
+            : '';
+
+        if (!restarted) {
+          return {
+            text: timedOut
+              ? 'Restart timed out before the replacement daemon became ready. Tap Restart or Force restart to try again.'
+              : 'Replacement daemon did not start. Tap Restart or Force restart to try again.',
+            tone: 'error',
+            retryResume: false,
+          };
+        }
+        if (!recovered) {
+          return {
+            text:
+              (timedOut
+                ? 'Daemon restarted, but restoring this conversation exceeded the route deadline'
+                : 'Daemon restarted, but this conversation could not be resumed automatically') +
+              siblingDetail +
+              '. Tap Retry resume to restore it.',
+            tone: 'error',
+            retryResume: true,
+          };
+        }
+        return {
+          text:
+            (force ? 'Daemon force-restarted' : 'Daemon restarted') +
+            ' \u00b7 conversation resumed' +
+            siblingDetail +
+            '.',
+          tone: '',
+          retryResume: false,
+        };
+      }
 
       function currentWatchedSessionId() {
         try {
@@ -27928,17 +28114,24 @@
         const btnReload = $('h1-daemon-reload');
         const btnRestart = $('h1-daemon-restart');
         const btnForce = $('h1-daemon-force');
+        const btnRetryResume = $('h1-daemon-retry-resume');
         const btnConfirm = $('h1-daemon-confirm');
         const btnCancel = $('h1-daemon-cancel');
         const noteEl = $('h1-daemon-note');
 
         const armed = daemonRestartArmed;
         const busy = daemonCtrlBusy;
+        const elapsedSec =
+          busy && daemonBusyStartedAt > 0
+            ? Math.max(0, Math.floor((Date.now() - daemonBusyStartedAt) / 1000))
+            : 0;
+        const elapsedSuffix = busy && elapsedSec > 0 ? ' (' + elapsedSec + 's)' : '';
 
         if (armed && !busy) {
           btnReload.hidden = true;
           btnRestart.hidden = true;
           btnForce.hidden = true;
+          if (btnRetryResume) btnRetryResume.hidden = true;
           btnConfirm.hidden = false;
           btnCancel.hidden = false;
           btnConfirm.disabled = false;
@@ -27954,17 +28147,33 @@
           btnReload.hidden = !reloadOk;
           btnRestart.hidden = !restartOk;
           btnForce.hidden = !restartOk;
+          if (btnRetryResume) {
+            btnRetryResume.hidden =
+              !restartOk ||
+              (daemonRetryResumeFor !== sid && busy !== 'retry-resume');
+            btnRetryResume.disabled = !!busy;
+            h1Text(
+              btnRetryResume,
+              busy === 'retry-resume'
+                ? 'Resuming\u2026' + elapsedSuffix
+                : 'Retry resume',
+            );
+          }
           btnReload.disabled = !!busy;
           btnRestart.disabled = !!busy;
           btnForce.disabled = !!busy;
           h1Text(btnReload, busy === 'reload' ? 'Reloading\u2026' : 'Reload');
           h1Text(
             btnRestart,
-            busy === 'restart' ? 'Restarting\u2026' : 'Restart',
+            busy === 'restart'
+              ? 'Restarting\u2026' + elapsedSuffix
+              : 'Restart',
           );
           h1Text(
             btnForce,
-            busy === 'force' ? 'Force-restarting\u2026' : 'Force restart',
+            busy === 'force'
+              ? 'Force-restarting\u2026' + elapsedSuffix
+              : 'Force restart',
           );
         }
 
@@ -28062,12 +28271,25 @@
         if (!sid || !mode || daemonCtrlBusy) return;
         const force = mode === 'force';
         daemonRestartArmed = null;
+        daemonRetryResumeFor = null;
         daemonCtrlBusy = force ? 'force' : 'restart';
-        setDaemonNote(
-          sid,
-          (force
-            ? 'Force-stopping daemon (SIGKILL)'
-            : 'Stopping daemon') + ' and resuming conversation\u2026',
+        daemonBusyStartedAt = Date.now();
+        const progressBase =
+          (force ? 'Force-stopping daemon (SIGKILL)' : 'Stopping daemon') +
+          ' and resuming conversation\u2026';
+        setDaemonNote(sid, progressBase);
+        const elapsedInterval = setInterval(() => {
+          if (!daemonCtrlBusy) return;
+          const sec = Math.max(
+            1,
+            Math.floor((Date.now() - daemonBusyStartedAt) / 1000),
+          );
+          setDaemonNote(sid, progressBase + ' (' + sec + 's)');
+        }, 1000);
+        const ac = new AbortController();
+        const clientTimeout = setTimeout(
+          () => ac.abort(),
+          DAEMON_RESTART_CLIENT_TIMEOUT_MS,
         );
         const cwd =
           (ctxInfo && ctxInfo.cwd) || resolveWatchedSessionCwd(sid) || '';
@@ -28084,30 +28306,22 @@
                 force,
                 ...(cwd ? { workspaceCwd: cwd } : {}),
               }),
+              signal: ac.signal,
             },
           );
           const body = await res.json().catch(() => ({}));
           if (!res.ok) {
-            const msg =
-              body && typeof body.error === 'string'
-                ? body.error
-                : 'Restart failed (' + res.status + ')';
-            setDaemonNote(sid, msg, 'error');
+            setDaemonNote(sid, formatDaemonRestartFailure(res, body), 'error');
             return;
           }
-          if (body && body.recovered === false) {
-            setDaemonNote(
-              sid,
-              'Daemon restarted, but this conversation could not be resumed automatically.',
-              'error',
-            );
+          const outcome = formatDaemonRestartOutcome(body, force);
+          if (outcome.retryResume) {
+            daemonRetryResumeFor = sid;
+          }
+          setDaemonNote(sid, outcome.text, outcome.tone);
+          if (outcome.retryResume || body.restarted === false) {
             return;
           }
-          setDaemonNote(
-            sid,
-            (force ? 'Daemon force-restarted' : 'Daemon restarted') +
-              ' \u00b7 conversation resumed.',
-          );
           if (currentWatchedSessionId() === sid) {
             if (typeof clearSessionError === 'function') clearSessionError(sid);
             void fetchContext(sid);
@@ -28116,9 +28330,71 @@
             if (recon && recon.style.display !== 'none') recon.click();
           }
         } catch (err) {
-          setDaemonNote(sid, 'Restart failed: ' + err.message, 'error');
+          const aborted = err && err.name === 'AbortError';
+          setDaemonNote(
+            sid,
+            aborted
+              ? 'Restart request timed out after ' +
+                  Math.round(DAEMON_RESTART_CLIENT_TIMEOUT_MS / 1000) +
+                  's. The gateway may still be restoring sessions; tap Retry resume or Restart.'
+              : 'Restart failed: ' + err.message,
+            'error',
+          );
+          if (aborted) daemonRetryResumeFor = sid;
         } finally {
+          clearInterval(elapsedInterval);
+          clearTimeout(clientTimeout);
           daemonCtrlBusy = null;
+          daemonBusyStartedAt = 0;
+          renderSessionMeta();
+        }
+      });
+
+      $('h1-daemon-retry-resume').addEventListener('click', async () => {
+        const sid = currentWatchedSessionId();
+        if (!sid || daemonCtrlBusy) return;
+        daemonCtrlBusy = 'retry-resume';
+        daemonBusyStartedAt = Date.now();
+        const progressBase = 'Resuming conversation on fresh daemon\u2026';
+        setDaemonNote(sid, progressBase);
+        const elapsedInterval = setInterval(() => {
+          if (!daemonCtrlBusy) return;
+          const sec = Math.max(
+            1,
+            Math.floor((Date.now() - daemonBusyStartedAt) / 1000),
+          );
+          setDaemonNote(sid, progressBase + ' (' + sec + 's)');
+        }, 1000);
+        const cwd =
+          (ctxInfo && ctxInfo.cwd) || resolveWatchedSessionCwd(sid) || '';
+        const title =
+          (typeof watchedSessionTitle === 'string' && watchedSessionTitle) || '';
+        try {
+          const ok = await resumeConversation(sid, cwd, title);
+          if (ok) {
+            daemonRetryResumeFor = null;
+            setDaemonNote(sid, 'Conversation resumed on fresh daemon.');
+            if (currentWatchedSessionId() === sid) {
+              if (typeof clearSessionError === 'function') clearSessionError(sid);
+              void fetchContext(sid);
+            }
+          } else {
+            setDaemonNote(
+              sid,
+              'Could not resume this conversation yet. Check status above or tap Retry resume again.',
+              'error',
+            );
+          }
+        } catch (err) {
+          setDaemonNote(
+            sid,
+            'Retry resume failed: ' + err.message,
+            'error',
+          );
+        } finally {
+          clearInterval(elapsedInterval);
+          daemonCtrlBusy = null;
+          daemonBusyStartedAt = 0;
           renderSessionMeta();
         }
       });
@@ -30207,6 +30483,76 @@
       const folderRows = new Map(); // cwd -> { raw, live, truncated }
       // The current folder and MAX_RECENT recent ones: at most six reads.
       const LIST_FOLDERS_MAX = MAX_RECENT + 1;
+      const LIST_ENGINE_NAME = 'list-engine';
+      const NEW_ENGINE_NAME = 'new-session-engine';
+      const KNOWN_ENGINES = new Set(['qwen', 'antigravity']);
+      let listEngineFilter =
+        uiRead(
+          LIST_ENGINE_NAME,
+          (v) => v === 'all' || KNOWN_ENGINES.has(v),
+        ) || 'all';
+      let newSessionEngine =
+        uiRead(NEW_ENGINE_NAME, (v) => KNOWN_ENGINES.has(v)) || 'qwen';
+      function rowEngineOf(s) {
+        return s && KNOWN_ENGINES.has(s.engine) ? s.engine : 'qwen';
+      }
+      function syncEngineChips() {
+        const bar = $('list-engines');
+        if (bar) {
+          for (const b of bar.querySelectorAll('.eng-chip')) {
+            b.setAttribute(
+              'aria-pressed',
+              String(b.dataset.engine === listEngineFilter),
+            );
+          }
+        }
+        const pick = $('new-session-engines');
+        if (pick) {
+          for (const b of pick.querySelectorAll('.eng-pick')) {
+            b.setAttribute(
+              'aria-pressed',
+              String(b.dataset.engine === newSessionEngine),
+            );
+          }
+        }
+      }
+      function setListEngineFilter(next) {
+        const val = KNOWN_ENGINES.has(next) ? next : 'all';
+        if (val === listEngineFilter) return;
+        listEngineFilter = val;
+        uiWrite(LIST_ENGINE_NAME, val === 'all' ? undefined : val);
+        if (KNOWN_ENGINES.has(val)) {
+          setNewSessionEngine(val);
+        }
+        pastPage = 1;
+        $('list-body').scrollTop = 0;
+        syncEngineChips();
+        renderList();
+        syncFolderMenuCounts();
+      }
+      function setNewSessionEngine(next) {
+        const val = KNOWN_ENGINES.has(next) ? next : 'qwen';
+        newSessionEngine = val;
+        uiWrite(NEW_ENGINE_NAME, val === 'qwen' ? undefined : val);
+        syncEngineChips();
+      }
+      if ($('list-engines')) {
+        $('list-engines').addEventListener('click', (e) => {
+          const btn = e.target.closest('button.eng-chip');
+          if (btn && btn.dataset.engine) {
+            setListEngineFilter(btn.dataset.engine);
+          }
+        });
+      }
+      if ($('new-session-engines')) {
+        $('new-session-engines').addEventListener('click', (e) => {
+          const btn = e.target.closest('button.eng-pick');
+          if (btn && btn.dataset.engine) {
+            setNewSessionEngine(btn.dataset.engine);
+          }
+        });
+      }
+      syncEngineChips();
       function listFoldersFrom(current) {
         const out = [];
         for (const p of [current].concat(loadRecentWorkspaces())) {
@@ -30215,7 +30561,21 @@
         return out.slice(0, LIST_FOLDERS_MAX);
       }
       function listFolders() {
-        return listFoldersFrom(pastConvosCwd);
+        const base = listFoldersFrom(pastConvosCwd);
+        for (const [, got] of folderRows) {
+          if (!got || !Array.isArray(got.raw)) continue;
+          for (const s of got.raw) {
+            if (
+              s &&
+              typeof s.cwd === 'string' &&
+              s.cwd &&
+              !base.includes(s.cwd)
+            ) {
+              base.push(s.cwd);
+            }
+          }
+        }
+        return base;
       }
       // The folder filter: null for All folders, else the one folder shown.
       // Kept across a reload (#182) like the folder and the search.
@@ -30253,9 +30613,12 @@
       }
       // The rows the list and the menu's counts speak of: what is not hidden.
       function convosShown() {
-        return uiHideThreads === true
-          ? pastConvos.filter((s) => !threadHidden(s))
-          : pastConvos;
+        const base =
+          uiHideThreads === true
+            ? pastConvos.filter((s) => !threadHidden(s))
+            : pastConvos;
+        if (listEngineFilter === 'all') return base;
+        return base.filter((s) => rowEngineOf(s) === listEngineFilter);
       }
       // How many rows the switch hides in the folder filter's view.
       function threadsInView() {
@@ -30533,13 +30896,34 @@
         sessionErrors.delete(sid);
         daemonSessionDead.delete(sid);
         prewarmedIds.delete(sid);
+        const stripIdx = liveStripOrder.indexOf(sid);
+        if (stripIdx >= 0) liveStripOrder.splice(stripIdx, 1);
         const slot = warmSessions.get(sid);
-        if (!slot) return;
-        stopBgStream(slot);
-        warmSessions.delete(sid);
-        const idx = warmHistory.indexOf(sid);
-        if (idx >= 0) warmHistory.splice(idx, 1);
+        if (slot) {
+          stopBgStream(slot);
+          warmSessions.delete(sid);
+          const idx = warmHistory.indexOf(sid);
+          if (idx >= 0) warmHistory.splice(idx, 1);
+        }
         renderLiveStrip();
+      }
+
+      function purgeRemovedSessionFromClientState(sid) {
+        if (!sid) return;
+        pastConvos = pastConvos.filter((s) => s && s.sessionId !== sid);
+        for (const got of folderRows.values()) {
+          if (!got) continue;
+          if (Array.isArray(got.raw)) {
+            got.raw = got.raw.filter((s) => s && s.sessionId !== sid);
+          }
+          if (got.live && typeof got.live.delete === 'function') {
+            got.live.delete(sid);
+          }
+          got.liveSeq = ++liveSeqNext;
+        }
+        catalogState.rows.delete(sid);
+        rosterCounts.delete(sid);
+        evictWarmSession(sid);
       }
 
       function clearWarmSessions() {
@@ -30722,6 +31106,7 @@
         }
         if (ev.type === 'replay_complete') {
           slot.insideReplay = false;
+          slot.bgResyncCount = 0;
           armBgIdleVerify(slot);
           renderLiveStrip();
           return;
@@ -30880,7 +31265,9 @@
         const watermark =
           stBody && typeof stBody.lastEventId === 'number' && stBody.lastEventId >= 0
             ? stBody.lastEventId
-            : typeof slot.lastSeenEventId === 'number' && slot.lastSeenEventId > 0
+            : !slot.needsResync &&
+                typeof slot.lastSeenEventId === 'number' &&
+                slot.lastSeenEventId > 0
               ? slot.lastSeenEventId
               : null;
         slot.lastSeenEventId = watermark;
@@ -31048,6 +31435,7 @@
             if (!res.ok || slot.bgStream !== bg) {
               if (res && slot.bgStream === bg) {
                 if (res.status === 412) {
+                  slot.needsResync = true;
                   needsBgResync = true;
                 } else if (res.status >= 500) {
                   markSessionError(slot.sessionId, 'daemon unavailable', true);
@@ -31110,9 +31498,13 @@
                   eid = ev.id;
                 }
                 if (ev && ev.type === 'state_resync_required') {
+                  slot.needsResync = true;
                   needsBgResync = true;
                   ctl.abort();
                   break;
+                }
+                if (!slot.insideReplay && ev && ev.type === 'session_update') {
+                  slot.bgResyncCount = 0;
                 }
                 applyBackgroundFrame(slot, ev, eid);
               }
@@ -31128,11 +31520,20 @@
               bg.alive = false;
               slot.bgStream = null;
               if (needsBgResync) {
-                void resyncWarmSlotInBackground(slot).then((ok) => {
-                  if (ok && warmSessions.get(slot.sessionId) === slot) {
-                    startBackgroundWarmStream(slot, false);
-                  }
-                });
+                const resyncAttempt = (slot.bgResyncCount || 0) + 1;
+                slot.bgResyncCount = resyncAttempt;
+                if (resyncAttempt > 4) {
+                  scheduleBgStreamRetry(slot);
+                } else {
+                  void resyncWarmSlotInBackground(slot).then((ok) => {
+                    if (!ok || warmSessions.get(slot.sessionId) !== slot) return;
+                    if (resyncAttempt === 1) {
+                      startBackgroundWarmStream(slot, false);
+                    } else {
+                      scheduleBgStreamRetry(slot);
+                    }
+                  });
+                }
               } else if (shouldRetry) {
                 if (slot.turnOpen || slot.daemonTurnActive) {
                   void rcCall(
@@ -31413,9 +31814,15 @@
         renderStatusLine();
         renderStored();
 
+        const watchCursor =
+          slot.lastSeenEventId != null
+            ? slot.lastSeenEventId
+            : slot.model.items.length > 0 || slot.everConnected
+              ? null
+              : 0;
         void startWatch(
           sessionId,
-          slot.lastSeenEventId ?? 0,
+          watchCursor,
           nextTitle,
           { keepWarm: true },
         );
@@ -31490,6 +31897,9 @@
         if (!s || !s.live) {
           return s && s.sessionId && sessionErrors.has(s.sessionId) ? 'off' : 'warm';
         }
+        if (s.sessionId && daemonSessionDead.has(s.sessionId)) {
+          dropSessionErrorQuiet(s.sessionId);
+        }
         if (s.liveState && typeof liveDotState === 'function') {
           const lsState = liveDotState(s.liveState);
           if (lsState === 'wait' || lsState === 'run' || lsState === 'bg') {
@@ -31559,7 +31969,11 @@
             (ls && (ls.hasActivePrompt === true || ls.activeWorkState === 'active'));
           const isBg =
             slot.bgHasBgTasks || (ls && ls.hasRunningBackgroundTasks === true);
-          if (isWaiting || isWorking || isBg) {
+          const isAliveNow =
+            (curRow && curRow.live) ||
+            isSessionLiveInList(sid) ||
+            (slot.bgStream && slot.bgStream.alive);
+          if (isWaiting || isWorking || isBg || (isAliveNow && daemonSessionDead.has(sid))) {
             dropSessionErrorQuiet(sid);
           }
           const st = isWaiting
@@ -31570,7 +31984,7 @@
                 ? 'bg'
                 : sessionErrors.has(sid)
                   ? 'off'
-                  : (curRow && curRow.live) || isSessionLiveInList(sid) || (slot.bgStream && slot.bgStream.alive)
+                  : isAliveNow
                     ? 'idle'
                     : 'warm';
           // A connected warm slot's real-time SSE state is authoritative over a
@@ -31711,7 +32125,7 @@
           const stateWord = STRIP_STATE_WORDS[e.state];
           btn.title =
             label +
-            (stateWord ? ' — ' + stateWord : '') +
+            (stateWord ? ' - ' + stateWord : '') +
             (e.cwd ? ' (' + e.cwd + ')' : '');
           btn.append(dot, ttl);
           btn.addEventListener('click', () => {
@@ -31868,6 +32282,15 @@
           tt.className = 'tt';
           tt.textContent = title;
           head.appendChild(tt);
+          const rowEng = rowEngineOf(s);
+          if (rowEng === 'antigravity') {
+            const eng = document.createElement('span');
+            eng.className = 'engbadge';
+            eng.dataset.engine = rowEng;
+            eng.textContent = 'Antigravity';
+            eng.title = 'Antigravity conversation';
+            head.appendChild(eng);
+          }
           // issue #89: open on the daemon right now, from its own snapshot
           // rather than the transcript, so it says something the disk scan
           // cannot. A dot as drawn, named for a screen reader. #255: coloured
@@ -32122,8 +32545,15 @@
         // (see Operations > Rename session's help). So Rename is offered where
         // the daemon's live-state says the conversation is open, and a past
         // row shows no item that could only fail.
-        if (s.live) items.push(['Rename', false, () => renameFromList(s)]);
-        if (s.live && hostTabsOn() && !hostTabs.liveSessions.has(s.sessionId)) {
+        const isExternalEngine = s.engine === 'antigravity';
+        if (s.live || isExternalEngine) {
+          items.push(['Rename', false, () => renameFromList(s)]);
+        }
+        if (
+          (s.live || isExternalEngine) &&
+          hostTabsOn() &&
+          !hostTabs.liveSessions.has(s.sessionId)
+        ) {
           items.push([
             'Open in WSL tab',
             false,
@@ -32616,7 +33046,9 @@
           for (const s of mergeLiveSessions(got.raw, got.live)) {
             if (!s || !s.sessionId || seen.has(s.sessionId)) continue;
             seen.add(s.sessionId);
-            out.push({ ...s, cwd: cwd });
+            const rowCwd =
+              typeof s.cwd === 'string' && s.cwd ? s.cwd : cwd;
+            out.push({ ...s, cwd: rowCwd });
           }
         }
         return newestFirst(out);
@@ -33043,6 +33475,7 @@
             if (liveStateRefuses(res.status, failBody)) liveStateRefused.add(cwd); // R8
             return null;
           }
+          if (!gatewayOk) setStatusDot(true);
           const j = await res.json();
           if (!j || !Array.isArray(j.sessions)) return null;
           const m = new Map();
@@ -33158,7 +33591,10 @@
         if (
           s &&
           s.sessionId &&
-          (lsState === 'wait' || lsState === 'run' || lsState === 'bg')
+          (lsState === 'wait' ||
+            lsState === 'run' ||
+            lsState === 'bg' ||
+            daemonSessionDead.has(s.sessionId))
         ) {
           dropSessionErrorQuiet(s.sessionId);
         }
@@ -33299,8 +33735,13 @@
           // arrives with its dot.
           const liveSeq = ++liveSeqNext; // #255: as it is sent
           const [res, states] = await Promise.all([
-            fetch('/rc/sessions?cwd=' + encodeURIComponent(cwd), {
-              headers: { Authorization: 'Bearer ' + token() } },
+            fetch(
+              '/rc/sessions?cwd=' +
+                encodeURIComponent(cwd) +
+                (spawn ? '&includeAntigravity=all' : ''),
+              {
+                headers: { Authorization: 'Bearer ' + token() },
+              },
             ),
             spawn || liveStateNoSpawn() ? readLiveStates(cwd, spawn) : null,
           ]);
@@ -33309,6 +33750,7 @@
             folderReadFailures.set(cwd, describeFailure(res, failBody, did));
             return null;
           }
+          if (!gatewayOk) setStatusDot(true);
           const body = await res.json();
           folderReadFailures.delete(cwd);
           // issue #36: pass the server's `truncated` flag through so the
@@ -33836,8 +34278,12 @@
           if (e.up) abandonUpload(sessionId, e);
         }
         pendingAttachmentsBySession.delete(sessionId);
-        evictWarmSession(sessionId);
+        purgeRemovedSessionFromClientState(sessionId);
         if (sessionId === watchedSessionId) $('stop').onclick();
+        else {
+          renderList();
+          renderLiveStrip();
+        }
         setStatus('deleted');
         // #193: the list is every folder's, so the refresh is the list's
         // (the current folder's, which reads the others with it) rather than
@@ -33882,11 +34328,15 @@
           if (e.up) abandonUpload(sessionId, e);
         }
         pendingAttachmentsBySession.delete(sessionId);
-        evictWarmSession(sessionId);
+        purgeRemovedSessionFromClientState(sessionId);
         // The transcript has moved out of the dir the watch re-attaches from, so
         // a watch left up here could never be restored. Tear it down the way
         // delete does rather than leave one that only looks alive.
         if (sessionId === watchedSessionId) $('stop').onclick();
+        else {
+          renderList();
+          renderLiveStrip();
+        }
         setStatus('archived');
         void refreshPastConversations(curDirPath); // #193: the list's, as delete
         // #185: Archived (n) counts it, and the archived screen, if it is up,
@@ -34126,6 +34576,9 @@
               // the button matches its label. ('single' would coalesce onto
               // the workspace's existing session and replay old history.)
               scope: 'thread',
+              ...(newSessionEngine !== 'qwen'
+                ? { engine: newSessionEngine }
+                : {}),
             }),
           });
           if (res.status === 200) {
@@ -34453,12 +34906,13 @@
             return;
           }
           goneResumed.delete(id);
+          if (!gatewayOk) setStatusDot(true);
           setStatus('streaming');
           watchStreamAlive = true;
           lastWatchByteAt = Date.now();
           watchRetryAttempt = 0; // healthy connect: reset the self-heal backoff
           if (daemonSessionDead.has(id)) {
-            daemonSessionDead.delete(id);
+            clearSessionError(id);
           }
           renderStatusLine();
           $('composer').style.display = '';

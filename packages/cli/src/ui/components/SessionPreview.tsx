@@ -156,11 +156,14 @@ export function SessionPreview(props: SessionPreviewProps) {
     </Box>
   );
 
+  const staticStyle = useMemo(() => ({ width: boxWidth }), [boxWidth]);
+
   if (data && !error) {
     return (
       <Box flexDirection="column" width={boxWidth}>
         <Static
           key={sessionId}
+          style={staticStyle}
           items={[
             header,
             topSeparator,

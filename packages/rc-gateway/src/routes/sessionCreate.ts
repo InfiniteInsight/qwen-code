@@ -60,12 +60,33 @@ export function createSessionCreateRoute(
   checkCloneGate?: CloneStartGate,
 ): RequestHandler {
   return async (req, res) => {
-    const body = (req.body ?? {}) as { cwd?: unknown; scope?: unknown };
+    const body = (req.body ?? {}) as {
+      cwd?: unknown;
+      scope?: unknown;
+      engine?: unknown;
+    };
     const workspaceCwd =
       typeof body.cwd === 'string' && body.cwd.length > 0
         ? body.cwd
         : undefined;
     const sessionScope = body.scope === 'thread' ? 'thread' : 'single';
+    if (
+      body.engine !== undefined &&
+      body.engine !== 'qwen' &&
+      body.engine !== 'antigravity'
+    ) {
+      res.status(400).json({
+        error: "engine must be 'qwen' or 'antigravity'",
+        code: 'invalid_engine',
+      });
+      return;
+    }
+    const engine =
+      body.engine === 'antigravity'
+        ? ('antigravity' as const)
+        : body.engine === 'qwen'
+          ? ('qwen' as const)
+          : undefined;
     const actorTokenId = req.rcClient?.id;
 
     // Validate a non-empty cwd BEFORE any daemon call: it must name an
@@ -121,7 +142,8 @@ export function createSessionCreateRoute(
       session = await daemon.createOrAttachSession({
         workspaceCwd,
         sessionScope,
-      });
+        ...(engine ? { engine } : {}),
+      } as Parameters<SessionDaemon['createOrAttachSession']>[0]);
     } catch (err) {
       // A full workspace daemon pool (max concurrent workspace daemons, all
       // busy - see DaemonPool.evictLruIdle) is a distinct, RETRYABLE
@@ -143,9 +165,16 @@ export function createSessionCreateRoute(
       detail: { scope: sessionScope },
     });
 
+    const createdEngine =
+      (session as { engine?: unknown }).engine === 'antigravity' ||
+      engine === 'antigravity'
+        ? 'antigravity'
+        : undefined;
+
     res.status(200).json({
       sessionId: session.sessionId,
       workspaceCwd: session.workspaceCwd,
+      ...(createdEngine ? { engine: createdEngine } : {}),
     });
   };
 }

@@ -6687,6 +6687,7 @@ export class Session implements SessionContext {
   ): Promise<PromptResponse> {
     if (
       invocationContext !== undefined &&
+      invocationContext.sessionId !== this.sessionId &&
       invocationContext.sessionId !== this.config.getSessionId()
     ) {
       throw RequestError.invalidParams(
@@ -7728,6 +7729,7 @@ export class Session implements SessionContext {
     const sessionId = this.config.getSessionId();
     if (
       invocationContext !== undefined &&
+      invocationContext.sessionId !== this.sessionId &&
       invocationContext.sessionId !== sessionId
     ) {
       throw RequestError.invalidParams(
@@ -19367,7 +19369,7 @@ export class Session implements SessionContext {
                 args: invocation.params as Record<string, unknown>,
                 signal: activeToolAbortSignal,
                 permissionChecked: false,
-                sessionId: this.config.getSessionId(),
+                sessionId: this.sessionId,
                 cwd: this.config.getTargetDir(),
                 ...(invocationContext ? { invocationContext } : {}),
               },
@@ -20755,7 +20757,7 @@ export class Session implements SessionContext {
                 // take, so without them a host policy that falls back to the
                 // session — or reasons about where the tool runs — sees
                 // neither on every call made here.
-                sessionId: this.config.getSessionId(),
+                sessionId: this.sessionId,
                 cwd: this.config.getTargetDir(),
                 ...(invocationContext ? { invocationContext } : {}),
               },

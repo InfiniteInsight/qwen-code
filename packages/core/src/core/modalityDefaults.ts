@@ -53,6 +53,9 @@ const MODALITY_PATTERNS: Array<[RegExp, InputModalities]> = [
   [/^qwen3\.7-plus/, { image: true, video: true }],
   // The stable Qwen 3.8 chat models accept images and video. Max variants
   // without catalog metadata default to image input.
+  // Local TensorRT-LLM deployments (-trtllm) and their slot-aware routers (-auto-fast)
+  // are text-only unless a vision tower is explicitly configured.
+  [/^qwen3\.8-flash.*-(?:trtllm|auto-fast)$/, {}],
   [/^qwen3\.8-flash/, { image: true, video: true }],
   [/^qwen3\.8-plus/, { image: true, video: true }],
   [/^qwen3\.8-max$/, { image: true, video: true }],

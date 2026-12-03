@@ -27,12 +27,10 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
 import type { SpawnSyncOptions, SpawnSyncReturns } from 'node:child_process';
 import { constants as osConstants } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { readAntigravitySyncState } from './antigravity/antigravityBridge.js';
 import { writeFileAtomic } from './atomicWrite.js';
-import {
-  HOST_TAB_SESSIONS_DIR,
-  hostTabSessionPath,
-} from './hostMirrors.js';
+import { HOST_TAB_SESSIONS_DIR, hostTabSessionPath } from './hostMirrors.js';
 import { hostTabEndsDir, isValidTabId } from './hostTabs.js';
 import { readState } from './launcher/state.js';
 import { readLocalToken } from './localCredential.js';
@@ -516,11 +514,16 @@ export interface HostAttachRunDeps {
     command: string,
     args: string[],
     options: SpawnSyncOptions,
+    reloadSignal?: AbortSignal,
   ) =>
     | SpawnSyncReturns<Buffer | string>
     | Promise<
         Pick<SpawnSyncReturns<Buffer | string>, 'status' | 'signal' | 'error'>
       >;
+  /** Poll interval (ms) for Antigravity phone->tab sync markers (default 750ms). */
+  agySyncPollMs?: number;
+  /** Quiet settle window (ms) after a phone turn completes before reloading the Antigravity TUI (default 500ms). */
+  agySyncQuietMs?: number;
   /** The watcher for this process's terminal (#207); the default is the real one. */
   terminalGuard?: TerminalGuard;
   request?: typeof postHostAttach;
@@ -651,36 +654,81 @@ export async function runHostAttach(deps: HostAttachRunDeps): Promise<number> {
   const guard = deps.terminalGuard ?? startTerminalGuard();
   const spawn =
     deps.spawn ??
-    ((command: string, args: string[], options: SpawnSyncOptions) =>
-      spawnTui(command, args, options, guard));
+    ((
+      command: string,
+      args: string[],
+      options: SpawnSyncOptions,
+      reloadSignal?: AbortSignal,
+    ) => spawnTui(command, args, options, guard, { reloadSignal }));
+  const isAntigravityArgv = (linuxArgv: string[]): boolean => {
+    const cmd = linuxArgv[0] ?? '';
+    return basename(cmd) === 'agy' && linuxArgv.includes('--resume');
+  };
+  const agySyncPollMs = deps.agySyncPollMs ?? 750;
+  const agySyncQuietMs = deps.agySyncQuietMs ?? 500;
+  const nowFn = deps.now ?? Date.now;
   const runTui = async (linuxArgv: string[], cwd: string): Promise<number> => {
     const [command, ...rest] = linuxArgv;
-    const restore = (deps.shieldSignals ?? shieldParentSignals)();
-    let result: Awaited<ReturnType<typeof spawn>>;
-    try {
-      result = await spawn(command, rest, {
-        stdio: 'inherit',
-        cwd,
-        env: {
-          ...process.env,
-          QWEN_RC_TAB_SESSION_FILE: sessionFilePath,
-        },
-      });
-    } finally {
-      restore();
-    }
-    if (result.error) {
-      stderr(
-        `qwen-rc attach: could not run ${command}: ${result.error.message}`,
-      );
+    const isAgy = isAntigravityArgv(linuxArgv);
+    for (;;) {
+      const activeSid = await readCurrentSessionId();
+      const lastSeenEpoch = isAgy
+        ? (readAntigravitySyncState(deps.rcDir, activeSid)?.epoch ?? 0)
+        : 0;
+      let reloadedForSync = false;
+      const reloadController = new AbortController();
+      const pollTimer = isAgy
+        ? setInterval(() => {
+            if (reloadedForSync) return;
+            const sync = readAntigravitySyncState(deps.rcDir, activeSid);
+            if (!sync || sync.epoch <= lastSeenEpoch) return;
+            if (
+              !sync.hasActivePrompt &&
+              nowFn() - sync.updatedAt >= agySyncQuietMs
+            ) {
+              reloadedForSync = true;
+              reloadController.abort();
+            }
+          }, agySyncPollMs)
+        : undefined;
+      pollTimer?.unref?.();
+
+      const restore = (deps.shieldSignals ?? shieldParentSignals)();
+      let result: Awaited<ReturnType<typeof spawn>>;
+      try {
+        result = await spawn(
+          command,
+          rest,
+          {
+            stdio: 'inherit',
+            cwd,
+            env: {
+              ...process.env,
+              QWEN_RC_TAB_SESSION_FILE: sessionFilePath,
+            },
+          },
+          isAgy ? reloadController.signal : undefined,
+        );
+      } finally {
+        if (pollTimer !== undefined) clearInterval(pollTimer);
+        restore();
+      }
+      if (reloadedForSync && !guard.gone() && !result.error) {
+        continue;
+      }
+      if (result.error) {
+        stderr(
+          `qwen-rc attach: could not run ${command}: ${result.error.message}`,
+        );
+        return 1;
+      }
+      if (typeof result.status === 'number') return result.status;
+      if (result.signal) {
+        const n = osConstants.signals[result.signal];
+        return typeof n === 'number' ? 128 + n : 1;
+      }
       return 1;
     }
-    if (typeof result.status === 'number') return result.status;
-    if (result.signal) {
-      const n = osConstants.signals[result.signal];
-      return typeof n === 'number' ? 128 + n : 1;
-    }
-    return 1;
   };
   const watchInterrupt = deps.watchInterrupt ?? watchWaitInterrupts;
   // #212: the end report. The gateway classifies the code (0 quit, 129 the
@@ -708,7 +756,7 @@ export async function runHostAttach(deps: HostAttachRunDeps): Promise<number> {
       } catch {
         taken = false;
       }
-      if (!taken) await leaveTabEnd(deps.rcDir, tabId, exitCode, Date.now());
+      if (!taken) await leaveTabEnd(deps.rcDir, tabId, exitCode, nowFn());
     } catch {
       // Best effort: the gateway's scan finds the tab gone either way.
     } finally {
@@ -758,7 +806,7 @@ export async function runHostAttach(deps: HostAttachRunDeps): Promise<number> {
           }
         },
         sleep: deps.sleep ?? sleepUnlessAborted,
-        now: deps.now ?? Date.now,
+        now: nowFn,
         log: stderr,
         // A terminal that goes during the wait aborts it like Ctrl-C does.
         watchInterrupt: (onInterrupt) => {

@@ -190,7 +190,11 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
     const body = (req.body ?? {}) as { pid?: unknown; tabId?: unknown };
     if (isValidTabId(body.tabId)) {
       const known = tabs.get(body.tabId);
-      if (known && known.sessionId === sessionId && known.endedAt === undefined) {
+      if (
+        known &&
+        known.sessionId === sessionId &&
+        known.endedAt === undefined
+      ) {
         return body.tabId;
       }
     }
@@ -260,14 +264,25 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
     }
     // The TUI itself, never the `qwen-rc attach` wrapper a phone-opened tab
     // runs: the caller here IS that wrapper and would otherwise run itself.
-    const linuxArgv = planAttachedTuiCommand(
-      {
-        sessionId,
-        daemonUrl: endpoint.url,
-        daemonToken: endpoint.token,
-      },
-      deps.planOpts,
-    );
+    const agyBridge = (
+      daemon as {
+        antigravity?: {
+          ownsSession(id: string): boolean;
+          planHostAttachArgv(id: string): { linuxArgv: string[] };
+        };
+      }
+    ).antigravity;
+    const isAntigravity = Boolean(agyBridge?.ownsSession(sessionId));
+    const linuxArgv = isAntigravity
+      ? agyBridge!.planHostAttachArgv(sessionId).linuxArgv
+      : planAttachedTuiCommand(
+          {
+            sessionId,
+            daemonUrl: endpoint.url,
+            daemonToken: endpoint.token,
+          },
+          deps.planOpts,
+        );
     try {
       await deps.attachedWorkspaces?.record(endpoint.workspaceCwd);
     } catch {
@@ -286,7 +301,7 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
       daemonUrl: endpoint.url,
       daemonToken: endpoint.token,
       linuxArgv,
-      title: `qwen ${sessionId.slice(0, 8)}`,
+      title: `${isAntigravity ? 'agy' : 'qwen'} ${sessionId.slice(0, 8)}`,
       via,
       ...(tabId !== undefined ? { tabId } : {}),
     });

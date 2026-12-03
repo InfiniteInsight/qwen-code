@@ -166,6 +166,8 @@ describe('defaultModalities', () => {
       ['qwen3-coder-plus', TEXT_ONLY],
       ['qwen3.7-max', TEXT_ONLY],
       ['qwen-turbo', TEXT_ONLY],
+      ['qwen3.8-flash-next-trtllm', TEXT_ONLY],
+      ['qwen3.8-flash-next-auto-fast', TEXT_ONLY],
     ]);
 
     casesFor('returns image for', [['qvq-72b-preview', IMAGE]]);

@@ -267,8 +267,7 @@ describe('POST /rc/host/attach (create)', () => {
         ...QWEN,
         '--attach-daemon',
         'http://127.0.0.1:46135',
-        '--daemon-token',
-        'daemon-secret',
+        '--daemon-token=daemon-secret',
         '--attach-session',
         SESSION,
       ],
@@ -899,9 +898,9 @@ describe('tab records (#212)', () => {
       sessionId: SESSION,
       pid: 5353,
     });
-    expect(audit.calls.filter((c) => c.action === 'host_tab_started')).toHaveLength(
-      2,
-    );
+    expect(
+      audit.calls.filter((c) => c.action === 'host_tab_started'),
+    ).toHaveLength(2);
   });
 
   it('still attaches when the registry cannot write', async () => {

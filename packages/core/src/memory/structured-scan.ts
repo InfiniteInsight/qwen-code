@@ -30,10 +30,14 @@ import {
   listTrustedMemoryMarkdownFiles,
   resolveTrustedMemoryFile,
 } from './trusted-memory-filesystem.js';
+import { MAX_INDEX_LINES } from './index-budget.js';
 
 const debugLogger = createDebugLogger('AUTO_MEMORY_SCAN');
 
-const MAX_SCANNED_MEMORY_FILES = 200;
+// Exported because the index coverage tests pin their corpus size to it: the
+// cap has to stay below the index line budget, or a store can no longer be
+// fully indexed even with the budget raised.
+export const MAX_SCANNED_MEMORY_FILES = 200;
 const MAX_MEMORY_KEYWORDS = 8;
 const MAX_MEMORY_KEYWORD_CHARS = 64;
 const MAX_MEMORY_KEYWORDS_TOTAL_CHARS = 512;
@@ -643,9 +647,10 @@ export async function scanAutoMemoryIndexDocumentsFromRoot(
     deterministic,
     uncapped: true,
   });
+  const scanLimit = Math.max(MAX_SCANNED_MEMORY_FILES, MAX_INDEX_LINES);
   return {
-    docs: docs.slice(0, MAX_SCANNED_MEMORY_FILES),
-    omitted: docs.slice(MAX_SCANNED_MEMORY_FILES),
+    docs: docs.slice(0, scanLimit),
+    omitted: docs.slice(scanLimit),
   };
 }
 
@@ -798,9 +803,11 @@ export async function scanAutoMemorySnapshot(
 
 export async function scanAutoMemoryTopicDocuments(
   projectRoot: string,
+  options: { uncapped?: boolean } = {},
 ): Promise<ScannedAutoMemoryDocument[]> {
   return scanAutoMemoryDocumentsFromRoot(getAutoMemoryRoot(projectRoot), {
     scope: 'project',
+    uncapped: options.uncapped,
   });
 }
 
@@ -861,11 +868,12 @@ export async function scanAllAutoMemoryTopicDocuments(
  * array when the dir does not exist yet, so callers can union with
  * project-level docs unconditionally.
  */
-export async function scanUserAutoMemoryTopicDocuments(): Promise<
-  ScannedAutoMemoryDocument[]
-> {
+export async function scanUserAutoMemoryTopicDocuments(
+  options: { uncapped?: boolean } = {},
+): Promise<ScannedAutoMemoryDocument[]> {
   return scanAutoMemoryDocumentsFromRoot(getUserAutoMemoryRoot(), {
     scope: 'user',
+    uncapped: options.uncapped,
   });
 }
 
@@ -885,12 +893,16 @@ export async function scanAllUserAutoMemoryTopicDocuments(
  */
 export async function scanTeamAutoMemoryTopicDocuments(
   projectRoot: string,
+  options: { uncapped?: boolean } = {},
 ): Promise<ScannedAutoMemoryDocument[]> {
-  // Deterministic cap: the team index is committed and shared, so the subset
-  // that survives MAX_SCANNED_MEMORY_FILES must be machine-independent.
+  // Deterministic order: the team index is committed and shared, so whichever
+  // entries survive the index budget must be machine-independent. The scan keeps
+  // `deterministic` sorting (by path, not mtime) whether or not the caller
+  // raises the file cap.
   return scanAutoMemoryDocumentsFromRoot(getTeamAutoMemoryRoot(projectRoot), {
     scope: 'team',
     deterministic: true,
+    uncapped: options.uncapped,
   });
 }
 

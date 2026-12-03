@@ -21,6 +21,7 @@ import {
 } from './bootstrap.js';
 import { createServer as createHttpsServer } from 'node:https';
 import { createSecureContext } from 'node:tls';
+import { getHeapStatistics } from 'node:v8';
 import { homedir, hostname } from 'node:os';
 import { join, basename } from 'node:path';
 import { askLine, confirmPrompt } from './cliPrompt.js';
@@ -55,7 +56,12 @@ import {
 import { browseDaemons, type BrowserFactory } from './mdns/browser.js';
 import { probeGpuStatus } from './gpu/gpuStatus.js';
 import { probeLlamaSwapStatus } from './llama-swap/llamaSwapStatus.js';
-import { startDaemon, type DaemonHandle } from './daemonSupervisor.js';
+import {
+  startDaemon,
+  DEFAULT_DAEMON_HEAP_MB,
+  DEFAULT_GATEWAY_HEAP_MB,
+  type DaemonHandle,
+} from './daemonSupervisor.js';
 import {
   DaemonBinError,
   detectBuildDrift,
@@ -124,6 +130,10 @@ import {
   formatRoutingTest,
 } from './routing/test.js';
 import { createGatewayApp } from './server.js';
+import {
+  AntigravityBridge,
+  createCompositeSessionDaemon,
+} from './antigravity/antigravityBridge.js';
 import { installUnhandledRejectionGuard } from './processGuard.js';
 import { pruneStaleBridges, HEARTBEAT_INTERVAL_SEC } from './routes/bridges.js';
 import { startBridge, type StartedBridge } from './bridges/start.js';
@@ -410,6 +420,14 @@ export interface ServeOptions {
    */
   maxDaemons?: number;
   /**
+   * `--daemon-heap-mb <n>` (env `QWEN_RC_DAEMON_HEAP_MB`): V8 old-space heap
+   * ceiling in MiB passed to spawned `qwen serve` daemons via `NODE_OPTIONS`
+   * (#291). Default 8192 (`DEFAULT_DAEMON_HEAP_MB`).
+   */
+  daemonHeapMb?: number;
+  /** Which of `--daemon-heap-mb` / `QWEN_RC_DAEMON_HEAP_MB` supplied it (#291). */
+  daemonHeapMbFrom?: '--daemon-heap-mb' | 'QWEN_RC_DAEMON_HEAP_MB';
+  /**
    * `--prompt-timeout-sec <n>` (env `QWEN_RC_PROMPT_TIMEOUT_SEC`): how long one
    * turn may run before the gateway cancels it and answers 504
    * `prompt_timeout` (#237). It is an absolute ceiling, not a quiet-period
@@ -628,6 +646,46 @@ export function formatHostTabsLine(autoReopen: boolean): string {
     : 'host tabs: tracked; a crashed tab is reopened from the phone (--reopen-crashed-tabs to reopen automatically)';
 }
 
+/**
+ * Resolve the gateway's V8 old-space ceiling in MiB for `qwen-rc up` (#291).
+ */
+export function resolveGatewayHeapMb(rawEnv: string | undefined): number {
+  return (
+    parsePositiveIntFlag('QWEN_RC_GATEWAY_HEAP_MB', rawEnv) ??
+    DEFAULT_GATEWAY_HEAP_MB
+  );
+}
+
+/**
+ * Build the PATH-independent argv prefix `qwen-rc up` passes to `systemd-run`,
+ * with an explicit `--max-old-space-size` ceiling on the gateway Node process
+ * (#291).
+ */
+export function buildGatewayServeCmd(
+  nodeExecPath: string,
+  cliScriptPath: string,
+  gatewayHeapMb: number = DEFAULT_GATEWAY_HEAP_MB,
+): string[] {
+  return [nodeExecPath, `--max-old-space-size=${gatewayHeapMb}`, cliScriptPath];
+}
+
+/**
+ * Boot line reporting the gateway's active V8 `heap_size_limit` and the
+ * configured ceiling for spawned `qwen serve` daemons (#291).
+ */
+export function formatHeapCeilingsLine(opts: {
+  gatewayHeapLimitBytes: number;
+  daemonHeapMb?: number;
+  daemonHeapMbFrom?: ServeOptions['daemonHeapMbFrom'];
+  attached?: boolean;
+}): string {
+  const gatewayMb = Math.round(opts.gatewayHeapLimitBytes / MIB);
+  const daemonPart = opts.attached
+    ? 'daemon attached (external)'
+    : `pooled daemons ${opts.daemonHeapMb ?? DEFAULT_DAEMON_HEAP_MB} MiB (${opts.daemonHeapMbFrom ?? 'default'})`;
+  return `qwen-rc serve: heap ceiling gateway ${gatewayMb} MiB (V8 heap_size_limit); ${daemonPart}`;
+}
+
 /** Boot the daemon + gateway and print the owner pairing code. */
 export async function runServe(opts: ServeOptions = {}): Promise<void> {
   // A stray rejection (route, in-process bridge, fire-and-forget call) is
@@ -799,6 +857,18 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
           : `${opts.promptSilenceSec ?? DEFAULT_PROMPT_SILENCE_SEC}s`
       } (${opts.promptSilenceSecFrom ?? 'default'})`,
     );
+    // #291: report the gateway's active V8 heap ceiling and the configured
+    // ceiling passed to spawned `qwen serve` daemons so an operator can verify
+    // neither runs at Node's ~4 GiB default.
+    // eslint-disable-next-line no-console
+    console.log(
+      formatHeapCeilingsLine({
+        gatewayHeapLimitBytes: getHeapStatistics().heap_size_limit,
+        daemonHeapMb: opts.daemonHeapMb,
+        daemonHeapMbFrom: opts.daemonHeapMbFrom,
+        attached: Boolean(opts.attachDaemonUrl),
+      }),
+    );
     // Which `qwen` every daemon runs, settled and logged before anything is
     // spawned. The terminals run the fork's build through QWEN_RC_TERMINAL_QWEN
     // and the daemons used to run whatever `qwen` PATH held, so say which one
@@ -840,7 +910,8 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
       const launcherLog = TerminalRequestLog.open(
         defaultTerminalLogPath(homedir()),
       );
-      const launcherState = await launcherLog.launcherLiveness(LAUNCHER_STALE_MS);
+      const launcherState =
+        await launcherLog.launcherLiveness(LAUNCHER_STALE_MS);
       // eslint-disable-next-line no-console
       console.log(formatLauncherBuildLine(gatewayStamp, launcherState));
       const launcherDrift = detectLauncherBuildDrift(
@@ -874,6 +945,9 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
           // cap, so one flag controls the whole upload path.
           ...(opts.maxAttachmentBytes !== undefined
             ? { maxAttachmentBytes: opts.maxAttachmentBytes }
+            : {}),
+          ...(opts.daemonHeapMb !== undefined
+            ? { daemonHeapMb: opts.daemonHeapMb }
             : {}),
         });
     if (handle.attached) {
@@ -1084,6 +1158,9 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
           ...(opts.maxAttachmentBytes !== undefined
             ? { maxAttachmentBytes: opts.maxAttachmentBytes }
             : {}),
+          ...(opts.daemonHeapMb !== undefined
+            ? { daemonHeapMb: opts.daemonHeapMb }
+            : {}),
         });
         const out: PooledDaemonSpawn = {
           client: spawned.daemon,
@@ -1233,9 +1310,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
      * `workspaceCwd`) so a daemon that was unreachable at boot still resolves
      * once it comes back.
      */
-    async function resolveReviewReport(
-      rec: ReviewRecord,
-    ): Promise<{
+    async function resolveReviewReport(rec: ReviewRecord): Promise<{
       reportPath: string | null;
       summary: ReviewRecord['summary'];
     }> {
@@ -1314,6 +1389,13 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     // source of truth). Created here, pre-app, because the gateway deps need
     // it at createGatewayApp time while the enforcer is built later.
     const permissionOverlays = new PermissionOverlayStore();
+    const antigravityBridge = new AntigravityBridge({
+      defaultWorkspaceCwd,
+    });
+    const compositeDaemon = createCompositeSessionDaemon(
+      daemonPool,
+      antigravityBridge,
+    );
 
     const {
       app,
@@ -1326,7 +1408,8 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
       reviewLifecycle,
       hostTabSweep,
     } = createGatewayApp({
-      daemon: daemonPool,
+      daemon: compositeDaemon,
+      antigravity: antigravityBridge,
       store,
       pairing,
       terminalRequests,
@@ -1524,9 +1607,15 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
       }),
     });
     daemonPool.setRecoveryProvider(recoveryOrchestrator);
-    daemonPool.setOnDaemonDeath((key, sessions, exit) =>
-      recoveryOrchestrator.recover(key, sessions, exit),
-    );
+    daemonPool.setOnDaemonDeath((key, sessions, exit) => {
+      // #291: name the workspace cwd in the journal whenever a pooled or boot
+      // daemon dies so post-mortem logs identify which folder lost its daemon.
+      // eslint-disable-next-line no-console
+      console.warn(
+        `qwen-rc: workspace daemon exited for ${key} (code=${exit.code ?? 'null'}, signal=${exit.signal ?? 'null'}, sessions=${sessions.length})`,
+      );
+      return recoveryOrchestrator.recover(key, sessions, exit);
+    });
 
     // Startup reconciliation (design: "Reconciliation"): running/blocked agent
     // records whose daemon session is gone become `orphaned` - surfaced in
@@ -2580,6 +2669,7 @@ export function parseServeFlags(argv: string[]): ServeOptions {
   const acmeDomain = flag('acme-domain');
   const maxAttachmentFlag = flag('max-attachment-bytes');
   const maxDaemonsFlag = flag('max-daemons');
+  const daemonHeapFlag = flag('daemon-heap-mb');
   const promptTimeoutFlag = flag('prompt-timeout-sec');
   const promptSilenceFlag = flag('prompt-silence-sec');
   const walDirFlag = flag('wal-dir');
@@ -2622,6 +2712,18 @@ export function parseServeFlags(argv: string[]): ServeOptions {
       maxDaemonsFlag !== undefined ? '--max-daemons' : 'QWEN_RC_MAX_DAEMONS',
       maxDaemonsFlag ?? process.env.QWEN_RC_MAX_DAEMONS,
     ),
+    daemonHeapMb: parsePositiveIntFlag(
+      daemonHeapFlag !== undefined
+        ? '--daemon-heap-mb'
+        : 'QWEN_RC_DAEMON_HEAP_MB',
+      daemonHeapFlag ?? process.env.QWEN_RC_DAEMON_HEAP_MB,
+    ),
+    daemonHeapMbFrom:
+      daemonHeapFlag !== undefined
+        ? '--daemon-heap-mb'
+        : process.env.QWEN_RC_DAEMON_HEAP_MB
+          ? 'QWEN_RC_DAEMON_HEAP_MB'
+          : undefined,
     promptTimeoutSec: parsePositiveIntFlag(
       promptTimeoutFlag !== undefined
         ? '--prompt-timeout-sec'
@@ -2724,6 +2826,7 @@ if (process.argv[2] === 'serve') {
   //        --llama-swap-url <url> --host-actions <path>
   //        --max-attachment-bytes <n> --qwen-bin <path>
   //        --max-daemons <n> (workspace daemon pool cap, default 6, #214)
+  //        --daemon-heap-mb <n> (spawned daemon V8 ceiling, default 8192, #291)
   //        --prompt-timeout-sec <n> (per-turn ceiling, default 7200, #237)
   //        --wal-dir <dir> (WAL in <dir>/wal/, default ~/.qwen/rc) --no-wal
   //        --wal-retention-days <n> --wal-max-mb <n>
@@ -3999,9 +4102,14 @@ if (process.argv[2] === 'serve') {
       port,
       portExplicit: launcherArgs.port !== undefined,
       unit: 'qwen-rc-gateway',
-      // PATH-independent self-invocation: [node, this cli.js] so the systemd
-      // --user unit can exec qwen-rc even when it isn't on PATH.
-      serveCmd: [process.argv[0], process.argv[1]],
+      // PATH-independent self-invocation: [node, --max-old-space-size=<mb>,
+      // this cli.js] so the systemd --user unit can exec qwen-rc even when it
+      // isn't on PATH AND runs with a deliberate heap ceiling (#291).
+      serveCmd: buildGatewayServeCmd(
+        process.argv[0],
+        process.argv[1],
+        resolveGatewayHeapMb(process.env.QWEN_RC_GATEWAY_HEAP_MB),
+      ),
     };
     const cmd = process.argv[2];
     if (cmd === 'up') {

@@ -7,7 +7,11 @@
 import type { Request, RequestHandler } from 'express';
 import type { AuditRecorder } from '../auditLog.js';
 import { archiveChatsDirOf, resolveChatsDir } from '../sessions/chatsPath.js';
-import { listSessionsAcross } from '../sessions/sessionList.js';
+import {
+  listSessionsAcross,
+  MAX_LIST_SESSIONS,
+  type SessionListItem,
+} from '../sessions/sessionList.js';
 
 /**
  * GET /rc/sessions - a flat, workspace-wide list of sessions with fork lineage:
@@ -41,6 +45,11 @@ export function createSessionListRoute(
   resolveWorkspaceCwd: (req: Request) => Promise<string | undefined>,
   audit?: AuditRecorder,
   extraWorkspaces?: (req: Request) => Promise<string[]>,
+  extraSessions?: (
+    req: Request,
+    primaryCwd: string,
+    archived: boolean,
+  ) => Promise<SessionListItem[]>,
 ): RequestHandler {
   return async (req, res) => {
     try {
@@ -91,6 +100,31 @@ export function createSessionListRoute(
         scanDirs,
         archived ? { archivedDirs: scanDirs } : {},
       );
+
+      if (extraSessions) {
+        const extra = await extraSessions(req, cwd, archived);
+        if (extra.length > 0) {
+          const seen = new Set(result.sessions.map((s) => s.sessionId));
+          for (const item of extra) {
+            if (!seen.has(item.sessionId)) {
+              seen.add(item.sessionId);
+              result.sessions.push(item);
+            }
+          }
+          result.sessions.sort((a, b) => {
+            const ta = Date.parse(a.updatedAt);
+            const tb = Date.parse(b.updatedAt);
+            if (!Number.isFinite(ta) && !Number.isFinite(tb)) return 0;
+            if (!Number.isFinite(ta)) return 1;
+            if (!Number.isFinite(tb)) return -1;
+            return tb - ta;
+          });
+          if (result.sessions.length > MAX_LIST_SESSIONS) {
+            result.sessions = result.sessions.slice(0, MAX_LIST_SESSIONS);
+            result.truncated = true;
+          }
+        }
+      }
 
       // Privacy: count + truncated flag only - never the session ids.
       void audit?.record({
