@@ -1577,4 +1577,54 @@ describe('<MainContent />', () => {
     const secondStaticItems = staticItemsSpy.mock.calls.at(-1)?.[0];
     expect(secondStaticItems).toBe(firstStaticItems);
   });
+
+  it('constrains <Static> width to terminalWidth and keeps style reference stable', () => {
+    staticPropsSpy.mockClear();
+    const stableHistory: UIState['history'] = [
+      { id: 1, type: 'gemini', text: '1. list item\n\nparagraph' },
+    ];
+
+    const { rerender } = render(
+      <AppContext.Provider value={{ version: '1.2.3', startupWarnings: [] }}>
+        <UIActionsContext.Provider value={createUIActions()}>
+          <UIStateContext.Provider
+            value={createUIState({
+              useTerminalBuffer: false,
+              terminalWidth: 179,
+              history: stableHistory,
+            })}
+          >
+            <OverflowProvider>
+              <MainContent />
+            </OverflowProvider>
+          </UIStateContext.Provider>
+        </UIActionsContext.Provider>
+      </AppContext.Provider>,
+    );
+
+    const firstStyle = staticPropsSpy.mock.calls.at(-1)?.[0]?.style;
+    expect(firstStyle).toEqual({ width: 179 });
+
+    rerender(
+      <AppContext.Provider value={{ version: '1.2.3', startupWarnings: [] }}>
+        <UIActionsContext.Provider value={createUIActions()}>
+          <UIStateContext.Provider
+            value={createUIState({
+              useTerminalBuffer: false,
+              terminalWidth: 179,
+              history: stableHistory,
+              pendingHistoryItems: [{ type: 'gemini_content', text: 'tick' }],
+            })}
+          >
+            <OverflowProvider>
+              <MainContent />
+            </OverflowProvider>
+          </UIStateContext.Provider>
+        </UIActionsContext.Provider>
+      </AppContext.Provider>,
+    );
+
+    const secondStyle = staticPropsSpy.mock.calls.at(-1)?.[0]?.style;
+    expect(secondStyle).toBe(firstStyle);
+  });
 });
