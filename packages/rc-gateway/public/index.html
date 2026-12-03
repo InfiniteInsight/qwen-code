@@ -6742,6 +6742,9 @@
                   >
                     Force restart
                   </button>
+                  <button type="button" id="h1-daemon-retry-resume" hidden>
+                    Retry resume
+                  </button>
                   <button type="button" id="h1-daemon-confirm" hidden>
                     Confirm restart
                   </button>
@@ -27896,13 +27899,126 @@
       }
 
       // ---- Conversation GUID copy & per-conversation daemon controls -------
+      const DAEMON_RESTART_CLIENT_TIMEOUT_MS = 70000;
       let convGuidCopiedFor = null;
       let convGuidCopiedTimer = null;
       let daemonRestartArmed = null; // null | 'graceful' | 'force'
-      let daemonCtrlBusy = null; // null | 'reload' | 'restart' | 'force'
+      let daemonCtrlBusy = null; // null | 'reload' | 'restart' | 'force' | 'retry-resume'
+      let daemonBusyStartedAt = 0;
+      let daemonRetryResumeFor = null;
       let daemonNoteText = '';
       let daemonNoteTone = ''; // '' | 'warn' | 'error'
       let daemonNoteFor = null;
+
+      function formatDaemonRestartFailure(res, body) {
+        const b = body && typeof body === 'object' ? body : null;
+        if (b && b.code === 'workspace_pool_full') {
+          const slots = Array.isArray(b.slots) ? b.slots : [];
+          const cap = Number.isFinite(b.maxDaemons) ? b.maxDaemons : slots.length;
+          if (slots.length > 0) {
+            const names = slots.map((s) => {
+              const raw =
+                s && typeof s.workspaceCwd === 'string' ? s.workspaceCwd : '';
+              const parts = raw.replace(/[\\/]+$/, '').split(/[\\/]/);
+              const folder = parts[parts.length - 1] || raw || 'workspace';
+              if (s.idle) return folder + ' (idle)';
+              if (s.state === 'spawning') return folder + ' (starting)';
+              const count = Number.isFinite(s.sessionCount) ? s.sessionCount : 0;
+              return folder + ' (' + count + ')';
+            });
+            const next =
+              typeof b.next === 'string' && b.next.trim()
+                ? b.next.trim()
+                : 'End or archive a conversation in one of those folders to free a slot, or raise QWEN_RC_MAX_DAEMONS.';
+            return (
+              'Pool full (' +
+              slots.length +
+              '/' +
+              cap +
+              ' slots: ' +
+              names.join(', ') +
+              '). ' +
+              next
+            );
+          }
+          if (typeof b.next === 'string' && b.next.trim()) {
+            return (
+              (typeof b.error === 'string' && b.error
+                ? b.error
+                : 'Workspace daemon pool is full') +
+              '. ' +
+              b.next.trim()
+            );
+          }
+        }
+        if (res && typeof failureDetailLine === 'function') {
+          return 'Restart failed: ' + failureDetailLine(res, b);
+        }
+        return b && typeof b.error === 'string' && b.error
+          ? b.error
+          : 'Restart failed' + (res && res.status ? ' (' + res.status + ')' : '');
+      }
+
+      function formatDaemonRestartOutcome(body, force) {
+        const b = body && typeof body === 'object' ? body : {};
+        const restarted = b.restarted !== false;
+        const recovered = b.recovered === true;
+        const timedOut = b.timedOut === true;
+        const total = Number.isFinite(b.sessionCount) ? b.sessionCount : 1;
+        const resumedCount = Array.isArray(b.resumedSessionIds)
+          ? b.resumedSessionIds.length
+          : recovered
+            ? 1
+            : 0;
+        const failedCount = Array.isArray(b.failedSessionIds)
+          ? b.failedSessionIds.length
+          : 0;
+        const pendingCount = Array.isArray(b.pendingSessionIds)
+          ? b.pendingSessionIds.length
+          : 0;
+        const siblingDetail =
+          total > 1
+            ? ' (' +
+              resumedCount +
+              '/' +
+              total +
+              ' workspace conversations resumed' +
+              (pendingCount > 0 ? ', ' + pendingCount + ' still restoring' : '') +
+              (failedCount > 0 ? ', ' + failedCount + ' failed' : '') +
+              ')'
+            : '';
+
+        if (!restarted) {
+          return {
+            text: timedOut
+              ? 'Restart timed out before the replacement daemon became ready. Tap Restart or Force restart to try again.'
+              : 'Replacement daemon did not start. Tap Restart or Force restart to try again.',
+            tone: 'error',
+            retryResume: false,
+          };
+        }
+        if (!recovered) {
+          return {
+            text:
+              (timedOut
+                ? 'Daemon restarted, but restoring this conversation exceeded the route deadline'
+                : 'Daemon restarted, but this conversation could not be resumed automatically') +
+              siblingDetail +
+              '. Tap Retry resume to restore it.',
+            tone: 'error',
+            retryResume: true,
+          };
+        }
+        return {
+          text:
+            (force ? 'Daemon force-restarted' : 'Daemon restarted') +
+            ' \u00b7 conversation resumed' +
+            siblingDetail +
+            '.',
+          tone: '',
+          retryResume: false,
+        };
+      }
 
       function currentWatchedSessionId() {
         try {
@@ -27998,17 +28114,24 @@
         const btnReload = $('h1-daemon-reload');
         const btnRestart = $('h1-daemon-restart');
         const btnForce = $('h1-daemon-force');
+        const btnRetryResume = $('h1-daemon-retry-resume');
         const btnConfirm = $('h1-daemon-confirm');
         const btnCancel = $('h1-daemon-cancel');
         const noteEl = $('h1-daemon-note');
 
         const armed = daemonRestartArmed;
         const busy = daemonCtrlBusy;
+        const elapsedSec =
+          busy && daemonBusyStartedAt > 0
+            ? Math.max(0, Math.floor((Date.now() - daemonBusyStartedAt) / 1000))
+            : 0;
+        const elapsedSuffix = busy && elapsedSec > 0 ? ' (' + elapsedSec + 's)' : '';
 
         if (armed && !busy) {
           btnReload.hidden = true;
           btnRestart.hidden = true;
           btnForce.hidden = true;
+          if (btnRetryResume) btnRetryResume.hidden = true;
           btnConfirm.hidden = false;
           btnCancel.hidden = false;
           btnConfirm.disabled = false;
@@ -28024,17 +28147,33 @@
           btnReload.hidden = !reloadOk;
           btnRestart.hidden = !restartOk;
           btnForce.hidden = !restartOk;
+          if (btnRetryResume) {
+            btnRetryResume.hidden =
+              !restartOk ||
+              (daemonRetryResumeFor !== sid && busy !== 'retry-resume');
+            btnRetryResume.disabled = !!busy;
+            h1Text(
+              btnRetryResume,
+              busy === 'retry-resume'
+                ? 'Resuming\u2026' + elapsedSuffix
+                : 'Retry resume',
+            );
+          }
           btnReload.disabled = !!busy;
           btnRestart.disabled = !!busy;
           btnForce.disabled = !!busy;
           h1Text(btnReload, busy === 'reload' ? 'Reloading\u2026' : 'Reload');
           h1Text(
             btnRestart,
-            busy === 'restart' ? 'Restarting\u2026' : 'Restart',
+            busy === 'restart'
+              ? 'Restarting\u2026' + elapsedSuffix
+              : 'Restart',
           );
           h1Text(
             btnForce,
-            busy === 'force' ? 'Force-restarting\u2026' : 'Force restart',
+            busy === 'force'
+              ? 'Force-restarting\u2026' + elapsedSuffix
+              : 'Force restart',
           );
         }
 
@@ -28132,12 +28271,25 @@
         if (!sid || !mode || daemonCtrlBusy) return;
         const force = mode === 'force';
         daemonRestartArmed = null;
+        daemonRetryResumeFor = null;
         daemonCtrlBusy = force ? 'force' : 'restart';
-        setDaemonNote(
-          sid,
-          (force
-            ? 'Force-stopping daemon (SIGKILL)'
-            : 'Stopping daemon') + ' and resuming conversation\u2026',
+        daemonBusyStartedAt = Date.now();
+        const progressBase =
+          (force ? 'Force-stopping daemon (SIGKILL)' : 'Stopping daemon') +
+          ' and resuming conversation\u2026';
+        setDaemonNote(sid, progressBase);
+        const elapsedInterval = setInterval(() => {
+          if (!daemonCtrlBusy) return;
+          const sec = Math.max(
+            1,
+            Math.floor((Date.now() - daemonBusyStartedAt) / 1000),
+          );
+          setDaemonNote(sid, progressBase + ' (' + sec + 's)');
+        }, 1000);
+        const ac = new AbortController();
+        const clientTimeout = setTimeout(
+          () => ac.abort(),
+          DAEMON_RESTART_CLIENT_TIMEOUT_MS,
         );
         const cwd =
           (ctxInfo && ctxInfo.cwd) || resolveWatchedSessionCwd(sid) || '';
@@ -28154,30 +28306,22 @@
                 force,
                 ...(cwd ? { workspaceCwd: cwd } : {}),
               }),
+              signal: ac.signal,
             },
           );
           const body = await res.json().catch(() => ({}));
           if (!res.ok) {
-            const msg =
-              body && typeof body.error === 'string'
-                ? body.error
-                : 'Restart failed (' + res.status + ')';
-            setDaemonNote(sid, msg, 'error');
+            setDaemonNote(sid, formatDaemonRestartFailure(res, body), 'error');
             return;
           }
-          if (body && body.recovered === false) {
-            setDaemonNote(
-              sid,
-              'Daemon restarted, but this conversation could not be resumed automatically.',
-              'error',
-            );
+          const outcome = formatDaemonRestartOutcome(body, force);
+          if (outcome.retryResume) {
+            daemonRetryResumeFor = sid;
+          }
+          setDaemonNote(sid, outcome.text, outcome.tone);
+          if (outcome.retryResume || body.restarted === false) {
             return;
           }
-          setDaemonNote(
-            sid,
-            (force ? 'Daemon force-restarted' : 'Daemon restarted') +
-              ' \u00b7 conversation resumed.',
-          );
           if (currentWatchedSessionId() === sid) {
             if (typeof clearSessionError === 'function') clearSessionError(sid);
             void fetchContext(sid);
@@ -28186,9 +28330,71 @@
             if (recon && recon.style.display !== 'none') recon.click();
           }
         } catch (err) {
-          setDaemonNote(sid, 'Restart failed: ' + err.message, 'error');
+          const aborted = err && err.name === 'AbortError';
+          setDaemonNote(
+            sid,
+            aborted
+              ? 'Restart request timed out after ' +
+                  Math.round(DAEMON_RESTART_CLIENT_TIMEOUT_MS / 1000) +
+                  's. The gateway may still be restoring sessions; tap Retry resume or Restart.'
+              : 'Restart failed: ' + err.message,
+            'error',
+          );
+          if (aborted) daemonRetryResumeFor = sid;
         } finally {
+          clearInterval(elapsedInterval);
+          clearTimeout(clientTimeout);
           daemonCtrlBusy = null;
+          daemonBusyStartedAt = 0;
+          renderSessionMeta();
+        }
+      });
+
+      $('h1-daemon-retry-resume').addEventListener('click', async () => {
+        const sid = currentWatchedSessionId();
+        if (!sid || daemonCtrlBusy) return;
+        daemonCtrlBusy = 'retry-resume';
+        daemonBusyStartedAt = Date.now();
+        const progressBase = 'Resuming conversation on fresh daemon\u2026';
+        setDaemonNote(sid, progressBase);
+        const elapsedInterval = setInterval(() => {
+          if (!daemonCtrlBusy) return;
+          const sec = Math.max(
+            1,
+            Math.floor((Date.now() - daemonBusyStartedAt) / 1000),
+          );
+          setDaemonNote(sid, progressBase + ' (' + sec + 's)');
+        }, 1000);
+        const cwd =
+          (ctxInfo && ctxInfo.cwd) || resolveWatchedSessionCwd(sid) || '';
+        const title =
+          (typeof watchedSessionTitle === 'string' && watchedSessionTitle) || '';
+        try {
+          const ok = await resumeConversation(sid, cwd, title);
+          if (ok) {
+            daemonRetryResumeFor = null;
+            setDaemonNote(sid, 'Conversation resumed on fresh daemon.');
+            if (currentWatchedSessionId() === sid) {
+              if (typeof clearSessionError === 'function') clearSessionError(sid);
+              void fetchContext(sid);
+            }
+          } else {
+            setDaemonNote(
+              sid,
+              'Could not resume this conversation yet. Check status above or tap Retry resume again.',
+              'error',
+            );
+          }
+        } catch (err) {
+          setDaemonNote(
+            sid,
+            'Retry resume failed: ' + err.message,
+            'error',
+          );
+        } finally {
+          clearInterval(elapsedInterval);
+          daemonCtrlBusy = null;
+          daemonBusyStartedAt = 0;
           renderSessionMeta();
         }
       });
