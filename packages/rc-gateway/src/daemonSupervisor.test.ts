@@ -10,6 +10,8 @@ import {
   startDaemon,
   buildServeArgs,
   buildDaemonEnv,
+  withNodeMaxOldSpaceSize,
+  DEFAULT_DAEMON_HEAP_MB,
 } from './daemonSupervisor.js';
 
 let stub: StubDaemon | undefined;
@@ -204,5 +206,33 @@ describe('buildDaemonEnv', () => {
     expect(buildDaemonEnv({}, 'tok')).not.toHaveProperty(
       'QWEN_SESSION_ATTACHMENT_MAX_ITEM_BYTES',
     );
+  });
+
+  it('sets an explicit old-space ceiling on spawned daemons via NODE_OPTIONS (#291)', () => {
+    const env = buildDaemonEnv({ PATH: '/bin' }, 'tok');
+    expect(env.NODE_OPTIONS).toBe(
+      `--max-old-space-size=${DEFAULT_DAEMON_HEAP_MB}`,
+    );
+  });
+
+  it('allows overriding daemonHeapMb and preserves unrelated NODE_OPTIONS flags (#291)', () => {
+    const env = buildDaemonEnv(
+      { NODE_OPTIONS: '--trace-warnings --max-old-space-size=4096' },
+      'tok',
+      undefined,
+      12288,
+    );
+    expect(env.NODE_OPTIONS).toBe(
+      '--trace-warnings --max-old-space-size=12288',
+    );
+  });
+
+  it('withNodeMaxOldSpaceSize replaces space/equals/underscore forms cleanly (#291)', () => {
+    expect(withNodeMaxOldSpaceSize(undefined, 8192)).toBe(
+      '--max-old-space-size=8192',
+    );
+    expect(
+      withNodeMaxOldSpaceSize('--max_old_space_size 2048 --expose-gc', 8192),
+    ).toBe('--expose-gc --max-old-space-size=8192');
   });
 });
