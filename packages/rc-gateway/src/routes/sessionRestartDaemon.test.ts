@@ -6,6 +6,10 @@
 
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { DaemonClient } from '@qwen-code/sdk';
@@ -14,18 +18,25 @@ import {
   CannotRestartAttachedDaemonError,
   DaemonPool,
   UnknownSessionError,
+  WorkspacePoolFullError,
   type SessionDaemon,
 } from '../daemonPool.js';
 import { RecoveryOrchestrator } from '../recovery/orchestrator.js';
 import type { AuditRecorder } from '../auditLog.js';
-import { createSessionRestartDaemonRoute } from './sessionRestartDaemon.js';
+import {
+  createSessionRestartDaemonRoute,
+  type SessionRestartDaemonRouteOptions,
+} from './sessionRestartDaemon.js';
 
 let gateway: Server | undefined;
 const stubs: StubDaemon[] = [];
 const pools: DaemonPool[] = [];
 
 afterEach(async () => {
-  if (gateway) await new Promise<void>((r) => gateway!.close(() => r()));
+  if (gateway) {
+    gateway.closeAllConnections?.();
+    await new Promise<void>((r) => gateway!.close(() => r()));
+  }
   gateway = undefined;
   while (pools.length > 0) {
     await pools.pop()!.stopAll();
@@ -50,6 +61,7 @@ function recorder() {
 async function mountRoute(
   daemon: Pick<SessionDaemon, 'restartSessionDaemon'>,
   audit?: AuditRecorder,
+  routeOpts?: SessionRestartDaemonRouteOptions,
 ): Promise<string> {
   const app = express();
   app.use(express.json());
@@ -59,7 +71,7 @@ async function mountRoute(
   });
   app.post(
     '/rc/sessions/:id/restart-daemon',
-    createSessionRestartDaemonRoute(daemon, audit),
+    createSessionRestartDaemonRoute(daemon, audit, routeOpts),
   );
   const server: Server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -129,8 +141,12 @@ describe('POST /rc/sessions/:id/restart-daemon', () => {
       sessionId: sid,
       restarted: true,
       recovered: true,
+      timedOut: false,
       force: false,
       sessionCount: 1,
+      resumedSessionIds: [sid],
+      failedSessionIds: [],
+      pendingSessionIds: [],
     });
     expect(stopSignals).toEqual([false]);
     expect(spawnCount).toBe(2);
@@ -203,8 +219,12 @@ describe('POST /rc/sessions/:id/restart-daemon', () => {
       sessionId: SID,
       restarted: true,
       recovered: true,
+      timedOut: false,
       force: false,
       sessionCount: 1,
+      resumedSessionIds: [SID],
+      failedSessionIds: [],
+      pendingSessionIds: [],
     });
     expect(pool.sessionWorkspaceCwd(SID)).toBe('/proj/cold');
   });
@@ -288,5 +308,217 @@ describe('POST /rc/sessions/:id/restart-daemon', () => {
     expect(await res.json()).toMatchObject({
       code: 'attached_daemon_not_managed',
     });
+  });
+
+  it('resumes the target session ahead of siblings and returns a bounded partial result when a sibling exceeds deadlineMs (#292)', async () => {
+    const defaultStub = await startStubDaemon();
+    stubs.push(defaultStub);
+
+    const SIBLING_A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const TARGET = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    const resumeOrder: string[] = [];
+    let releaseSlowSibling: (() => void) | undefined;
+    const slowSiblingGate = new Promise<void>((r) => {
+      releaseSlowSibling = r;
+    });
+
+    let createdCount = 0;
+    const pool = new DaemonPool({
+      defaultDaemon: new DaemonClient({ baseUrl: defaultStub.baseUrl }),
+      defaultWorkspaceCwd: '/proj/default',
+      spawn: async (cwd) => {
+        const fakeClient = {
+          health: async () => ({ status: 'ok' }),
+          createOrAttachSession: async () => {
+            createdCount += 1;
+            const id = createdCount === 1 ? SIBLING_A : TARGET;
+            return { sessionId: id };
+          },
+          loadSession: async (id: string) => {
+            resumeOrder.push(id);
+            if (id === SIBLING_A) {
+              await slowSiblingGate;
+            }
+            return { sessionId: id };
+          },
+        } as unknown as DaemonClient;
+        return {
+          client: fakeClient,
+          stop: async () => {},
+          workspaceCwd: cwd,
+          endpoint: {
+            url: 'http://127.0.0.1:49999',
+            token: undefined,
+            workspaceCwd: cwd,
+          },
+        };
+      },
+    });
+    pools.push(pool);
+
+    const orchestrator = new RecoveryOrchestrator({
+      pool,
+      promptQueue: { isInFlight: () => false },
+    });
+    pool.setRecoveryProvider(orchestrator);
+    pool.setOnDaemonDeath((key, sessions, exit) =>
+      orchestrator.recover(key, sessions, exit),
+    );
+
+    // SIBLING_A was created first, TARGET second.
+    await pool.createOrAttachSession({ workspaceCwd: '/proj/multi' });
+    await pool.createOrAttachSession({ workspaceCwd: '/proj/multi' });
+
+    const base = await mountRoute(pool, undefined, { deadlineMs: 120 });
+    const t0 = Date.now();
+    const res = await fetch(`${base}/rc/sessions/${TARGET}/restart-daemon`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force: false }),
+    });
+    const elapsed = Date.now() - t0;
+    expect(res.status).toBe(200);
+    expect(elapsed).toBeLessThan(1500);
+    const body = await res.json();
+    // TARGET was resumed first, so it recovered before the 120ms deadline while SIBLING_A is still pending!
+    expect(resumeOrder[0]).toBe(TARGET);
+    expect(body).toEqual({
+      sessionId: TARGET,
+      restarted: true,
+      recovered: true,
+      timedOut: true,
+      force: false,
+      sessionCount: 2,
+      resumedSessionIds: [TARGET],
+      failedSessionIds: [],
+      pendingSessionIds: [SIBLING_A],
+    });
+    releaseSlowSibling?.();
+  });
+
+  it('returns a bounded timedOut partial result when the route deadline elapses on a stalled daemon (#292)', async () => {
+    const base = await mountRoute(
+      {
+        restartSessionDaemon: () => new Promise(() => {}),
+      },
+      undefined,
+      { deadlineMs: 80 },
+    );
+    const t0 = Date.now();
+    const res = await fetch(`${base}/rc/sessions/${SID}/restart-daemon`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force: true }),
+    });
+    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      sessionId: SID,
+      restarted: false,
+      recovered: false,
+      timedOut: true,
+      force: true,
+      sessionCount: 1,
+      resumedSessionIds: [],
+      failedSessionIds: [],
+      pendingSessionIds: [SID],
+    });
+  });
+
+  it('preserves 503 workspace_pool_full slot details for owner callers and UI formatters render actionable slot/retry copy (#292)', async () => {
+    const poolErr = new WorkspacePoolFullError(2, {
+      requestedWorkspaceCwd: '/proj/gamma',
+      idleReapMs: 900_000,
+      slots: [
+        {
+          workspaceCwd: '/proj/alpha',
+          idle: false,
+          state: 'busy',
+          sessionCount: 2,
+          inFlightCount: 0,
+          idleForMs: 30_000,
+        },
+        {
+          workspaceCwd: '/proj/beta',
+          idle: false,
+          state: 'busy',
+          sessionCount: 1,
+          inFlightCount: 1,
+          idleForMs: 5_000,
+        },
+      ],
+    });
+    const base = await mountRoute({
+      restartSessionDaemon: async () => {
+        throw poolErr;
+      },
+    });
+    const res = await fetch(`${base}/rc/sessions/${SID}/restart-daemon`, {
+      method: 'POST',
+    });
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      code: 'workspace_pool_full',
+      maxDaemons: 2,
+      idleReapMs: 900_000,
+    });
+    expect(body.slots).toHaveLength(2);
+
+    // Validate public/index.html <script> syntax + UI restart formatters (#292)
+    const here = dirname(fileURLToPath(import.meta.url));
+    const html = readFileSync(
+      join(here, '..', '..', 'public', 'index.html'),
+      'utf8',
+    );
+    expect(html).toContain('id="h1-daemon-retry-resume"');
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const [, code] of scripts) {
+      expect(() => new vm.Script(code)).not.toThrow();
+    }
+
+    const fnMatch = html.match(
+      /function formatDaemonRestartFailure\([\s\S]*?function formatDaemonRestartOutcome\([\s\S]*?\n {6}\}/,
+    );
+    expect(fnMatch).not.toBeNull();
+    const sandbox = {
+      failureDetailLine: () => 'fallback',
+    } as Record<string, unknown>;
+    vm.runInNewContext(
+      `${fnMatch![0]}\nthis.formatFailure = formatDaemonRestartFailure;\nthis.formatOutcome = formatDaemonRestartOutcome;`,
+      sandbox,
+    );
+    const formatFailure = sandbox.formatFailure as (
+      r: { status: number },
+      b: unknown,
+    ) => string;
+    const formatOutcome = sandbox.formatOutcome as (
+      b: Record<string, unknown>,
+      force: boolean,
+    ) => { text: string; tone: string; retryResume: boolean };
+
+    const poolMsg = formatFailure({ status: 503 }, body);
+    expect(poolMsg).toContain('alpha (2)');
+    expect(poolMsg).toContain('beta (1)');
+    expect(poolMsg).toMatch(
+      /End sessions in an occupied workspace.*frees its slot/i,
+    );
+
+    const partial = formatOutcome(
+      {
+        restarted: true,
+        recovered: false,
+        timedOut: true,
+        sessionCount: 2,
+        resumedSessionIds: ['x'],
+        failedSessionIds: [],
+        pendingSessionIds: [SID],
+      },
+      false,
+    );
+    expect(partial.tone).toBe('error');
+    expect(partial.retryResume).toBe(true);
+    expect(partial.text).toMatch(/Retry resume/i);
   });
 });

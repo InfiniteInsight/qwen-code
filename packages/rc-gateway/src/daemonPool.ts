@@ -247,12 +247,23 @@ export interface PooledDaemonSpawn {
   onExit?: (info: DaemonExitInfo) => void;
 }
 
+/** Default deadline (65s) for `restartSessionDaemon`: covers one 60s ACP
+ * `session/load` budget plus daemon stop/spawn overhead without letting
+ * multi-session workspaces stack `N * 60s` or stall forever (#292). */
+export const DEFAULT_RESTART_DAEMON_DEADLINE_MS = 65_000;
+
 /** Options for restarting the workspace daemon serving a session. */
 export interface DaemonRestartOptions {
   /** Send SIGKILL immediately instead of waiting for SIGTERM grace. */
   force?: boolean;
   /** Optional fallback workspace cwd when the session was never in memory (e.g. cold or already dead). */
   workspaceCwd?: string;
+  /**
+   * Overall deadline in ms for stopping the old daemon, spawning its
+   * replacement, and awaiting session restores (#292). Defaults to
+   * `DEFAULT_RESTART_DAEMON_DEADLINE_MS` (65_000).
+   */
+  deadlineMs?: number;
 }
 
 /** Outcome of restarting a session's workspace daemon and resuming its sessions. */
@@ -260,8 +271,12 @@ export interface DaemonRestartResult {
   sessionId: string;
   restarted: boolean;
   recovered: boolean;
+  timedOut: boolean;
   force: boolean;
   sessionCount: number;
+  resumedSessionIds: string[];
+  failedSessionIds: string[];
+  pendingSessionIds: string[];
 }
 
 /** Thrown when a caller asks to restart an externally attached daemon (`--attach-daemon`). */
@@ -2333,16 +2348,89 @@ export class DaemonPool implements SessionDaemon {
     }
 
     const force = opts?.force === true;
+    const deadlineMs = Math.max(
+      1,
+      opts?.deadlineMs ?? DEFAULT_RESTART_DAEMON_DEADLINE_MS,
+    );
+    const deadlineAt = Date.now() + deadlineMs;
+    const remainingMs = () => deadlineAt - Date.now();
+    const raceDeadline = <T>(
+      p: Promise<T>,
+    ): Promise<{ timedOut: false; value: T } | { timedOut: true }> => {
+      const ms = remainingMs();
+      if (ms <= 0) {
+        p.catch(() => {});
+        return Promise.resolve({ timedOut: true });
+      }
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          resolve({ timedOut: true });
+        }, ms);
+        timer.unref?.();
+        p.then(
+          (value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve({ timedOut: false, value });
+          },
+          (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+          },
+        );
+      });
+    };
+
     const release = this.hold(key);
+    let holdDeferredToBackground = false;
     try {
       if (isDefaultKey && this.defaultSpawning) {
-        await this.defaultSpawning.catch(() => undefined);
+        const waitOutcome = await raceDeadline(
+          this.defaultSpawning.catch(() => undefined),
+        );
+        if (waitOutcome.timedOut) {
+          this.defaultSpawning.then(release, release);
+          holdDeferredToBackground = true;
+          return {
+            sessionId,
+            restarted: false,
+            recovered: false,
+            timedOut: true,
+            force,
+            sessionCount: 1,
+            resumedSessionIds: [],
+            failedSessionIds: [],
+            pendingSessionIds: [sessionId],
+          };
+        }
       } else if (
         !isDefaultKey &&
         !this.byWorkspace.has(key) &&
         this.spawning.has(key)
       ) {
-        await this.spawning.get(key)!.catch(() => undefined);
+        const inflight = this.spawning.get(key)!;
+        const waitOutcome = await raceDeadline(inflight.catch(() => undefined));
+        if (waitOutcome.timedOut) {
+          inflight.then(release, release);
+          holdDeferredToBackground = true;
+          return {
+            sessionId,
+            restarted: false,
+            recovered: false,
+            timedOut: true,
+            force,
+            sessionCount: 1,
+            resumedSessionIds: [],
+            failedSessionIds: [],
+            pendingSessionIds: [sessionId],
+          };
+        }
       }
 
       const oldEntry = isDefaultKey
@@ -2353,22 +2441,84 @@ export class DaemonPool implements SessionDaemon {
 
       // Cold / already-dead workspace daemon: spawn fresh and resume directly.
       if (oldEntry === undefined) {
-        await this.getOrSpawn(key);
-        await this.resumeSession(sessionId, { workspaceCwd: key });
-        return {
-          sessionId,
-          restarted: true,
-          recovered: true,
-          force,
-          sessionCount: 1,
-        };
+        const spawnPromise = this.getOrSpawn(key);
+        const spawnOutcome = await raceDeadline(spawnPromise);
+        if (spawnOutcome.timedOut) {
+          spawnPromise.then(release, release);
+          holdDeferredToBackground = true;
+          return {
+            sessionId,
+            restarted: false,
+            recovered: false,
+            timedOut: true,
+            force,
+            sessionCount: 1,
+            resumedSessionIds: [],
+            failedSessionIds: [],
+            pendingSessionIds: [sessionId],
+          };
+        }
+        try {
+          const resumePromise = this.resumeSession(sessionId, {
+            workspaceCwd: key,
+          });
+          const resumeOutcome = await raceDeadline(resumePromise);
+          if (resumeOutcome.timedOut) {
+            resumePromise.then(release, release);
+            holdDeferredToBackground = true;
+            return {
+              sessionId,
+              restarted: true,
+              recovered: false,
+              timedOut: true,
+              force,
+              sessionCount: 1,
+              resumedSessionIds: [],
+              failedSessionIds: [],
+              pendingSessionIds: [sessionId],
+            };
+          }
+          return {
+            sessionId,
+            restarted: true,
+            recovered: true,
+            timedOut: false,
+            force,
+            sessionCount: 1,
+            resumedSessionIds: [sessionId],
+            failedSessionIds: [],
+            pendingSessionIds: [],
+          };
+        } catch (err) {
+          if (
+            err instanceof UnknownSessionError ||
+            isSessionLevelGone(err) ||
+            (err as { status?: unknown } | null)?.status === 404
+          ) {
+            throw err;
+          }
+          return {
+            sessionId,
+            restarted: true,
+            recovered: false,
+            timedOut: false,
+            force,
+            sessionCount: 1,
+            resumedSessionIds: [],
+            failedSessionIds: [sessionId],
+            pendingSessionIds: [],
+          };
+        }
       }
 
-      const affected = new Set<string>(oldEntry.sessions);
+      // Seed `sessionId` FIRST so the requested conversation always restores
+      // ahead of siblings on multi-session workspaces (#292).
+      const affected = new Set<string>([sessionId]);
+      for (const sid of oldEntry.sessions) affected.add(sid);
       for (const [sid, k] of this.ownerOf) {
         if (k === key) affected.add(sid);
       }
-      affected.add(sessionId);
+      const orderedAffected = [...affected];
 
       // Mark the old entry dead up front and gate the replacement spawn behind
       // `oldEntry.stop({ force })` so:
@@ -2386,7 +2536,7 @@ export class DaemonPool implements SessionDaemon {
       if (!isDefaultKey) {
         this.byWorkspace.delete(key);
       }
-      for (const sid of affected) {
+      for (const sid of orderedAffected) {
         this.ownerOf.delete(sid);
         this.boundClients.delete(sid);
         this.lastKnownWorkspaceOf.set(sid, key);
@@ -2430,39 +2580,140 @@ export class DaemonPool implements SessionDaemon {
       }
 
       if (this.opts.onDaemonDeath) {
-        await this.opts.onDaemonDeath(key, [...affected], exit);
-        await replacementPromise;
-        const state = this.recoveryState(sessionId);
-        if (!this.ownerOf.has(sessionId) && state === 'idle') {
-          await this.resumeSession(sessionId, { workspaceCwd: key });
+        const deathPromise = Promise.resolve(
+          this.opts.onDaemonDeath(key, orderedAffected, exit),
+        );
+        deathPromise.catch(() => {});
+        const replacementOutcome = await raceDeadline(replacementPromise);
+        if (replacementOutcome.timedOut) {
+          Promise.allSettled([replacementPromise, deathPromise]).then(() =>
+            release(),
+          );
+          holdDeferredToBackground = true;
+          return {
+            sessionId,
+            restarted: false,
+            recovered: false,
+            timedOut: true,
+            force,
+            sessionCount: orderedAffected.length,
+            resumedSessionIds: [],
+            failedSessionIds: [],
+            pendingSessionIds: [...orderedAffected],
+          };
         }
-        const recovered = this.ownerOf.has(sessionId) || state === 'recovered';
+
+        const deathOutcome = await raceDeadline(deathPromise);
+        if (deathOutcome.timedOut) {
+          deathPromise.then(release, release);
+          holdDeferredToBackground = true;
+        } else {
+          const state = this.recoveryState(sessionId);
+          if (!this.ownerOf.has(sessionId) && state === 'idle') {
+            try {
+              const directResume = this.resumeSession(sessionId, {
+                workspaceCwd: key,
+              });
+              const directOutcome = await raceDeadline(directResume);
+              if (directOutcome.timedOut) {
+                directResume.then(release, release);
+                holdDeferredToBackground = true;
+              }
+            } catch {
+              // Classified below into failedSessionIds.
+            }
+          }
+        }
+
+        const resumedSessionIds: string[] = [];
+        const failedSessionIds: string[] = [];
+        const pendingSessionIds: string[] = [];
+        for (const sid of orderedAffected) {
+          const st = this.recoveryState(sid);
+          if (this.ownerOf.has(sid) || st === 'recovered') {
+            resumedSessionIds.push(sid);
+          } else if (
+            st === 'recovering' ||
+            (deathOutcome.timedOut && st === 'idle')
+          ) {
+            pendingSessionIds.push(sid);
+          } else {
+            failedSessionIds.push(sid);
+          }
+        }
+        const recovered = resumedSessionIds.includes(sessionId);
+        const timedOut = deathOutcome.timedOut || pendingSessionIds.length > 0;
         return {
           sessionId,
           restarted: true,
           recovered,
+          timedOut,
           force,
-          sessionCount: affected.size,
+          sessionCount: orderedAffected.length,
+          resumedSessionIds,
+          failedSessionIds,
+          pendingSessionIds,
         };
       }
 
-      await replacementPromise;
-      for (const sid of affected) {
+      const replacementOutcome = await raceDeadline(replacementPromise);
+      if (replacementOutcome.timedOut) {
+        replacementPromise.then(release, release);
+        holdDeferredToBackground = true;
+        return {
+          sessionId,
+          restarted: false,
+          recovered: false,
+          timedOut: true,
+          force,
+          sessionCount: orderedAffected.length,
+          resumedSessionIds: [],
+          failedSessionIds: [],
+          pendingSessionIds: [...orderedAffected],
+        };
+      }
+
+      const resumedSessionIds: string[] = [];
+      const failedSessionIds: string[] = [];
+      const pendingSessionIds: string[] = [];
+      let timedOut = false;
+      for (let i = 0; i < orderedAffected.length; i++) {
+        const sid = orderedAffected[i]!;
+        if (remainingMs() <= 0) {
+          timedOut = true;
+          pendingSessionIds.push(...orderedAffected.slice(i));
+          break;
+        }
         try {
-          await this.resumeSession(sid, { workspaceCwd: key });
-        } catch (err) {
-          if (sid === sessionId) throw err;
+          const resumePromise = this.resumeSession(sid, { workspaceCwd: key });
+          const outcome = await raceDeadline(resumePromise);
+          if (outcome.timedOut) {
+            timedOut = true;
+            pendingSessionIds.push(...orderedAffected.slice(i));
+            resumePromise.then(release, release);
+            holdDeferredToBackground = true;
+            break;
+          }
+          resumedSessionIds.push(sid);
+        } catch {
+          failedSessionIds.push(sid);
         }
       }
       return {
         sessionId,
         restarted: true,
-        recovered: true,
+        recovered: resumedSessionIds.includes(sessionId),
+        timedOut,
         force,
-        sessionCount: affected.size,
+        sessionCount: orderedAffected.length,
+        resumedSessionIds,
+        failedSessionIds,
+        pendingSessionIds,
       };
     } finally {
-      release();
+      if (!holdDeferredToBackground) {
+        release();
+      }
     }
   }
 
