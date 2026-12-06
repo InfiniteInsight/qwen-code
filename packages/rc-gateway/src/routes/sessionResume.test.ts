@@ -368,22 +368,25 @@ describe('POST /session/:id/resume', () => {
 });
 
 describe('POST /session/:id/resume and a session ended on purpose (#294)', () => {
-  it('409s session_ended for an automatic resume, without asking the daemon', async () => {
+  it('409s session_ended to any resume not marked explicit, without asking the daemon', async () => {
     const projDir = makeTmpDir('qwen-session-resume-ended-');
     const ended = new EndedSessions();
     ended.mark(SID);
     const url = await mountGateway(unreachablePool(), undefined, ended);
 
-    const res = await fetch(
-      `${url}/session/${SID}/resume`,
-      post({ cwd: projDir, auto: true }),
-    );
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe('session_ended');
+    // The page's self-heal and an older client (the Android background
+    // service, a page opened before the change) send no flag at all.
+    for (const body of [{ cwd: projDir }, { cwd: projDir, explicit: false }]) {
+      const res = await fetch(`${url}/session/${SID}/resume`, post(body));
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { code: string }).code).toBe(
+        'session_ended',
+      );
+    }
     expect(ended.has(SID)).toBe(true);
   });
 
-  it('resumes on an explicit resume (no auto) and forgets the end', async () => {
+  it('resumes on an explicit resume (a tap) and forgets the end', async () => {
     const projDir = makeTmpDir('qwen-session-resume-ended-');
     const ended = new EndedSessions();
     ended.mark(SID);
@@ -392,7 +395,7 @@ describe('POST /session/:id/resume and a session ended on purpose (#294)', () =>
 
     const res = await fetch(
       `${url}/session/${SID}/resume`,
-      post({ cwd: projDir }),
+      post({ cwd: projDir, explicit: true }),
     );
     expect(res.status).toBe(200);
     expect(pool.calls).toHaveLength(1);
@@ -405,21 +408,43 @@ describe('POST /session/:id/resume and a session ended on purpose (#294)', () =>
     const url = await mountGateway(unreachablePool(), undefined, ended);
 
     // No cwd: refused 400 before the daemon is asked.
-    const res = await fetch(`${url}/session/${SID}/resume`, post({}));
+    const res = await fetch(
+      `${url}/session/${SID}/resume`,
+      post({ explicit: true }),
+    );
     expect(res.status).toBe(400);
     expect(ended.has(SID)).toBe(true);
   });
 
-  it('lets an automatic resume through for a session nobody ended (the #39 self-heal)', async () => {
+  it('lets any resume through for a session nobody ended (the #39 self-heal)', async () => {
     const projDir = makeTmpDir('qwen-session-resume-ended-');
     const pool = fakePool();
     const url = await mountGateway(pool, undefined, new EndedSessions());
 
     const res = await fetch(
       `${url}/session/${SID}/resume`,
-      post({ cwd: projDir, auto: true }),
+      post({ cwd: projDir }),
     );
     expect(res.status).toBe(200);
     expect(pool.calls).toHaveLength(1);
+  });
+
+  it('an automatic resume already under way when End lands does not erase the end', async () => {
+    const projDir = makeTmpDir('qwen-session-resume-ended-');
+    const ended = new EndedSessions();
+    const pool = fakePool();
+    const resume = pool.resumeSession.bind(pool);
+    pool.resumeSession = async (id, req) => {
+      ended.mark(id); // End pressed while the daemon was loading it
+      return resume(id, req);
+    };
+    const url = await mountGateway(pool, undefined, ended);
+
+    const res = await fetch(
+      `${url}/session/${SID}/resume`,
+      post({ cwd: projDir }),
+    );
+    expect(res.status).toBe(200);
+    expect(ended.has(SID)).toBe(true);
   });
 });

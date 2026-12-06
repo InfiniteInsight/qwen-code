@@ -273,7 +273,17 @@ class BackgroundSseService : Service() {
                         backoffMs = 250L
                     } else if (code == 404 || code == 409) {
                         conn.disconnect()
-                        if (!target.cwd.isNullOrBlank() && tryResumeSession(profile.origin, token, target.sessionId, target.cwd)) {
+                        val resume = if (!target.cwd.isNullOrBlank()) {
+                            tryResumeSession(profile.origin, token, target.sessionId, target.cwd)
+                        } else {
+                            ResumeOutcome.FAILED
+                        }
+                        if (resume == ResumeOutcome.ENDED) {
+                            // #294: a session ended on purpose is not brought back by this automatic resume.
+                            stopSelf()
+                            break
+                        }
+                        if (resume == ResumeOutcome.RESUMED) {
                             cursor = null
                             connectedOnce = true
                             backoffMs = 250L
@@ -333,9 +343,10 @@ class BackgroundSseService : Service() {
         }, "qwen-rc-bg-sse").also { it.isDaemon = true; it.start() }
     }
 
-    private fun tryResumeSession(origin: String, token: String, sessionId: String, cwd: String): Boolean {
+    private fun tryResumeSession(origin: String, token: String, sessionId: String, cwd: String): ResumeOutcome {
         return try {
             val resumeUrl = URL("${origin}session/${Uri.encode(sessionId)}/resume")
+            // Automatic resume: deliberately no "explicit" flag (#294).
             val bodyBytes = """{"cwd":${QwenBridgeInjector.jsStringLiteral(cwd)}}""".toByteArray(Charsets.UTF_8)
             val conn = (resumeUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -349,12 +360,25 @@ class BackgroundSseService : Service() {
             }
             try {
                 conn.outputStream.use { it.write(bodyBytes) }
-                conn.responseCode in 200..299
+                val status = conn.responseCode
+                when {
+                    status in 200..299 -> ResumeOutcome.RESUMED
+                    status == 409 -> {
+                        // #294: a session ended on purpose is not brought back by this automatic resume.
+                        val body = try {
+                            conn.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) }
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (isSessionEndedAnswer(status, body)) ResumeOutcome.ENDED else ResumeOutcome.FAILED
+                    }
+                    else -> ResumeOutcome.FAILED
+                }
             } finally {
                 conn.disconnect()
             }
         } catch (_: Exception) {
-            false
+            ResumeOutcome.FAILED
         }
     }
 
@@ -458,7 +482,7 @@ class BackgroundSseService : Service() {
             var refused = false
             try {
                 var code = postPromptOnce(origin, token, sessionId, promptText)
-                if (code == 409 && !cwd.isNullOrBlank() && tryResumeSession(origin, token, sessionId, cwd)) {
+                if (code == 409 && !cwd.isNullOrBlank() && tryResumeSession(origin, token, sessionId, cwd) == ResumeOutcome.RESUMED) {
                     code = postPromptOnce(origin, token, sessionId, promptText)
                 }
                 if (code in 400..599) {

@@ -67,9 +67,9 @@ export interface HostAttachDeps {
     ): { sessionId: string; endedAt?: number | string } | undefined;
   };
   /**
-   * The sessions ended on purpose (#294, endedSessions.ts). A re-attach of one
-   * is refused `410 session_ended`; a first attach by id brings it back and
-   * forgets the end.
+   * The sessions ended on purpose (#294, endedSessions.ts). Anything but a
+   * first attach by id is refused `410 session_ended`; a first attach brings
+   * it back and forgets the end.
    */
   ended?: EndedSessionsView;
 }
@@ -120,14 +120,16 @@ export interface HostAttachRoutes {
  * nothing, and posts its exit code to `/rc/host/tabs/:tabId/end` when it
  * ends. A body with neither (an older wrapper) is answered as before.
  *
- * Ended on purpose (#294): the re-attach loop marks its calls `reattach:
- * true` (a wrapper from before that flag sends its `tabId`, which only a
- * re-attach carries). Either one, for a session `POST /session/:id/end` ended,
- * is answered `410 session_ended` before any lookup, so the loop stops instead
- * of resuming what the user ended; it checks before the pool lookup because
- * the close may still be in flight. A first attach by id is someone asking
- * for that conversation in a terminal: it goes ahead, and its 200 forgets the
- * end.
+ * Ended on purpose (#294): for a session `POST /session/:id/end` ended, only
+ * a first attach by id goes ahead: someone opening that conversation in a
+ * terminal (`qwen-rc attach --session`, which the phone's Open in WSL tab and
+ * Reopen also run). Its body carries the wrapper's `pid` and no `tabId` or
+ * `reattach`. Anything else is the re-attach loop (`reattach: true` since
+ * #294, its `tabId` since #212, neither before that) and is answered
+ * `410 session_ended` before any lookup, since the close may still be in
+ * flight, so the loop stops instead of resuming what the user ended. A first
+ * attach's 200 forgets the end; a re-attach's never does, so one already
+ * under way when End landed cannot erase it.
  *
  * Gates, in order: loopback peer (403 `loopback_only`, read through
  * `forwardedPeer` so the HTTP/2 front's loopback hop does not count), then the
@@ -263,6 +265,8 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
     via: Via,
     sessionId: string,
     endpoint: DaemonEndpoint | undefined,
+    /** Called just before the 200 goes out (#294: a first attach forgets the end). */
+    onAnswered?: () => void,
   ): Promise<void> => {
     if (!endpoint?.token) {
       // Reachable in attach mode (the gateway did not mint the daemon's token)
@@ -311,8 +315,7 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
       detail: { via },
     });
     const tabId = await noteTab(req, sessionId, endpoint.workspaceCwd);
-    // #294: running again because someone asked for it here.
-    deps.ended?.clear(sessionId);
+    onAnswered?.();
     res.status(200).json({
       sessionId,
       workspaceCwd: endpoint.workspaceCwd,
@@ -439,18 +442,25 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
       fail(res, 'attach', 404, 'session_not_found', 'Session not found');
       return;
     }
-    // #294: the re-attach loop does not bring back a session ended on purpose.
-    const reattachBody = (req.body ?? {}) as {
+    // #294: only a first attach by id brings back a session ended on purpose.
+    const attachBody = (req.body ?? {}) as {
       reattach?: unknown;
       tabId?: unknown;
+      pid?: unknown;
     };
-    if (
-      (reattachBody.reattach === true || isValidTabId(reattachBody.tabId)) &&
-      deps.ended?.has(sessionId)
-    ) {
+    const firstAttach =
+      typeof attachBody.pid === 'number' &&
+      Number.isSafeInteger(attachBody.pid) &&
+      attachBody.pid > 0 &&
+      attachBody.tabId === undefined &&
+      attachBody.reattach !== true;
+    if (!firstAttach && deps.ended?.has(sessionId)) {
       fail(res, 'attach', 410, 'session_ended', 'Session was ended', sessionId);
       return;
     }
+    const forgetEnd = (): void => {
+      if (firstAttach) deps.ended?.clear(sessionId);
+    };
     const lookup = daemon.daemonEndpointForSession?.bind(daemon);
     if (!lookup) {
       fail(
@@ -503,7 +513,7 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
       }
     }
     if (tracked) {
-      await answer(req, res, 'attach', 'pooled', sessionId, pooled);
+      await answer(req, res, 'attach', 'pooled', sessionId, pooled, forgetEnd);
       return;
     }
 
@@ -570,7 +580,7 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
       );
       return;
     }
-    await answer(req, res, 'resume', 'resumed', sessionId, endpoint);
+    await answer(req, res, 'resume', 'resumed', sessionId, endpoint, forgetEnd);
   };
 
   return { create, attach };

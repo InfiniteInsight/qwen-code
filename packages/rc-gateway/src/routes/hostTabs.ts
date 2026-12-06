@@ -241,6 +241,12 @@ export interface HostTabRoutesDeps {
    * by default). See {@link autoReopenEligible} for the rules.
    */
   autoReopen?: boolean;
+  /**
+   * The sessions ended on purpose (#294): the automatic reopen leaves a tab
+   * of one alone (a wrapper from before #294 ends 1, "crashed", when its
+   * re-attach is refused). A manual Reopen still takes it.
+   */
+  endedSessions?: { has(sessionId: string): boolean };
   /** Clock for the automatic reopen's window; defaults to the registry's. */
   now?: () => number;
 }
@@ -553,7 +559,10 @@ export function createHostTabRoutes(deps: HostTabRoutesDeps): HostTabRoutes {
           sid,
         );
       }
-      if (!isReopenable(latestTab, opts.auto) || (opts.auto && latestTab.dismissed)) {
+      if (
+        !isReopenable(latestTab, opts.auto) ||
+        (opts.auto && latestTab.dismissed)
+      ) {
         return refuse(
           409,
           {
@@ -674,7 +683,8 @@ export function createHostTabRoutes(deps: HostTabRoutesDeps): HostTabRoutes {
           tried.has(t.tabId) ||
           inFlightReopens.has(t.tabId) ||
           t.reopenedAt !== undefined ||
-          !autoReopenEligible(t, now)
+          !autoReopenEligible(t, now) ||
+          deps.endedSessions?.has(t.sessionId) === true
         ) {
           continue;
         }

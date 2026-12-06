@@ -87,14 +87,14 @@ describe('autoResumeGoneSession and a session ended on purpose (#294)', () => {
     expect(resumes).toEqual([]);
   });
 
-  it('still self-heals a session nobody ended, and marks that resume auto', async () => {
+  it('still self-heals a session nobody ended, with a resume that is not explicit', async () => {
     const { resumes, run } = sandbox([]);
     expect(await run(SID, 'T')).toBe(true);
-    expect(resumes).toEqual([[SID, '/srv/w', 'T', { auto: true }]]);
+    expect(resumes).toEqual([[SID, '/srv/w', 'T']]);
   });
 });
 
-describe('resumeConversation sends auto and remembers a 409 session_ended (#294)', () => {
+describe('resumeConversation sends explicit and remembers a 409 session_ended (#294)', () => {
   function sandbox(status: number, body: unknown) {
     const sent: Array<{ url: string; body: unknown }> = [];
     const sb = load(['resumeConversation'], {
@@ -123,19 +123,21 @@ describe('resumeConversation sends auto and remembers a 409 session_ended (#294)
         id: string,
         cwd: string,
         title: string,
-        opts?: { auto?: boolean },
+        opts?: { explicit?: boolean; hostTerminal?: boolean },
       ) => Promise<boolean>,
     };
   }
 
-  it('puts auto: true in the body only for a resume nobody tapped for', async () => {
-    const auto = sandbox(409, { code: 'session_ended' });
-    await auto.run(SID, '/srv/w', 'T', { auto: true });
-    expect(auto.sent[0]!.body).toEqual({ cwd: '/srv/w', auto: true });
+  it('puts explicit: true in the body only for a resume a person asked for', async () => {
+    const tap = sandbox(200, { sessionId: SID });
+    await tap.run(SID, '/srv/w', 'T', { explicit: true }).catch(() => {});
+    expect(tap.sent[0]!.body).toEqual({ cwd: '/srv/w', explicit: true });
 
-    const tap = sandbox(409, { code: 'session_ended' });
-    await tap.run(SID, '/srv/w', 'T');
-    expect(tap.sent[0]!.body).toEqual({ cwd: '/srv/w' });
+    for (const opts of [undefined, { hostTerminal: true }]) {
+      const auto = sandbox(409, { code: 'session_ended' });
+      await auto.run(SID, '/srv/w', 'T', opts);
+      expect(auto.sent[0]!.body).toEqual({ cwd: '/srv/w' });
+    }
   });
 
   it('a 409 session_ended is final, not retryable, and remembered', async () => {
@@ -143,7 +145,7 @@ describe('resumeConversation sends auto and remembers a 409 session_ended (#294)
       code: 'session_ended',
       error: 'Session was ended',
     });
-    expect(await run(SID, '/srv/w', 'T', { auto: true })).toBe(false);
+    expect(await run(SID, '/srv/w', 'T')).toBe(false);
     expect(sb['lastResumeRetryable']).toBe(false);
     expect((sb['endedOnPurpose'] as Set<string>).has(SID)).toBe(true);
   });
@@ -189,10 +191,10 @@ describe('resyncWarmSlotInBackground and a session ended on purpose (#294)', () 
     expect(sent).toEqual([]);
   });
 
-  it('asks with auto: true, and drops the slot when the gateway says session_ended', async () => {
+  it('asks without explicit, and drops the slot when the gateway says session_ended', async () => {
     const { sb, evicted, sent, run } = sandbox([]);
     expect(await run(slot())).toBe(false);
-    expect(sent).toEqual([{ cwd: '/srv/w', auto: true }]);
+    expect(sent).toEqual([{ cwd: '/srv/w' }]);
     expect(evicted).toEqual([SID]);
     expect((sb['endedOnPurpose'] as Set<string>).has(SID)).toBe(true);
   });
@@ -207,10 +209,16 @@ describe('endSession (#294)', () => {
     let rendered = 0;
     const live = new Map([[SID, { sessionId: SID }]]);
     const endedOnPurpose = new Set<string>();
+    const asked: string[] = [];
     const sb = load(['endSession'], {
       token: () => 'tok',
       setStatus: () => {},
-      window: { confirm: () => true },
+      window: {
+        confirm: (q: string) => {
+          asked.push(q);
+          return true;
+        },
+      },
       switchGen: 3,
       watchedSessionId: opts.watched,
       endedOnPurpose,
@@ -238,6 +246,7 @@ describe('endSession (#294)', () => {
     return {
       sb,
       said,
+      asked,
       calls,
       evicted,
       live,
@@ -280,6 +289,15 @@ describe('endSession (#294)', () => {
     expect(t.sb['pastConvos']).toEqual([{ sessionId: SID, live: false }]);
     expect(t.rendered()).toBe(1);
     expect(t.evicted).toEqual([SID]);
+  });
+
+  it('asks first, naming the row and saying a tap brings it back', async () => {
+    const t = sandbox({ watched: 'other-session', ok: true });
+    await t.run(SID, '"Fix the parser"');
+    expect(t.asked).toHaveLength(1);
+    expect(t.asked[0]).toContain('End "Fix the parser"?');
+    expect(t.asked[0]).toContain('tap it to resume');
+    expect(t.asked[0]).not.toContain('cannot be undone');
   });
 
   it('forgets the mark when the end failed', async () => {
@@ -361,5 +379,83 @@ describe('the row menu offers End session on any live row (#294)', () => {
     const got = itemsFor({ sessionId: SID, title: 'T', live: false }, SID);
     expect(got.labels).not.toContain('End session');
     expect(got.labels).toEqual(['Archive', 'Delete']);
+  });
+});
+
+describe('a tap on a conversation (switchToConversation, #294)', () => {
+  function sandbox(opts: { ended: boolean; warm?: boolean; live?: boolean }) {
+    const resumes: unknown[][] = [];
+    const watches: string[] = [];
+    const activated: string[] = [];
+    const evicted: string[] = [];
+    const warmSessions = new Map<string, unknown>();
+    if (opts.warm) {
+      warmSessions.set(SID, {
+        needsResync: false,
+        model: { items: [{}] },
+        lastSeenEventId: 4,
+      });
+    }
+    const sb = load(['switchToConversation'], {
+      closeListToChat: () => {},
+      watchedSessionId: null,
+      watchStreamAlive: false,
+      transcriptModel: { items: [] },
+      requestHostTerminal: async () => {},
+      warmSessions,
+      endedOnPurpose: new Set(opts.ended ? [SID] : []),
+      evictWarmSession: (id: string) => {
+        evicted.push(id);
+        warmSessions.delete(id);
+      },
+      activateWarmSession: (id: string) => void activated.push(id),
+      liveRowMeta: () => ({ live: opts.live === true, cwd: '/srv/w' }),
+      strOr: (v: unknown, d: string) => (typeof v === 'string' && v ? v : d),
+      parkCurrentSession: () => {},
+      lastSeenEventId: null,
+      watchedSessionCwd: null,
+      startWatch: async (id: string) => void watches.push(id),
+      renderLiveStrip: () => {},
+      resumeConversation: async (...args: unknown[]) => {
+        resumes.push(args);
+        return true;
+      },
+    });
+    const run = sb['switchToConversation'] as (
+      id: string,
+      cwd: string,
+      title: string,
+      opts?: Record<string, unknown>,
+    ) => void;
+    return { resumes, watches, activated, evicted, run };
+  }
+
+  it('on one ended on purpose, passes over its warm slot and live row and resumes it explicitly', () => {
+    const t = sandbox({ ended: true, warm: true, live: true });
+    t.run(SID, '/srv/w', 'T', { hostTerminal: true, live: true });
+    expect(t.evicted).toEqual([SID]);
+    expect(t.activated).toEqual([]);
+    expect(t.watches).toEqual([]);
+    expect(t.resumes).toEqual([
+      [SID, '/srv/w', 'T', { hostTerminal: true, live: true, explicit: true }],
+    ]);
+  });
+
+  it('on a cold conversation nobody ended, resumes it explicitly (a tap)', () => {
+    const t = sandbox({ ended: false });
+    t.run(SID, '/srv/w', 'T');
+    expect(t.resumes).toEqual([[SID, '/srv/w', 'T', { explicit: true }]]);
+  });
+
+  it('on a warm or live one nobody ended, switches as before without a resume', () => {
+    const warm = sandbox({ ended: false, warm: true });
+    warm.run(SID, '/srv/w', 'T');
+    expect(warm.activated).toEqual([SID]);
+    expect(warm.evicted).toEqual([]);
+
+    const live = sandbox({ ended: false, live: true });
+    live.run(SID, '/srv/w', 'T');
+    expect(live.watches).toEqual([SID]);
+    expect(live.resumes).toEqual([]);
   });
 });

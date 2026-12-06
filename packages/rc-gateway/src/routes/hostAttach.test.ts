@@ -966,6 +966,35 @@ describe('a session ended on purpose (#294)', () => {
     expect(calls.resume).toHaveLength(0);
   });
 
+  it('reads a body with neither a pid nor a tabId (a wrapper from before #212) as a re-attach', async () => {
+    const ended = new EndedSessions();
+    ended.mark(SESSION);
+    const { daemon, calls } = fakePool();
+    const { url } = await mount(daemon, { ended });
+    const res = await post(url, `/rc/host/attach/${SESSION}`, {
+      cwd: workspace,
+    });
+    expect(res.status).toBe(410);
+    expect(calls.resume).toHaveLength(0);
+  });
+
+  it('a re-attach already under way when End lands does not erase the end', async () => {
+    const ended = new EndedSessions();
+    const { daemon } = fakePool({
+      resume: async (id) => {
+        ended.mark(id); // End pressed while the daemon was loading it
+        return { sessionId: id };
+      },
+    });
+    const { url } = await mount(daemon, { ended });
+    const res = await post(url, `/rc/host/attach/${SESSION}`, {
+      cwd: workspace,
+      reattach: true,
+    });
+    expect(res.status).toBe(200);
+    expect(ended.has(SESSION)).toBe(true);
+  });
+
   it('refuses the re-attach even while the pool still tracks the session (the close in flight)', async () => {
     const ended = new EndedSessions();
     ended.mark(SESSION);
@@ -1027,12 +1056,14 @@ describe('ending a session on purpose, through the whole app (#294)', () => {
 
     const selfHeal = await asPhone(`/session/${SESSION}/resume`, {
       cwd: workspace,
-      auto: true,
     });
     expect(selfHeal.status).toBe(409);
     expect(selfHeal.body.code).toBe('session_ended');
 
-    const tap = await asPhone(`/session/${SESSION}/resume`, { cwd: workspace });
+    const tap = await asPhone(`/session/${SESSION}/resume`, {
+      cwd: workspace,
+      explicit: true,
+    });
     expect(tap.status).toBe(200);
 
     const again = await post(url, `/rc/host/attach/${SESSION}`, {

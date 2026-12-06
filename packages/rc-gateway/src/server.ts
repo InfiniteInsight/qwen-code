@@ -620,6 +620,11 @@ export interface GatewayDeps {
    */
   hostAttachedWorkspaces?: HostAttachedWorkspaces;
   /**
+   * The sessions ended on purpose (#294, endedSessions.ts). The CLI opens it
+   * on disk so a restart keeps it; absent (tests), an in-memory one is used.
+   */
+  endedSessions?: EndedSessions;
+  /**
    * The host tab registry (#212, hostTabs.ts). With `hostAttach` also set,
    * the attach routes open a record per tab and `POST
    * /rc/host/tabs/:tabId/end` (loopback, host-attach token) closes it.
@@ -745,8 +750,8 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
   installAsyncErrorCapture();
   const app = express();
   // #294: the sessions ended on purpose, shared by the end route that records
-  // them and the host re-attach and resume routes that leave them ended.
-  const endedSessions = new EndedSessions();
+  // them and the routes and sweep that leave them ended.
+  const endedSessions = deps.endedSessions ?? new EndedSessions();
   // Never render Express's development error page (HTML with a stack trace),
   // whatever NODE_ENV says. The backstop answers JSON first; this covers the
   // default handler it hands an already-started response to.
@@ -1004,6 +1009,7 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
         isMirrored: deps.hostTabs.isMirrored,
         folderExists: deps.hostTabs.folderExists,
         autoReopen: deps.hostTabs.autoReopen === true,
+        endedSessions,
       })
     : undefined;
   if (deps.hostAttach) {

@@ -50,12 +50,16 @@ import {
  * Audit carries only the session id (`target`) - never the `cwd` path (audit
  * records stay free of paths/args per the gateway's data contract).
  *
- * #294: `auto: true` in the body marks a resume nobody tapped for (the page's
- * self-heal after a 404, a background slot's resync). For a session ended on
- * purpose (`ended`, recorded by `POST /session/:id/end`) that is refused
- * `409 session_ended` before the daemon is asked, so ending a conversation
- * sticks. Any other resume is the user asking for it back: it goes ahead, and
- * once it succeeds the end is forgotten.
+ * #294: for a session ended on purpose (`ended`, recorded by
+ * `POST /session/:id/end`) only a resume a person asked for goes ahead:
+ * `explicit: true` in the body (a tap on the conversation, the page's Join,
+ * Retry resume and send-to-an-unloaded-session paths). Anything else is
+ * refused `409 session_ended` before the daemon is asked: the page's self-heal
+ * and background resyncs, and every client that predates the flag (the
+ * Android shell's background stream, a page opened before it), so ending a
+ * conversation sticks without waiting for those to update. An explicit resume
+ * that succeeds forgets the end; nothing else does, so an automatic resume
+ * that was already under way when End landed cannot erase it.
  */
 export function createSessionResumeRoute(
   daemon: Pick<SessionDaemon, 'resumeSession'>,
@@ -77,9 +81,10 @@ export function createSessionResumeRoute(
     const body = (req.body ?? {}) as {
       cwd?: unknown;
       historyPageSize?: unknown;
-      auto?: unknown;
+      explicit?: unknown;
     };
-    if (body.auto === true && ended?.has(sessionId)) {
+    const explicit = body.explicit === true;
+    if (!explicit && ended?.has(sessionId)) {
       res
         .status(409)
         .json({ error: 'Session was ended', code: 'session_ended' });
@@ -155,7 +160,7 @@ export function createSessionResumeRoute(
       return;
     }
 
-    ended?.clear(sessionId);
+    if (explicit) ended?.clear(sessionId);
     void audit?.record({
       action: 'session_resumed',
       actorTokenId,
