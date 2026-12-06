@@ -12,6 +12,7 @@ import {
   type SessionDaemon,
 } from '../daemonPool.js';
 import type { AuditRecorder } from '../auditLog.js';
+import type { EndedSessionsView } from '../endedSessions.js';
 import { isValidSessionId } from '../sessions/chatsPath.js';
 import {
   daemonUnavailableBody,
@@ -48,10 +49,18 @@ import {
  *
  * Audit carries only the session id (`target`) - never the `cwd` path (audit
  * records stay free of paths/args per the gateway's data contract).
+ *
+ * #294: `auto: true` in the body marks a resume nobody tapped for (the page's
+ * self-heal after a 404, a background slot's resync). For a session ended on
+ * purpose (`ended`, recorded by `POST /session/:id/end`) that is refused
+ * `409 session_ended` before the daemon is asked, so ending a conversation
+ * sticks. Any other resume is the user asking for it back: it goes ahead, and
+ * once it succeeds the end is forgotten.
  */
 export function createSessionResumeRoute(
   daemon: Pick<SessionDaemon, 'resumeSession'>,
   audit?: AuditRecorder,
+  ended?: EndedSessionsView,
 ): RequestHandler {
   return async (req, res) => {
     const sessionId = req.params.id;
@@ -68,7 +77,14 @@ export function createSessionResumeRoute(
     const body = (req.body ?? {}) as {
       cwd?: unknown;
       historyPageSize?: unknown;
+      auto?: unknown;
     };
+    if (body.auto === true && ended?.has(sessionId)) {
+      res
+        .status(409)
+        .json({ error: 'Session was ended', code: 'session_ended' });
+      return;
+    }
     const workspaceCwd =
       typeof body.cwd === 'string' && body.cwd.length > 0
         ? body.cwd
@@ -139,6 +155,7 @@ export function createSessionResumeRoute(
       return;
     }
 
+    ended?.clear(sessionId);
     void audit?.record({
       action: 'session_resumed',
       actorTokenId,

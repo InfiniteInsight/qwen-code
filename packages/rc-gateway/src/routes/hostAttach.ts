@@ -27,6 +27,7 @@ import {
   workspacePoolFullDetailBody,
 } from '../daemonHttpError.js';
 import { isValidTabId } from '../hostTabs.js';
+import type { EndedSessionsView } from '../endedSessions.js';
 
 /** The slice of the pool these routes call. */
 export type HostAttachDaemon = Pick<
@@ -65,6 +66,12 @@ export interface HostAttachDeps {
       tabId: string,
     ): { sessionId: string; endedAt?: number | string } | undefined;
   };
+  /**
+   * The sessions ended on purpose (#294, endedSessions.ts). A re-attach of one
+   * is refused `410 session_ended`; a first attach by id brings it back and
+   * forgets the end.
+   */
+  ended?: EndedSessionsView;
 }
 
 /** How the session in a 200 was reached. */
@@ -112,6 +119,15 @@ export interface HostAttachRoutes {
  * that `tabId` back on each re-attach, which answers it again and opens
  * nothing, and posts its exit code to `/rc/host/tabs/:tabId/end` when it
  * ends. A body with neither (an older wrapper) is answered as before.
+ *
+ * Ended on purpose (#294): the re-attach loop marks its calls `reattach:
+ * true` (a wrapper from before that flag sends its `tabId`, which only a
+ * re-attach carries). Either one, for a session `POST /session/:id/end` ended,
+ * is answered `410 session_ended` before any lookup, so the loop stops instead
+ * of resuming what the user ended; it checks before the pool lookup because
+ * the close may still be in flight. A first attach by id is someone asking
+ * for that conversation in a terminal: it goes ahead, and its 200 forgets the
+ * end.
  *
  * Gates, in order: loopback peer (403 `loopback_only`, read through
  * `forwardedPeer` so the HTTP/2 front's loopback hop does not count), then the
@@ -295,6 +311,8 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
       detail: { via },
     });
     const tabId = await noteTab(req, sessionId, endpoint.workspaceCwd);
+    // #294: running again because someone asked for it here.
+    deps.ended?.clear(sessionId);
     res.status(200).json({
       sessionId,
       workspaceCwd: endpoint.workspaceCwd,
@@ -419,6 +437,18 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
     // route; it is not echoed into the audit either.
     if (typeof sessionId !== 'string' || !isValidSessionId(sessionId)) {
       fail(res, 'attach', 404, 'session_not_found', 'Session not found');
+      return;
+    }
+    // #294: the re-attach loop does not bring back a session ended on purpose.
+    const reattachBody = (req.body ?? {}) as {
+      reattach?: unknown;
+      tabId?: unknown;
+    };
+    if (
+      (reattachBody.reattach === true || isValidTabId(reattachBody.tabId)) &&
+      deps.ended?.has(sessionId)
+    ) {
+      fail(res, 'attach', 410, 'session_ended', 'Session was ended', sessionId);
       return;
     }
     const lookup = daemon.daemonEndpointForSession?.bind(daemon);

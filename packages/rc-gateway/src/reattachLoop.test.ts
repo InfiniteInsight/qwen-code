@@ -130,6 +130,17 @@ describe('runWithReattach', () => {
     expect(h.slept).toEqual([]);
   });
 
+  it('ends with the exit code a final refusal names (#294: 0 for a session ended on purpose)', async () => {
+    const h = harness({
+      exits: [TUI_DAEMON_GONE_EXIT],
+      attempts: [
+        { kind: 'stop', message: 'ended; closing this tab', exitCode: 0 },
+      ],
+    });
+    expect(await runWithReattach(FIRST, h.deps)).toBe(0);
+    expect(h.lines.at(-1)).toBe('ended; closing this tab');
+  });
+
   it('stops after a few retries when the answer turns final', async () => {
     const h = harness({
       exits: [TUI_DAEMON_GONE_EXIT],

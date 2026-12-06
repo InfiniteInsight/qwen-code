@@ -24,7 +24,8 @@
  * - It exits 75: log `daemon gone, re-attaching <id>…` once, then ask the
  *   gateway (`attach`) until it answers. `ready` relaunches the TUI with the
  *   new argv (and the loop starts over if that one exits 75 too); `retry`
- *   sleeps and asks again; `stop` logs its message and ends with exit code 1.
+ *   sleeps and asks again; `stop` logs its message and ends with its exit code
+ *   (1 unless it names one: 0 for a session ended on purpose, #294).
  * - Sleeps start at 1 s and double up to 10 s. Each loss starts at 1 s again,
  *   unless the TUI that was lost had run for less than 10 s, in which case the
  *   delay carries over and also applies before the relaunch, so a pool that
@@ -61,8 +62,12 @@ export type ReattachAttempt =
   | { kind: 'ready'; linuxArgv: string[]; workspaceCwd: string }
   /** Not yet (daemon restarting, pool full, gateway not listening): ask again. */
   | { kind: 'retry'; reason: string }
-  /** Never going to work (session gone, token refused): `message` is the one line to print. */
-  | { kind: 'stop'; message: string };
+  /**
+   * Never going to work (session gone, token refused): `message` is the one
+   * line to print. `exitCode` defaults to 1; #294 ends with 0 for a session
+   * that was ended on purpose, so the tab is recorded as quit, not crashed.
+   */
+  | { kind: 'stop'; message: string; exitCode?: number };
 
 export interface ReattachLoopDeps {
   sessionId: string;
@@ -144,8 +149,7 @@ export async function runWithReattach(
     // wait, and must not write to a pty that is not there.
     if (deps.terminalGone?.()) return TERMINAL_GONE_EXIT;
 
-    const activeSessionId =
-      (await deps.currentSessionId?.()) || deps.sessionId;
+    const activeSessionId = (await deps.currentSessionId?.()) || deps.sessionId;
     deps.log(`daemon gone, re-attaching ${activeSessionId}…`);
     const lostAt = deps.now();
     if (lostAt - startedAt >= stable) delay = initial;
@@ -169,7 +173,7 @@ export async function runWithReattach(
         if (got === 'aborted') return interrupted();
         if (got.kind === 'stop') {
           deps.log(got.message);
-          return 1;
+          return got.exitCode ?? 1;
         }
         if (got.kind === 'ready') {
           if (deps.terminalGone?.()) return TERMINAL_GONE_EXIT;

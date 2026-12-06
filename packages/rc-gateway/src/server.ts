@@ -197,6 +197,7 @@ import {
 } from './routes/supportedCommands.js';
 import { createSessionStatusRoute } from './routes/sessionStatus.js';
 import { createSessionEndRoute } from './routes/sessionEnd.js';
+import { EndedSessions } from './endedSessions.js';
 import { createSessionCancelRoute } from './routes/sessionCancel.js';
 import { createSubagentCancelRoute } from './routes/subagentCancel.js';
 import { createSubagentMessageRoute } from './routes/subagentMessage.js';
@@ -743,6 +744,9 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
   // instead; jsonErrorBackstop at the end of this function answers it.
   installAsyncErrorCapture();
   const app = express();
+  // #294: the sessions ended on purpose, shared by the end route that records
+  // them and the host re-attach and resume routes that leave them ended.
+  const endedSessions = new EndedSessions();
   // Never render Express's development error page (HTML with a stack trace),
   // whatever NODE_ENV says. The backstop answers JSON first; this covers the
   // default handler it hands an already-started response to.
@@ -1010,6 +1014,7 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
       planOpts: { qwenArgv: deps.terminalQwenArgv },
       attachedWorkspaces: deps.hostAttachedWorkspaces,
       tabs: deps.hostTabs?.registry,
+      ended: endedSessions,
     });
     const hostAttachJson = jsonForBearer(deps.hostAttach.token);
     app.post('/rc/host/attach', hostAttachJson, hostAttach.create);
@@ -1321,7 +1326,7 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     requireScope(WRITE, audit),
     enforceSessionLock(audit),
     subActorBan, // banned chat user → 403 (a stop request is never rate-limited)
-    createSessionEndRoute(deps.daemon, audit),
+    createSessionEndRoute(deps.daemon, audit, endedSessions),
   );
   // POST /session/:id/cancel - write-scope; aborts the session's in-flight
   // turn without ending the session. Same guard set as /end (including the
@@ -1837,6 +1842,7 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
         ? withGatewayResumeCursor(deps.daemon, deps.walDir)
         : deps.daemon,
       audit,
+      endedSessions,
     ),
   );
   // POST /session/:id/worktree-reset - hand a conversation that was working in

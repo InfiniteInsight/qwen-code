@@ -35,6 +35,7 @@ import type { SessionDaemon } from '../daemonPool.js';
 import { HostAttachedWorkspaces } from '../hostAttachedWorkspaces.js';
 import { resolveChatsDir } from '../sessions/chatsPath.js';
 import { HostTabRegistry, isValidTabId } from '../hostTabs.js';
+import { EndedSessions } from '../endedSessions.js';
 
 const TOKEN = 'host-attach-token-1';
 const SESSION = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
@@ -543,10 +544,12 @@ describe('POST /rc/host/attach/:sessionId (attach by id)', () => {
 async function bootApp(
   withHostAttach: boolean,
   attachedWorkspaces?: HostAttachedWorkspaces,
+  extraDaemon: object = {},
 ) {
   const { daemon } = fakePool();
   const fullDaemon = {
     ...(daemon as object),
+    ...extraDaemon,
     capabilities: async () => ({
       v: 1,
       mode: 'http-bridge',
@@ -919,5 +922,123 @@ describe('tab records (#212)', () => {
     });
     expect(res.status).toBe(200);
     expect(res.body).not.toHaveProperty('tabId');
+  });
+});
+
+describe('a session ended on purpose (#294)', () => {
+  const TAB = '11111111-2222-4333-8444-555555555555';
+
+  it('410s session_ended to a re-attach, without resuming it', async () => {
+    const ended = new EndedSessions();
+    ended.mark(SESSION);
+    const { daemon, calls } = fakePool();
+    const { url, audit } = await mount(daemon, { ended });
+    const res = await post(url, `/rc/host/attach/${SESSION}`, {
+      cwd: workspace,
+      reattach: true,
+    });
+    expect(res.status).toBe(410);
+    expect(res.body.code).toBe('session_ended');
+    expect(calls.resume).toHaveLength(0);
+    expect(ended.has(SESSION)).toBe(true);
+    expect(audit.calls).toEqual([
+      {
+        action: 'host_attached',
+        target: SESSION,
+        outcome: 'failed',
+        detail: { via: 'attach', code: 'session_ended' },
+      },
+    ]);
+  });
+
+  it('reads a body carrying a tabId as a re-attach too (a wrapper from before the flag)', async () => {
+    expect(isValidTabId(TAB)).toBe(true);
+    const ended = new EndedSessions();
+    ended.mark(SESSION);
+    const { daemon, calls } = fakePool();
+    const { url } = await mount(daemon, { ended });
+    const res = await post(url, `/rc/host/attach/${SESSION}`, {
+      cwd: workspace,
+      tabId: TAB,
+    });
+    expect(res.status).toBe(410);
+    expect(res.body.code).toBe('session_ended');
+    expect(calls.resume).toHaveLength(0);
+  });
+
+  it('refuses the re-attach even while the pool still tracks the session (the close in flight)', async () => {
+    const ended = new EndedSessions();
+    ended.mark(SESSION);
+    const { daemon } = fakePool({ known: [SESSION] });
+    const { url } = await mount(daemon, { ended });
+    const res = await post(url, `/rc/host/attach/${SESSION}`, {
+      reattach: true,
+    });
+    expect(res.status).toBe(410);
+  });
+
+  it('lets a first attach by id (an explicit qwen-rc attach <id>) bring it back, and forgets the end', async () => {
+    const ended = new EndedSessions();
+    ended.mark(SESSION);
+    const { daemon, calls } = fakePool();
+    const { url } = await mount(daemon, { ended });
+    const res = await post(url, `/rc/host/attach/${SESSION}`, {
+      cwd: workspace,
+      pid: 4242,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.via).toBe('resumed');
+    expect(calls.resume).toHaveLength(1);
+    expect(ended.has(SESSION)).toBe(false);
+  });
+
+  it('still re-attaches a session nobody ended (the daemon died or the gateway restarted)', async () => {
+    const { daemon, calls } = fakePool();
+    const { url } = await mount(daemon, { ended: new EndedSessions() });
+    const res = await post(url, `/rc/host/attach/${SESSION}`, {
+      cwd: workspace,
+      reattach: true,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.via).toBe('resumed');
+    expect(calls.resume).toHaveLength(1);
+  });
+});
+
+describe('ending a session on purpose, through the whole app (#294)', () => {
+  it('the phone ends it, the tab re-attach and the page self-heal are refused, a tap brings it back', async () => {
+    const closed: string[] = [];
+    const { url, ownerToken } = await bootApp(true, undefined, {
+      closeSession: async (id: string) => void closed.push(id),
+    });
+    const asPhone = (path: string, body: unknown) =>
+      post(url, path, body, { token: ownerToken });
+
+    const end = await asPhone(`/session/${SESSION}/end`, {});
+    expect(end.status).toBe(200);
+    expect(closed).toEqual([SESSION]);
+
+    const reattach = await post(url, `/rc/host/attach/${SESSION}`, {
+      cwd: workspace,
+      reattach: true,
+    });
+    expect(reattach.status).toBe(410);
+    expect(reattach.body.code).toBe('session_ended');
+
+    const selfHeal = await asPhone(`/session/${SESSION}/resume`, {
+      cwd: workspace,
+      auto: true,
+    });
+    expect(selfHeal.status).toBe(409);
+    expect(selfHeal.body.code).toBe('session_ended');
+
+    const tap = await asPhone(`/session/${SESSION}/resume`, { cwd: workspace });
+    expect(tap.status).toBe(200);
+
+    const again = await post(url, `/rc/host/attach/${SESSION}`, {
+      cwd: workspace,
+      reattach: true,
+    });
+    expect(again.status).toBe(200);
   });
 });
