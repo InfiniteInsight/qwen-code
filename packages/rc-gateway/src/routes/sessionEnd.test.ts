@@ -12,6 +12,7 @@ import { DaemonClient } from '@qwen-code/sdk';
 import { startStubDaemon, type StubDaemon } from '../testing/stubDaemon.js';
 import { createSessionEndRoute } from './sessionEnd.js';
 import type { AuditEntry, AuditRecorder } from '../auditLog.js';
+import { EndedSessions } from '../endedSessions.js';
 
 let gateway: Server | undefined;
 let stub: StubDaemon | undefined;
@@ -95,5 +96,69 @@ describe('POST /session/:id/end', () => {
     });
     expect(res.status).toBe(200);
     expect(stub.lastEndedSessionId).toBe('my-session-42');
+  });
+});
+
+describe('POST /session/:id/end records the end on purpose (#294)', () => {
+  async function mountWith(
+    closeSession: (id: string) => Promise<void>,
+    ended: EndedSessions,
+  ): Promise<string> {
+    const app = express();
+    app.use(express.json());
+    app.post(
+      '/session/:id/end',
+      createSessionEndRoute(
+        { closeSession } as unknown as DaemonClient,
+        undefined,
+        ended,
+      ),
+    );
+    const server: Server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    gateway = server;
+    const { port } = server.address() as AddressInfo;
+    return `http://127.0.0.1:${port}`;
+  }
+
+  const ENDED_SID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+  it('marks the session before the daemon closes it, so a revival racing the close is refused', async () => {
+    const ended = new EndedSessions();
+    let markedDuringClose: boolean | undefined;
+    const url = await mountWith(async (id) => {
+      markedDuringClose = ended.has(id);
+    }, ended);
+
+    const res = await fetch(`${url}/session/${ENDED_SID}/end`, {
+      method: 'POST',
+    });
+    expect(res.status).toBe(200);
+    expect(markedDuringClose).toBe(true);
+    expect(ended.has(ENDED_SID)).toBe(true);
+  });
+
+  it('keeps no record of a string that cannot be a session id', async () => {
+    const ended = new EndedSessions();
+    const url = await mountWith(async () => {}, ended);
+    const res = await fetch(`${url}/session/not-a-session/end`, {
+      method: 'POST',
+    });
+    expect(res.status).toBe(200);
+    expect(ended.has('not-a-session')).toBe(false);
+  });
+
+  it('forgets the mark when the close failed, so the session is treated as before', async () => {
+    const ended = new EndedSessions();
+    const url = await mountWith(async () => {
+      throw new Error('connect ECONNREFUSED');
+    }, ended);
+
+    const res = await fetch(`${url}/session/${ENDED_SID}/end`, {
+      method: 'POST',
+    });
+    expect(res.status).toBe(502);
+    expect(ended.has(ENDED_SID)).toBe(false);
   });
 });

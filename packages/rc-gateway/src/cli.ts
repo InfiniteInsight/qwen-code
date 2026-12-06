@@ -153,6 +153,7 @@ import {
   HostAttachedWorkspaces,
   defaultHostAttachedWorkspacesPath,
 } from './hostAttachedWorkspaces.js';
+import { EndedSessions } from './endedSessions.js';
 import {
   HostTabRegistry,
   defaultHostTabsPath,
@@ -962,6 +963,10 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     const store = await TokenStore.open(
       join(homedir(), '.qwen', 'rc', 'tokens.json'),
     );
+    // #294: the sessions ended on purpose, kept across restarts.
+    const endedSessions = await EndedSessions.open(
+      join(homedir(), '.qwen', 'rc', 'ended-sessions.json'),
+    );
     // Owner-bootstrap pairing code TTL. This PairingService mints ONLY the
     // single owner bootstrap code (below); no guest/device codes flow through
     // it. The generic 5-min default is far too short for a human first-run
@@ -1391,6 +1396,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     const permissionOverlays = new PermissionOverlayStore();
     const antigravityBridge = new AntigravityBridge({
       defaultWorkspaceCwd,
+      endedSessions, // #294
     });
     const compositeDaemon = createCompositeSessionDaemon(
       daemonPool,
@@ -1578,6 +1584,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
       hostAttachedWorkspaces: HostAttachedWorkspaces.open(
         defaultHostAttachedWorkspacesPath(homedir()),
       ),
+      endedSessions,
       hostTabs: {
         registry: hostTabs,
         autoReopen: opts.reopenCrashedTabs === true,
@@ -2402,6 +2409,8 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     const shutdown = async () => {
       await cleanupServeResources();
       await handle.stop();
+      // #294: an end recorded just before the signal is on disk before exit.
+      await endedSessions.flush();
       process.exit(0);
     };
     process.on('SIGINT', shutdown);

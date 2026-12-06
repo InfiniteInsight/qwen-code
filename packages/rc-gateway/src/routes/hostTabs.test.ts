@@ -39,6 +39,7 @@ import {
 } from '../daemonPool.js';
 import { FRONT_ATTESTATION, PEER_HEADER } from '../tls/http2Front.js';
 import { AUDIT_ACTIONS } from '../auditLog.js';
+import { EndedSessions } from '../endedSessions.js';
 
 // Every test boots the real app and issues real argon2id tokens (about 0.4 s
 // each), so a loaded machine needs more than the default 15 s.
@@ -84,6 +85,8 @@ interface BootOpts {
   noRequests?: boolean;
   /** `--reopen-crashed-tabs`. */
   autoReopen?: boolean;
+  /** The sessions ended on purpose (#294). */
+  endedSessions?: EndedSessions;
   /** Also issue write, reader and share tokens (each is a real argon2id hash). */
   scoped?: boolean;
 }
@@ -138,6 +141,7 @@ async function boot(opts: BootOpts = {}) {
     auditPath,
     hostAttach: { token: HOST_TOKEN },
     ...(opts.noRequests ? {} : { terminalRequests: requests }),
+    ...(opts.endedSessions ? { endedSessions: opts.endedSessions } : {}),
     terminalRcArgv: ['qwen-rc'],
     ...(opts.tabs === false
       ? {}
@@ -639,9 +643,7 @@ describe('POST /rc/host/tabs/:tabId/reopen', () => {
         token: g.owner,
       });
       expect([res.status, res.body.code]).toEqual([409, 'folder_gone']);
-      expect(res.body.error).toBe(
-        'The folder this tab ran in is gone: /srv/w',
-      );
+      expect(res.body.error).toBe('The folder this tab ran in is gone: /srv/w');
       expect(await g.requests.readAll()).toEqual([]);
       expect(g.registry.get(t.tabId)?.reopenedAt).toBeUndefined();
       const rows = await auditRows(g.auditPath, 'host_tab_reopened', 1);
@@ -948,6 +950,19 @@ describe('the automatic reopen (--reopen-crashed-tabs)', () => {
     expect(list.body.autoReopen).toBe(true);
     const tabs = list.body.tabs as Array<{ tabId: string; state: string }>;
     expect(tabs.find((t) => t.tabId === b.tabId)?.state).toBe('crashed');
+  });
+
+  it('never reopens a crashed tab whose session was ended on purpose (#294)', async () => {
+    const ended = new EndedSessions();
+    ended.mark(S1);
+    const g = await boot({ autoReopen: true, endedSessions: ended });
+    await g.poll();
+    g.probe.fd0.set(61, '/dev/pts/1');
+    const t = await g.registry.start({ sessionId: S1, cwd: '/srv/w', pid: 61 });
+    // A wrapper from before #294 ends 1 on the refused re-attach: "crashed".
+    expect((await end(g, t.tabId, 1)).status).toBe(200);
+    await g.sweep!();
+    expect(await queued(g, 1)).toEqual([]);
   });
 
   it('never reopens a tab the user quit, closed or interrupted', async () => {
@@ -1399,8 +1414,16 @@ describe('autoReopenEligible', () => {
     });
     g.probe.fd0.set(91, '/dev/pts/1');
     g.probe.fd0.set(92, '/dev/pts/2');
-    const t1 = await g.registry.start({ sessionId: S1, cwd: '/srv/w', pid: 91 });
-    const t2 = await g.registry.start({ sessionId: S2, cwd: '/srv/w', pid: 92 });
+    const t1 = await g.registry.start({
+      sessionId: S1,
+      cwd: '/srv/w',
+      pid: 91,
+    });
+    const t2 = await g.registry.start({
+      sessionId: S2,
+      cwd: '/srv/w',
+      pid: 92,
+    });
     await g.registry.end(t1.tabId, 137);
     await g.poll();
 

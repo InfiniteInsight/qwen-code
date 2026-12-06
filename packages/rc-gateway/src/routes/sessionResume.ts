@@ -12,6 +12,7 @@ import {
   type SessionDaemon,
 } from '../daemonPool.js';
 import type { AuditRecorder } from '../auditLog.js';
+import type { EndedSessionsView } from '../endedSessions.js';
 import { isValidSessionId } from '../sessions/chatsPath.js';
 import {
   daemonUnavailableBody,
@@ -48,10 +49,23 @@ import {
  *
  * Audit carries only the session id (`target`) - never the `cwd` path (audit
  * records stay free of paths/args per the gateway's data contract).
+ *
+ * #294: for a session ended on purpose (`ended`, recorded by
+ * `POST /session/:id/end`) only a resume a person asked for goes ahead:
+ * `explicit: true` in the body (a tap on the conversation, the page's Join,
+ * Retry resume and send-to-an-unloaded-session paths). Anything else is
+ * refused `409 session_ended` before the daemon is asked: the page's self-heal
+ * and background resyncs, and every client that predates the flag (the
+ * Android shell's background stream, a page opened before it), so ending a
+ * conversation sticks without waiting for those to update. An explicit resume
+ * that succeeds forgets the end; nothing else does, so an automatic resume
+ * that was already under way when End landed cannot erase it.
  */
 export function createSessionResumeRoute(
-  daemon: Pick<SessionDaemon, 'resumeSession'>,
+  daemon: Pick<SessionDaemon, 'resumeSession'> &
+    Partial<Pick<SessionDaemon, 'closeSession'>>,
   audit?: AuditRecorder,
+  ended?: EndedSessionsView,
 ): RequestHandler {
   return async (req, res) => {
     const sessionId = req.params.id;
@@ -68,7 +82,15 @@ export function createSessionResumeRoute(
     const body = (req.body ?? {}) as {
       cwd?: unknown;
       historyPageSize?: unknown;
+      explicit?: unknown;
     };
+    const explicit = body.explicit === true;
+    if (!explicit && ended?.has(sessionId)) {
+      res
+        .status(409)
+        .json({ error: 'Session was ended', code: 'session_ended' });
+      return;
+    }
     const workspaceCwd =
       typeof body.cwd === 'string' && body.cwd.length > 0
         ? body.cwd
@@ -139,6 +161,18 @@ export function createSessionResumeRoute(
       return;
     }
 
+    if (explicit) {
+      ended?.clear(sessionId);
+    } else if (ended?.has(sessionId)) {
+      // #294: End landed while this automatic resume was loading the
+      // session. If the close ran before the load finished, the session is
+      // running again: close it once more and answer as ended.
+      await daemon.closeSession?.(sessionId).catch(() => {});
+      res
+        .status(409)
+        .json({ error: 'Session was ended', code: 'session_ended' });
+      return;
+    }
     void audit?.record({
       action: 'session_resumed',
       actorTokenId,

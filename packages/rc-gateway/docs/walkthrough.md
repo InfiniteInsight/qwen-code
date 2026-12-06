@@ -482,6 +482,21 @@ The interrupted turn is never re-sent. The agent's in-memory context
 for that turn is lost. The user decides whether to resend the prompt -
 the web banner makes the state visible.
 
+A session ended on purpose (End session in the phone UI, or any
+`POST /session/:id/end`) is not a crash either, and nothing brings it
+back on its own. The gateway records the end in
+`~/.qwen/rc/ended-sessions.json`, which outlasts a restart. It then
+refuses every automatic revival of that session: a host tab's re-attach
+gets `410 session_ended` and the tab closes, and an automatic resume
+gets `409 session_ended`. Automatic resumes include the page's
+self-heal, background resyncs, and the Android shell's background
+stream. A crashed tab of an ended session is not reopened either, and
+an ended Antigravity session is not loaded again by a read. Only
+a person brings it back. That means a tap on the conversation, which
+sends `explicit: true` on `POST /session/:id/resume`, or a first
+`qwen-rc attach --session <id>`, which Open in WSL tab and Reopen also
+run. The record is cleared when one of those succeeds.
+
 ### Web banner
 
 The phone UI shows a non-blocking banner above the transcript:

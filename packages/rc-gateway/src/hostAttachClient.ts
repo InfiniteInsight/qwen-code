@@ -376,6 +376,15 @@ export function classifyReattach(
     const code = typeof res.body.code === 'string' ? ` ${res.body.code}` : '';
     return { kind: 'retry', reason: `gateway answered ${res.status}${code}` };
   }
+  // #294: the session was ended on purpose (End session on the phone). Not a
+  // failure: the tab closes the way /quit closes it, and is recorded as quit.
+  if (res.status === 410 && res.body.code === 'session_ended') {
+    return {
+      kind: 'stop',
+      message: `qwen-rc attach: conversation ${args.sessionId} was ended; closing this tab`,
+      exitCode: 0,
+    };
+  }
   return { kind: 'stop', message: describeRefusal(res, args) };
 }
 
@@ -796,6 +805,9 @@ export async function runHostAttach(deps: HostAttachRunDeps): Promise<number> {
                   cwd: attachment.workspaceCwd,
                   // #212: the same tab coming back, not a new one.
                   ...(tabId !== undefined ? { tabId } : {}),
+                  // #294: a re-attach, which the gateway refuses for a
+                  // session that was ended on purpose.
+                  reattach: true,
                 }),
               },
               reattachArgs,

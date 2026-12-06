@@ -518,6 +518,19 @@ describe('classifyReattach', () => {
     });
   });
 
+  it('stops cleanly (exit 0) on a 410 session_ended: the session was ended on purpose (#294)', () => {
+    const got = classifyReattach(
+      res(410, { code: 'session_ended', error: 'Session was ended' }),
+      args,
+      target,
+    );
+    expect(got).toEqual({
+      kind: 'stop',
+      message: `qwen-rc attach: conversation ${SESSION} was ended; closing this tab`,
+      exitCode: 0,
+    });
+  });
+
   it('stops on 401, 403, 400 and 409', () => {
     for (const status of [401, 403, 400, 409]) {
       expect(classifyReattach(res(status), args, target).kind).toBe('stop');
@@ -618,7 +631,8 @@ describe('runHostAttach re-attach', () => {
       `/rc/host/attach/${SESSION}`,
       `/rc/host/attach/${SESSION}`,
     ]);
-    expect(out.bodies[1]).toEqual({ cwd: '/srv/w' });
+    // #294: marked as a re-attach, so a session ended on purpose is refused.
+    expect(out.bodies[1]).toEqual({ cwd: '/srv/w', reattach: true });
     expect(out.lines).toEqual([
       `attached ${SESSION} in /srv/w`,
       `daemon gone, re-attaching ${SESSION}…`,
@@ -912,7 +926,7 @@ describe('the end report (#212)', () => {
     });
     expect(out.calls.map((c) => c.body)).toEqual([
       { cwd: '/srv/w', pid: 4242 },
-      { cwd: '/srv/w', tabId: TAB },
+      { cwd: '/srv/w', tabId: TAB, reattach: true },
       { exitCode: 0 },
     ]);
   });
@@ -1017,6 +1031,22 @@ describe('the end report (#212)', () => {
       end: { status: 404, body: { code: 'tab_not_found' } },
     });
     expect(await leftEnds()).toEqual([]);
+  });
+
+  it('exits 0 and reports 0 (quit, not crashed) when the re-attach says the session was ended (#294)', async () => {
+    const out = await endRun({
+      statuses: [75],
+      answers: [
+        READY('first'),
+        {
+          status: 410,
+          body: { code: 'session_ended', error: 'Session was ended' },
+        },
+      ],
+      end: { status: 200, body: {} },
+    });
+    expect(out.code).toBe(0);
+    expect(out.calls.at(-1)?.body).toEqual({ exitCode: 0 });
   });
 
   it('reports nothing to a gateway that keeps no tab record (no tabId)', async () => {

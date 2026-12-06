@@ -8692,7 +8692,9 @@
         hideJoinedNote();
         if (!target || !target.sessionId) return;
         if (target.cwd) {
-          void resumeConversation(target.sessionId, target.cwd, null);
+          void resumeConversation(target.sessionId, target.cwd, null, {
+            explicit: true,
+          });
         } else {
           void openConversationById(target.sessionId);
         }
@@ -23963,7 +23965,11 @@
             }
           }
           // Gone, not busy: nothing to redraw now or later (#59).
-          forgetGoneSession('session ended on the host - start or resume one');
+          forgetGoneSession(
+            endedOnPurpose.has(sessionId)
+              ? ENDED_ON_PURPOSE_NOTE // #294
+              : 'session ended on the host - start or resume one',
+          );
           return;
         }
         if (res.status !== 200) return; // 502 - nothing to draw, keep polling
@@ -24213,6 +24219,16 @@
       // the retry, so the two cannot loop.
       const walReloaded = new Set();
       const goneResumed = new Set();
+      // #294: conversations ended on purpose, from this page (End session) or
+      // as the gateway's 409 session_ended says. The self-heal and a warm
+      // slot's resync leave them ended without asking the gateway (which
+      // would refuse them anyway); a tap resumes one explicitly and a resume
+      // that answers 200 takes it out.
+      // Added before the end is asked for, because the daemon drops the
+      // session (and this page's watch sees the 404) before the call returns.
+      const endedOnPurpose = new Set();
+      const ENDED_ON_PURPOSE_NOTE =
+        'conversation ended - tap it in the list to resume it';
       let resumeInFlight = null; // { sessionId, promise }
       let lastResumeRetryable = false;
       function tokenCanResume() {
@@ -24246,6 +24262,12 @@
       async function autoResumeGoneSession(sessionId, title) {
         if (resumeInFlight && resumeInFlight.sessionId === sessionId) {
           return resumeInFlight.promise;
+        }
+        if (endedOnPurpose.has(sessionId)) {
+          // #294: final, not a failure to retry; an earlier resume's flag
+          // must not schedule watch retries for it.
+          lastResumeRetryable = false;
+          return false;
         }
         if (
           !tokenCanResume() ||
@@ -24293,6 +24315,7 @@
           return false;
         }
         goneResumed.add(sessionId);
+        // #294: nobody tapped for this one, so the gateway may refuse it.
         return resumeConversation(sessionId, cwd, title);
       }
       // The retry the 412 always had, from the oldest id the WAL keeps, and a
@@ -25655,6 +25678,11 @@
       // when that abandoned request settles, a beat later. Pressing a disabled
       // Send would do nothing and the message would sit queued with no reason
       // given, so this waits for the button and says so if it never comes.
+      // #294: set by drainOutbox just before it presses Send, read and reset
+      // by the send handler as it starts. A queued message going out on its
+      // own is not a person asking for an unloaded conversation back, so its
+      // fallback resume is not explicit (a turn_error on End drains it).
+      let sendFromOutbox = false;
       function drainOutbox(attempt) {
         if (drainOutboxTimer) {
           clearTimeout(drainOutboxTimer);
@@ -25682,6 +25710,8 @@
           return;
         }
         if (!watchedSessionId) return;
+        // #294: kept queued; the conversation was ended on purpose.
+        if (endedOnPurpose.has(watchedSessionId)) return;
         if (pendingFor(watchedSessionId).some((entry) => !entry.reference)) {
           setStatus('a queued message is waiting: a file is still uploading');
           return;
@@ -25696,6 +25726,7 @@
         renderQueued();
         $('prompt').value = text;
         saveDraft();
+        sendFromOutbox = true;
         $('send').click();
       }
 
@@ -28370,7 +28401,9 @@
         const title =
           (typeof watchedSessionTitle === 'string' && watchedSessionTitle) || '';
         try {
-          const ok = await resumeConversation(sid, cwd, title);
+          const ok = await resumeConversation(sid, cwd, title, {
+            explicit: true,
+          });
           if (ok) {
             daemonRetryResumeFor = null;
             setDaemonNote(sid, 'Conversation resumed on fresh daemon.');
@@ -28405,6 +28438,8 @@
       };
 
       $('send').onclick = async () => {
+        const fromOutbox = sendFromOutbox; // #294
+        sendFromOutbox = false;
         const prompt = $('prompt').value.trim();
         if (!prompt) return setStatus('empty prompt');
         if (!watchedSessionId) return setStatus('watch a session first');
@@ -28518,6 +28553,9 @@
                 targetSessionId,
                 watchedSessionCwd,
                 watchedSessionTitle,
+                // #294: a person pressing Send asks for it back; a queued
+                // message going out on its own does not.
+                { explicit: !fromOutbox },
               );
               if (resumedOk && watchedSessionId === targetSessionId) {
                 noteSelfSend(prompt);
@@ -31288,6 +31326,11 @@
       async function resyncWarmSlotInBackground(slot) {
         if (!slot || !token() || slot.resyncing || slot.sessionId === watchedSessionId)
           return false;
+        // #294: a background slot never brings back a conversation ended on purpose.
+        if (endedOnPurpose.has(slot.sessionId)) {
+          evictWarmSession(slot.sessionId);
+          return false;
+        }
         slot.resyncing = true;
         try {
           // Prefer read-only /status + /transcript hydration whenever the
@@ -31319,9 +31362,18 @@
                 'Content-Type': 'application/json',
                 Authorization: 'Bearer ' + token(),
               },
+              // #294: not explicit, so refused for a session ended on purpose.
               body: JSON.stringify({ cwd }),
             },
           );
+          if (res.status === 409) {
+            const refused = await res.json().catch(() => null);
+            if (refused && refused.code === 'session_ended') {
+              endedOnPurpose.add(slot.sessionId);
+              evictWarmSession(slot.sessionId);
+              return false;
+            }
+          }
           if (!res.ok || slot.sessionId === watchedSessionId) {
             if (res.status >= 500) {
               markSessionError(slot.sessionId, 'daemon unavailable', true);
@@ -31844,13 +31896,20 @@
           if (opts && opts.hostTerminal) void requestHostTerminal(sessionId);
           return;
         }
-        const warm = warmSessions.get(sessionId);
+        // #294: a tap on a conversation ended on purpose asks for it back. Its
+        // warm slot is from before the end and its row may still say live, so
+        // both are passed over for the resume, the only path that revives it.
+        const endedHere = endedOnPurpose.has(sessionId);
+        if (endedHere) evictWarmSession(sessionId);
+        const warm = endedHere ? undefined : warmSessions.get(sessionId);
         if (warm && !warm.needsResync && (warm.model.items.length > 0 || warm.lastSeenEventId != null)) {
           activateWarmSession(sessionId, { cwd, title, ...opts });
           return;
         }
         const liveRow = liveRowMeta(sessionId);
-        const isLive = !!(opts && opts.live) || !!(liveRow && liveRow.live);
+        const isLive =
+          !endedHere &&
+          (!!(opts && opts.live) || !!(liveRow && liveRow.live));
         const effCwd = strOr(cwd, '') || (liveRow && strOr(liveRow.cwd, '')) || '';
         const effTitle = strOr(title, '') || (liveRow && strOr(liveRow.title, '')) || '';
         parkCurrentSession(sessionId);
@@ -31864,7 +31923,11 @@
           renderLiveStrip();
           return;
         }
-        void resumeConversation(sessionId, effCwd, effTitle, opts);
+        // A switch is a tap: explicit (#294).
+        void resumeConversation(sessionId, effCwd, effTitle, {
+          ...opts,
+          explicit: true,
+        });
         renderLiveStrip();
       }
 
@@ -32512,13 +32575,13 @@
       }
 
       // #180. A row's menu: Archive and Delete on a row with a transcript,
-      // Rename on a row the daemon has open, and End session on the
-      // conversation on screen while it is live. Every item calls the handler
-      // that already does that job, so the list adds no fetch of its own:
-      // archivePastConversation and deletePastConversation (which also stop
-      // the watch when the removed one is on screen and refresh the list),
-      // renameSession (Operations > Rename session), and the end-session
-      // handler with its own confirm.
+      // Rename on a row the daemon has open, and End session on any row the
+      // daemon's live-state says is running (#294; it was the conversation on
+      // screen only). Every item calls the handler that already does that
+      // job, so the list adds no fetch of its own: archivePastConversation and
+      // deletePastConversation (which also stop the watch when the removed one
+      // is on screen and refresh the list), renameSession (Operations > Rename
+      // session), and endSession with its own confirm.
       function rowMenu() {
         if (rowMenuEl) return rowMenuEl;
         rowMenuEl = document.createElement('div');
@@ -32569,11 +32632,15 @@
             ['Delete', true, () => deletePastConversation(s.sessionId, title, rowFolder(s))],
           );
         }
-        // Ending is offered where it means something: the conversation on
-        // screen, and only while the daemon's live-state says it is running.
-        // The handler acts on the watched session and asks its own confirm.
-        if (s.sessionId === watchedSessionId && s.live) {
-          items.push(['End session', true, () => $('end-session').onclick()]);
+        // Ending is offered where it means something: while the daemon's
+        // live-state says the conversation is running, on screen or not
+        // (#294). endSession asks its own confirm, naming the row.
+        if (s.live) {
+          items.push([
+            'End session',
+            true,
+            () => endSession(s.sessionId, '"' + title + '"', setStatus),
+          ]);
         }
         if (items.length === 0) return;
         const menu = rowMenu();
@@ -34057,6 +34124,11 @@
       // #150: opts.walReloadFrom (a number, or null) is the 412's lastEventId
       // on the WAL reload path, used when an older daemon's answer has no
       // watermark or no frames.
+      // #294: opts.explicit marks a resume a person asked for (a tap, Join,
+      // Retry resume, a send to an unloaded conversation). Only that brings
+      // back a conversation ended on purpose; the gateway refuses any other
+      // resume of one 409 session_ended (the self-heal, a WAL reload, the #39
+      // re-resume). Default off, so a new caller cannot revive one by accident.
       async function resumeConversation(sessionId, cwd, title, opts) {
         if (!token()) {
           setStatus('pair first');
@@ -34081,11 +34153,14 @@
                   'Content-Type': 'application/json',
                   Authorization: 'Bearer ' + token(),
                 },
-                body: JSON.stringify({ cwd }),
+                body: JSON.stringify(
+                  opts && opts.explicit ? { cwd, explicit: true } : { cwd },
+                ),
               },
             );
             if (gen !== switchGen) return false;
             if (res.status === 200) {
+              endedOnPurpose.delete(sessionId); // #294: running again
               const j = await res.json();
               if (gen !== switchGen) return false;
               goneResumed.delete(sessionId);
@@ -34222,6 +34297,9 @@
               // workspace_pool_full); the body is the cause and the page only
               // adds what was attempted.
               const body = await res.json().catch(() => null);
+              if (body && body.code === 'session_ended') {
+                endedOnPurpose.add(sessionId); // #294: not asked again here
+              }
               if (gen !== switchGen) return false;
               if (res.status >= 500 || res.status === 429) {
                 lastResumeRetryable = true;
@@ -34836,6 +34914,13 @@
               }
               if (lastResumeRetryable) {
                 scheduleWatchRetry(503);
+                return;
+              }
+              if (endedOnPurpose.has(id)) {
+                // #294: ended on purpose, here or on another device: let go
+                // like any gone conversation, said plainly rather than
+                // flagged as an error. A tap brings it back.
+                forgetGoneSession(ENDED_ON_PURPOSE_NOTE);
                 return;
               }
             }
@@ -38096,38 +38181,72 @@
         out.textContent = r.ok ? 'turn cancelled' : 'cancel failed: ' + rcDetail(r);
       };
 
-      $('end-session').onclick = async () => {
+      // End a session on the host (POST /session/:id/end): the conversation on
+      // screen from Operations > End session, or any live row from the list's
+      // row menu (#294). `label` names it in the confirm (the row's title),
+      // `say` prints the outcome where the act was asked for.
+      async function endSession(id, label, say) {
         if (!token()) return setStatus('pair first');
-        const out = $('session-verb-result');
-        const id = watchedSessionId;
         if (!id) {
-          out.textContent = 'no session';
+          say('no session');
           return;
         }
-        // Destructive and not undoable: the daemon tears the session down.
-        if (!window.confirm('End session ' + id + '? This cannot be undone.'))
+        // The daemon tears the session down and nothing brings it back on its
+        // own (#294); the transcript stays, and a tap resumes it.
+        if (
+          !window.confirm(
+            'End ' +
+              (label || 'session ' + id) +
+              '? It stops running and stays in the list; tap it to resume it later.',
+          )
+        )
           return;
-        out.textContent = 'ending…';
+        say('ending…');
         const gen = switchGen;
+        const wasWatched = id === watchedSessionId;
+        // #294: before the call, because the daemon drops the session (and the
+        // watch's next read 404s into the self-heal) before it returns.
+        endedOnPurpose.add(id);
         const r = await rcCall('/session/' + encodeURIComponent(id) + '/end', {
           method: 'POST',
           body: '{}',
         });
         if (r.ok) {
-          out.textContent = 'session ended';
+          say('session ended');
           for (const e of pendingFor(id)) {
             if (e.up) abandonUpload(id, e);
           }
           pendingAttachmentsBySession.delete(id);
           evictWarmSession(id);
-          // The session is gone: drop the watch (and any self-heal retry
-          // the stream-end may have scheduled) instead of re-attaching to
-          // a corpse. #172: only while it is still the one watched; after
-          // a switch this Unwatch would drop the conversation gone to.
-          if (gen === switchGen) $('stop').onclick();
+          if (wasWatched) {
+            // The session is gone: drop the watch (and any self-heal retry
+            // the stream-end may have scheduled) instead of re-attaching to
+            // a corpse. #172: only while it is still the one watched; after
+            // a switch this Unwatch would drop the conversation gone to.
+            if (gen === switchGen) $('stop').onclick();
+          } else {
+            // #294: a row ended from the list loses its live dot now, not at
+            // the next live-state read.
+            for (const got of folderRows.values()) {
+              if (got && got.live && typeof got.live.delete === 'function')
+                got.live.delete(id);
+            }
+            const folders = listFolders();
+            pastConvos = withCatalog(mergeFolderRows(folders), folders);
+            renderList();
+            renderLiveStrip();
+          }
         } else {
-          out.textContent = 'end failed: ' + rcDetail(r);
+          endedOnPurpose.delete(id);
+          say('end failed: ' + rcDetail(r));
         }
+      }
+
+      $('end-session').onclick = () => {
+        const out = $('session-verb-result');
+        return endSession(watchedSessionId, '', (t) => {
+          out.textContent = t;
+        });
       };
 
       // issue #48: the rewind control in the Chat tab, where the user
@@ -39095,7 +39214,9 @@
         if (!r.ok && r.status === 404 && cwd) {
           const resumed = await rcCall(
             '/session/' + encodeURIComponent(id) + '/resume',
-            { method: 'POST', body: JSON.stringify({ cwd }) },
+            // Renaming a conversation the daemon does not hold loads it, as
+            // a tap does, ended on purpose or not (#294: explicit).
+            { method: 'POST', body: JSON.stringify({ cwd, explicit: true }) },
           );
           if (resumed.ok) {
             r = await rcCall(
