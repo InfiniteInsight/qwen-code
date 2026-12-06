@@ -280,8 +280,13 @@ class BackgroundSseService : Service() {
                         }
                         if (resume == ResumeOutcome.ENDED) {
                             // #294: a session ended on purpose is not brought back by this automatic resume.
-                            stopSelf()
-                            break
+                            // Stop only while it is still the session followed: a switch made while the
+                            // resume was out goes straight on to the new one.
+                            if (activeTarget.get()?.sessionId == target.sessionId) {
+                                stopSelf()
+                                break
+                            }
+                            continue
                         }
                         if (resume == ResumeOutcome.RESUMED) {
                             cursor = null

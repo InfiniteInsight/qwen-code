@@ -61,6 +61,7 @@ interface Calls {
   create: Array<{ workspaceCwd?: string; sessionScope?: string }>;
   resume: Array<{ id: string; workspaceCwd: string }>;
   endpoint: string[];
+  close: string[];
 }
 
 /**
@@ -78,7 +79,7 @@ function fakePool(
   } = {},
 ): { daemon: HostAttachDaemon; calls: Calls } {
   const known = new Set(over.known ?? []);
-  const calls: Calls = { create: [], resume: [], endpoint: [] };
+  const calls: Calls = { create: [], resume: [], endpoint: [], close: [] };
   const endpointFor = (id: string): DaemonEndpoint | undefined =>
     over.endpoint
       ? over.endpoint(id)
@@ -104,6 +105,10 @@ function fakePool(
       const restored = over.resume ? await over.resume(id) : { sessionId: id };
       known.add(id);
       return restored;
+    },
+    closeSession: async (id: string) => {
+      calls.close.push(id);
+      known.delete(id);
     },
     ...(over.noEndpointLookup
       ? {}
@@ -978,9 +983,9 @@ describe('a session ended on purpose (#294)', () => {
     expect(calls.resume).toHaveLength(0);
   });
 
-  it('a re-attach already under way when End lands does not erase the end', async () => {
+  it('a re-attach already under way when End lands closes the session again and keeps the end', async () => {
     const ended = new EndedSessions();
-    const { daemon } = fakePool({
+    const { daemon, calls } = fakePool({
       resume: async (id) => {
         ended.mark(id); // End pressed while the daemon was loading it
         return { sessionId: id };
@@ -991,7 +996,8 @@ describe('a session ended on purpose (#294)', () => {
       cwd: workspace,
       reattach: true,
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(410);
+    expect(calls.close).toEqual([SESSION]);
     expect(ended.has(SESSION)).toBe(true);
   });
 

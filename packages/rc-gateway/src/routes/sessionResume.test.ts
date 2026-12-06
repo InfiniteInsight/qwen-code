@@ -43,7 +43,8 @@ function fakeAudit(): AuditRecorder & { calls: AuditEntry[] } {
 }
 
 async function mountGateway(
-  daemon: Pick<SessionDaemon, 'resumeSession'>,
+  daemon: Pick<SessionDaemon, 'resumeSession'> &
+    Partial<Pick<SessionDaemon, 'closeSession'>>,
   audit?: AuditRecorder,
   ended?: EndedSessions,
 ): Promise<string> {
@@ -429,22 +430,31 @@ describe('POST /session/:id/resume and a session ended on purpose (#294)', () =>
     expect(pool.calls).toHaveLength(1);
   });
 
-  it('an automatic resume already under way when End lands does not erase the end', async () => {
+  it('an automatic resume already under way when End lands closes the session again and keeps the end', async () => {
     const projDir = makeTmpDir('qwen-session-resume-ended-');
     const ended = new EndedSessions();
+    const closed: string[] = [];
     const pool = fakePool();
     const resume = pool.resumeSession.bind(pool);
-    pool.resumeSession = async (id, req) => {
-      ended.mark(id); // End pressed while the daemon was loading it
-      return resume(id, req);
+    const racing = {
+      resumeSession: async (
+        id: string,
+        req: Parameters<typeof pool.resumeSession>[1],
+      ) => {
+        ended.mark(id); // End pressed while the daemon was loading it
+        return resume(id, req);
+      },
+      closeSession: async (id: string) => void closed.push(id),
     };
-    const url = await mountGateway(pool, undefined, ended);
+    const url = await mountGateway(racing, undefined, ended);
 
     const res = await fetch(
       `${url}/session/${SID}/resume`,
       post({ cwd: projDir }),
     );
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe('session_ended');
+    expect(closed).toEqual([SID]);
     expect(ended.has(SID)).toBe(true);
   });
 });

@@ -347,6 +347,60 @@ describe('AntigravityBridge & createCompositeSessionDaemon', () => {
     );
   });
 
+  it('leaves a session ended on purpose ended: reads do not load it, a resume does (#294)', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    await bridge.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+    await bridge.closeSession(EXISTING_SID);
+    const spawnsAfterClose = spawnedCount;
+
+    // A status poll or a context read used to load it straight back.
+    await expect(bridge.sessionStatus(EXISTING_SID)).rejects.toMatchObject({
+      name: 'UnknownSessionError',
+    });
+    await expect(bridge.sessionContext(EXISTING_SID)).rejects.toMatchObject({
+      name: 'UnknownSessionError',
+    });
+    const stream = bridge.subscribeEvents(EXISTING_SID);
+    await expect(stream.next()).rejects.toMatchObject({
+      name: 'UnknownSessionError',
+    });
+    expect(spawnedCount).toBe(spawnsAfterClose);
+
+    // The resume the gateway lets through (a tap) brings it back.
+    await bridge.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+    await expect(bridge.sessionStatus(EXISTING_SID)).resolves.toMatchObject({
+      sessionId: EXISTING_SID,
+    });
+  });
+
+  it('after a gateway restart, takes the ended record from the gateway (#294)', async () => {
+    await bridge.stop();
+    const ended = new Set([EXISTING_SID]);
+    bridge = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      diskWatchPollMs: 40,
+      defaultWorkspaceCwd: '/home/evan/projects/Claude-Remote-Rescue',
+      spawnProcess: () => {
+        spawnedCount++;
+        return new FakeAcpProcess([...extraTurnsOnDisk]);
+      },
+      endedSessions: { has: (id) => ended.has(id) },
+    });
+    await expect(bridge.sessionStatus(EXISTING_SID)).rejects.toMatchObject({
+      name: 'UnknownSessionError',
+    });
+    // Loaded again by a resume, it reads normally even before the gateway
+    // forgets the end (the route clears it only once the resume answered).
+    await bridge.resumeSession(EXISTING_SID, {
+      workspaceCwd: '/home/evan/projects/Claude-Remote-Rescue',
+    });
+    await expect(bridge.sessionStatus(EXISTING_SID)).resolves.toMatchObject({
+      sessionId: EXISTING_SID,
+    });
+  });
+
   it('creates a new Antigravity session, streams prompt updates, and switches model/mode/thinking level', async () => {
     const qwenFallback = {
       async createOrAttachSession() {

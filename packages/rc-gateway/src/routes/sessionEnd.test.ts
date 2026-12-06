@@ -122,6 +122,8 @@ describe('POST /session/:id/end records the end on purpose (#294)', () => {
     return `http://127.0.0.1:${port}`;
   }
 
+  const ENDED_SID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
   it('marks the session before the daemon closes it, so a revival racing the close is refused', async () => {
     const ended = new EndedSessions();
     let markedDuringClose: boolean | undefined;
@@ -129,10 +131,22 @@ describe('POST /session/:id/end records the end on purpose (#294)', () => {
       markedDuringClose = ended.has(id);
     }, ended);
 
-    const res = await fetch(`${url}/session/sess-1/end`, { method: 'POST' });
+    const res = await fetch(`${url}/session/${ENDED_SID}/end`, {
+      method: 'POST',
+    });
     expect(res.status).toBe(200);
     expect(markedDuringClose).toBe(true);
-    expect(ended.has('sess-1')).toBe(true);
+    expect(ended.has(ENDED_SID)).toBe(true);
+  });
+
+  it('keeps no record of a string that cannot be a session id', async () => {
+    const ended = new EndedSessions();
+    const url = await mountWith(async () => {}, ended);
+    const res = await fetch(`${url}/session/not-a-session/end`, {
+      method: 'POST',
+    });
+    expect(res.status).toBe(200);
+    expect(ended.has('not-a-session')).toBe(false);
   });
 
   it('forgets the mark when the close failed, so the session is treated as before', async () => {
@@ -141,8 +155,10 @@ describe('POST /session/:id/end records the end on purpose (#294)', () => {
       throw new Error('connect ECONNREFUSED');
     }, ended);
 
-    const res = await fetch(`${url}/session/sess-1/end`, { method: 'POST' });
+    const res = await fetch(`${url}/session/${ENDED_SID}/end`, {
+      method: 'POST',
+    });
     expect(res.status).toBe(502);
-    expect(ended.has('sess-1')).toBe(false);
+    expect(ended.has(ENDED_SID)).toBe(false);
   });
 });

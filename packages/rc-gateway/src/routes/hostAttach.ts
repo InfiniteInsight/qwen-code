@@ -34,7 +34,12 @@ export type HostAttachDaemon = Pick<
   SessionDaemon,
   'createOrAttachSession' | 'resumeSession' | 'daemonEndpointForSession'
 > &
-  Partial<Pick<SessionDaemon, 'sessionStatus' | 'sessionWorkspaceCwd'>>;
+  Partial<
+    Pick<
+      SessionDaemon,
+      'sessionStatus' | 'sessionWorkspaceCwd' | 'closeSession'
+    >
+  >;
 
 export interface HostAttachDeps {
   daemon: HostAttachDaemon;
@@ -563,6 +568,13 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
         'Daemon unavailable',
         sessionId,
       );
+      return;
+    }
+    // #294: End landed while this re-attach was loading the session; if the
+    // close ran first, the session is running again. Close it once more.
+    if (!firstAttach && deps.ended?.has(sessionId)) {
+      await daemon.closeSession?.(sessionId).catch(() => {});
+      fail(res, 'attach', 410, 'session_ended', 'Session was ended', sessionId);
       return;
     }
 

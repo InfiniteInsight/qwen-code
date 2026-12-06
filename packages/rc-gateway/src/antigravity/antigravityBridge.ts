@@ -106,6 +106,12 @@ export interface AntigravityBridgeOptions {
   defaultWorkspaceCwd?: string;
   /** Injectable process spawner for tests. */
   spawnProcess?: (command: string, args: string[]) => AcpProcessLike;
+  /**
+   * The gateway's record of sessions ended on purpose (#294,
+   * endedSessions.ts), kept across restarts. A session in it that is not
+   * loaded is not loaded by a read; only `resumeSession` loads it.
+   */
+  endedSessions?: { has(sessionId: string): boolean };
 }
 
 export const AGY_SYNC_DIRNAME = 'agy-sync';
@@ -618,6 +624,15 @@ export class AntigravityBridge {
   private nextRpcId = 1;
   private readonly pendingRpcs = new Map<number, PendingRpc>();
   private readonly sessions = new Map<string, AntigravitySessionRecord>();
+  /**
+   * #294: sessions `closeSession` ended. Every read loads a session that is
+   * not loaded (the crash recovery for a dead `agy acp`), so without this a
+   * status poll, an event stream or the disk watcher brought an ended
+   * session straight back. `resumeSession` (reached only by a resume the
+   * gateway let through) takes an id out.
+   */
+  private readonly closedOnPurpose = new Set<string>();
+  private readonly endedSessions?: { has(sessionId: string): boolean };
   private diskWatchTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(opts: AntigravityBridgeOptions = {}) {
@@ -625,6 +640,7 @@ export class AntigravityBridge {
     this.appDataDir = opts.appDataDir ?? defaultAntigravityAppDataDir();
     this.rcDir = opts.rcDir ?? join(homedir(), '.qwen', 'rc');
     this.diskWatchPollMs = opts.diskWatchPollMs ?? 1_500;
+    this.endedSessions = opts.endedSessions;
     this.defaultWorkspaceCwd = resolve(
       opts.defaultWorkspaceCwd ?? process.cwd(),
     );
@@ -690,7 +706,8 @@ export class AntigravityBridge {
       if (
         rec.subscribers.size === 0 ||
         rec.hasActivePrompt ||
-        rec.loadingPromise
+        rec.loadingPromise ||
+        this.endedAndUnloaded(rec.sessionId) // #294
       ) {
         continue;
       }
@@ -1236,11 +1253,25 @@ export class AntigravityBridge {
       : {};
   }
 
+  /** #294: ended on purpose and not loaded since: a read leaves it ended. */
+  private endedAndUnloaded(sessionId: string): boolean {
+    if (this.sessions.get(sessionId)?.loaded) return false;
+    return (
+      this.closedOnPurpose.has(sessionId) ||
+      this.endedSessions?.has(sessionId) === true
+    );
+  }
+
   private async ensureSessionLoaded(
     sessionId: string,
     workspaceCwd?: string,
   ): Promise<AntigravitySessionRecord> {
     if (!this.ownsSession(sessionId)) {
+      throw new UnknownSessionError(sessionId);
+    }
+    // #294: answered as gone, like a qwen daemon's closed session, so the
+    // clients' automatic resume reaches the gateway, which refuses it.
+    if (this.endedAndUnloaded(sessionId)) {
       throw new UnknownSessionError(sessionId);
     }
     const rec = this.getOrCreateRecord(sessionId, workspaceCwd);
@@ -1389,6 +1420,7 @@ export class AntigravityBridge {
     if (!this.ownsSession(sessionId)) {
       throw new UnknownSessionError(sessionId);
     }
+    this.closedOnPurpose.delete(sessionId); // #294: asked for back
     const disk = findAntigravitySession(
       sessionId,
       this.appDataDir,
@@ -1650,6 +1682,7 @@ export class AntigravityBridge {
     if (!this.ownsSession(sessionId)) {
       throw new UnknownSessionError(sessionId);
     }
+    this.closedOnPurpose.add(sessionId); // #294
     const rec = this.sessions.get(sessionId);
     if (rec?.loaded) {
       try {
@@ -1676,6 +1709,7 @@ export class AntigravityBridge {
   async evictSession(sessionId: string): Promise<void> {
     if (this.sessions.has(sessionId)) {
       await this.closeSession(sessionId).catch(() => {});
+      this.closedOnPurpose.delete(sessionId);
       this.sessions.delete(sessionId);
       this.ensureDiskWatcher();
     }

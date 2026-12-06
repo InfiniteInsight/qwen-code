@@ -8,6 +8,7 @@ import type { RequestHandler } from 'express';
 import type { SessionDaemon } from '../daemonPool.js';
 import type { AuditRecorder } from '../auditLog.js';
 import type { EndedSessionsView } from '../endedSessions.js';
+import { isValidSessionId } from '../sessions/chatsPath.js';
 
 /**
  * POST /session/:id/end - tell the daemon to end (terminate) the named session.
@@ -35,7 +36,8 @@ export function createSessionEndRoute(
     const sessionId = req.params.id;
     const actorTokenId = req.rcClient?.id;
 
-    ended?.mark(sessionId);
+    // Only ids that could name a session go into the kept record.
+    if (isValidSessionId(sessionId)) ended?.mark(sessionId);
     try {
       await daemon.closeSession(sessionId);
     } catch {

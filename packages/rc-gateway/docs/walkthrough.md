@@ -490,7 +490,8 @@ refuses every automatic revival of that session: a host tab's re-attach
 gets `410 session_ended` and the tab closes, and an automatic resume
 gets `409 session_ended`. Automatic resumes include the page's
 self-heal, background resyncs, and the Android shell's background
-stream. A crashed tab of an ended session is not reopened either. Only
+stream. A crashed tab of an ended session is not reopened either, and
+an ended Antigravity session is not loaded again by a read. Only
 a person brings it back. That means a tap on the conversation, which
 sends `explicit: true` on `POST /session/:id/resume`, or a first
 `qwen-rc attach --session <id>`, which Open in WSL tab and Reopen also

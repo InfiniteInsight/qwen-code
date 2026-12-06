@@ -1396,6 +1396,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     const permissionOverlays = new PermissionOverlayStore();
     const antigravityBridge = new AntigravityBridge({
       defaultWorkspaceCwd,
+      endedSessions, // #294
     });
     const compositeDaemon = createCompositeSessionDaemon(
       daemonPool,
@@ -2408,6 +2409,8 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     const shutdown = async () => {
       await cleanupServeResources();
       await handle.stop();
+      // #294: an end recorded just before the signal is on disk before exit.
+      await endedSessions.flush();
       process.exit(0);
     };
     process.on('SIGINT', shutdown);

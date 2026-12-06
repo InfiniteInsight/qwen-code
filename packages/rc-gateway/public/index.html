@@ -23965,7 +23965,11 @@
             }
           }
           // Gone, not busy: nothing to redraw now or later (#59).
-          forgetGoneSession('session ended on the host - start or resume one');
+          forgetGoneSession(
+            endedOnPurpose.has(sessionId)
+              ? ENDED_ON_PURPOSE_NOTE // #294
+              : 'session ended on the host - start or resume one',
+          );
           return;
         }
         if (res.status !== 200) return; // 502 - nothing to draw, keep polling
@@ -24223,6 +24227,8 @@
       // Added before the end is asked for, because the daemon drops the
       // session (and this page's watch sees the 404) before the call returns.
       const endedOnPurpose = new Set();
+      const ENDED_ON_PURPOSE_NOTE =
+        'conversation ended - tap it in the list to resume it';
       let resumeInFlight = null; // { sessionId, promise }
       let lastResumeRetryable = false;
       function tokenCanResume() {
@@ -24257,7 +24263,12 @@
         if (resumeInFlight && resumeInFlight.sessionId === sessionId) {
           return resumeInFlight.promise;
         }
-        if (endedOnPurpose.has(sessionId)) return false; // #294
+        if (endedOnPurpose.has(sessionId)) {
+          // #294: final, not a failure to retry; an earlier resume's flag
+          // must not schedule watch retries for it.
+          lastResumeRetryable = false;
+          return false;
+        }
         if (
           !tokenCanResume() ||
           goneResumed.has(sessionId) ||
@@ -25667,6 +25678,11 @@
       // when that abandoned request settles, a beat later. Pressing a disabled
       // Send would do nothing and the message would sit queued with no reason
       // given, so this waits for the button and says so if it never comes.
+      // #294: set by drainOutbox just before it presses Send, read and reset
+      // by the send handler as it starts. A queued message going out on its
+      // own is not a person asking for an unloaded conversation back, so its
+      // fallback resume is not explicit (a turn_error on End drains it).
+      let sendFromOutbox = false;
       function drainOutbox(attempt) {
         if (drainOutboxTimer) {
           clearTimeout(drainOutboxTimer);
@@ -25694,6 +25710,8 @@
           return;
         }
         if (!watchedSessionId) return;
+        // #294: kept queued; the conversation was ended on purpose.
+        if (endedOnPurpose.has(watchedSessionId)) return;
         if (pendingFor(watchedSessionId).some((entry) => !entry.reference)) {
           setStatus('a queued message is waiting: a file is still uploading');
           return;
@@ -25708,6 +25726,7 @@
         renderQueued();
         $('prompt').value = text;
         saveDraft();
+        sendFromOutbox = true;
         $('send').click();
       }
 
@@ -28419,6 +28438,8 @@
       };
 
       $('send').onclick = async () => {
+        const fromOutbox = sendFromOutbox; // #294
+        sendFromOutbox = false;
         const prompt = $('prompt').value.trim();
         if (!prompt) return setStatus('empty prompt');
         if (!watchedSessionId) return setStatus('watch a session first');
@@ -28532,7 +28553,9 @@
                 targetSessionId,
                 watchedSessionCwd,
                 watchedSessionTitle,
-                { explicit: true },
+                // #294: a person pressing Send asks for it back; a queued
+                // message going out on its own does not.
+                { explicit: !fromOutbox },
               );
               if (resumedOk && watchedSessionId === targetSessionId) {
                 noteSelfSend(prompt);
@@ -34894,11 +34917,10 @@
                 return;
               }
               if (endedOnPurpose.has(id)) {
-                // #294: ended on purpose, here or on another device: said
-                // plainly, not flagged as an error. A tap brings it back.
-                setStatus('conversation ended - tap it in the list to resume it');
-                $('reconnect').style.display = 'none';
-                clearPersistedWatch();
+                // #294: ended on purpose, here or on another device: let go
+                // like any gone conversation, said plainly rather than
+                // flagged as an error. A tap brings it back.
+                forgetGoneSession(ENDED_ON_PURPOSE_NOTE);
                 return;
               }
             }

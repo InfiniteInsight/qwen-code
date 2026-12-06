@@ -61,6 +61,7 @@ describe('autoResumeGoneSession and a session ended on purpose (#294)', () => {
     const sb = load(['autoResumeGoneSession'], {
       resumeInFlight: null,
       endedOnPurpose: new Set(ended),
+      lastResumeRetryable: false,
       goneResumed: new Set(),
       watchedSessionId: SID,
       tokenCanResume: () => true,
@@ -73,6 +74,7 @@ describe('autoResumeGoneSession and a session ended on purpose (#294)', () => {
       },
     });
     return {
+      sb,
       resumes,
       run: sb['autoResumeGoneSession'] as (
         id: string,
@@ -82,9 +84,11 @@ describe('autoResumeGoneSession and a session ended on purpose (#294)', () => {
   }
 
   it('does not bring back a session this page ended', async () => {
-    const { resumes, run } = sandbox([SID]);
+    const { sb, resumes, run } = sandbox([SID]);
+    sb['lastResumeRetryable'] = true; // left over from an earlier resume
     expect(await run(SID, 'T')).toBe(false);
     expect(resumes).toEqual([]);
+    expect(sb['lastResumeRetryable']).toBe(false);
   });
 
   it('still self-heals a session nobody ended, with a resume that is not explicit', async () => {
@@ -457,5 +461,72 @@ describe('a tap on a conversation (switchToConversation, #294)', () => {
     live.run(SID, '/srv/w', 'T');
     expect(live.watches).toEqual([SID]);
     expect(live.resumes).toEqual([]);
+  });
+});
+
+describe('a queued message going out on its own (drainOutbox, #294)', () => {
+  function sandbox(ended: boolean) {
+    let clicks = 0;
+    const prompt = { value: '' };
+    const send = {
+      disabled: false,
+      click: () => {
+        clicks++;
+        // What the send handler sees as it starts.
+        clickSawFromOutbox = sb['sendFromOutbox'] === true;
+      },
+    };
+    let clickSawFromOutbox = false;
+    const sb: Record<string, unknown> = load(['drainOutbox'], {
+      drainOutboxTimer: null,
+      clearTimeout: () => {},
+      setTimeout: () => 0,
+      outbox: ['queued follow-up'],
+      $: (id: string) => (id === 'prompt' ? prompt : send),
+      setStatus: () => {},
+      switchGen: 0,
+      watchedSessionId: SID,
+      endedOnPurpose: new Set(ended ? [SID] : []),
+      pendingFor: () => [],
+      saveOutbox: () => {},
+      renderQueued: () => {},
+      saveDraft: () => {},
+      sendFromOutbox: false,
+    });
+    return {
+      sb,
+      clicks: () => clicks,
+      clickSawFromOutbox: () => clickSawFromOutbox,
+      run: () => (sb['drainOutbox'] as (attempt: number) => void)(0),
+    };
+  }
+
+  it('keeps the message queued for a conversation ended on purpose', () => {
+    const t = sandbox(true);
+    t.run();
+    expect(t.clicks()).toBe(0);
+    expect(t.sb['outbox']).toEqual(['queued follow-up']);
+  });
+
+  it('otherwise presses Send marked as coming from the queue, so its resume is not explicit', () => {
+    const t = sandbox(false);
+    t.run();
+    expect(t.clicks()).toBe(1);
+    expect(t.clickSawFromOutbox()).toBe(true);
+    expect(t.sb['outbox']).toEqual([]);
+  });
+});
+
+describe('the send handler reads the queue mark (#294)', () => {
+  it('resumes an unloaded conversation explicitly only for a person pressing Send', () => {
+    const start = html.indexOf("$('send').onclick = async () => {");
+    expect(start).toBeGreaterThan(-1);
+    const head = html.slice(start, start + 200);
+    expect(head).toMatch(
+      /const fromOutbox = sendFromOutbox;[^\n]*\n\s*sendFromOutbox = false;/,
+    );
+    const handler = html.slice(start, html.indexOf('\n      };\n', start));
+    expect(handler).toContain('{ explicit: !fromOutbox }');
+    expect(handler).not.toContain('{ explicit: true }');
   });
 });

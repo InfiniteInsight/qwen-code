@@ -62,7 +62,8 @@ import {
  * that was already under way when End landed cannot erase it.
  */
 export function createSessionResumeRoute(
-  daemon: Pick<SessionDaemon, 'resumeSession'>,
+  daemon: Pick<SessionDaemon, 'resumeSession'> &
+    Partial<Pick<SessionDaemon, 'closeSession'>>,
   audit?: AuditRecorder,
   ended?: EndedSessionsView,
 ): RequestHandler {
@@ -160,7 +161,18 @@ export function createSessionResumeRoute(
       return;
     }
 
-    if (explicit) ended?.clear(sessionId);
+    if (explicit) {
+      ended?.clear(sessionId);
+    } else if (ended?.has(sessionId)) {
+      // #294: End landed while this automatic resume was loading the
+      // session. If the close ran before the load finished, the session is
+      // running again: close it once more and answer as ended.
+      await daemon.closeSession?.(sessionId).catch(() => {});
+      res
+        .status(409)
+        .json({ error: 'Session was ended', code: 'session_ended' });
+      return;
+    }
     void audit?.record({
       action: 'session_resumed',
       actorTokenId,

@@ -19,7 +19,10 @@ import { readJsonStore, writeFileAtomic } from './atomicWrite.js';
  * record they resumed every session the user ended, within seconds. The
  * routes refuse any revival of an id in here that is not marked as asked for
  * by a person (`explicit: true` on a resume, a first `qwen-rc attach <id>`);
- * such a request clears it and works as before.
+ * such a request clears it and works as before. An automatic one that was
+ * already loading the session when End landed closes it again. The
+ * Antigravity bridge, which loads a session on any read, leaves an id in here
+ * unloaded until a resume (antigravityBridge.ts).
  *
  * Kept on disk (`~/.qwen/rc/ended-sessions.json`) when opened with a path:
  * a gateway restart is exactly when everything still following an ended id
