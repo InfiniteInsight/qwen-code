@@ -103,6 +103,7 @@ import styles from './tools/ToolChrome.module.css';
 import { getMcpAppDisplay, McpApp, GeneratedUiFallback } from './McpApp';
 import { useMcpAppAdmission } from '../../mcpAppHostContext';
 import type { TurnOutputOpenRequest } from '../artifacts/TurnOutputs';
+import type { DaemonSessionArtifact } from '@qwen-code/sdk/daemon';
 import { ToolFilePreviewButton } from './ToolFilePreviewButton';
 import { ManagedToolResultSummary } from '../managed/ManagedToolResultSummary';
 
@@ -117,6 +118,11 @@ interface ToolGroupProps {
   thoughts?: ToolGroupMessage['thoughts'];
   pendingApproval?: PermissionRequest | null;
   workspaceCwd?: string;
+  /**
+   * Artifacts the daemon paired with this group's turn; forwarded to each
+   * read-only Generated UI card for its Artifact pointer (#303).
+   */
+  turnArtifacts?: readonly DaemonSessionArtifact[];
   onTurnOutputOpen?: (request: TurnOutputOpenRequest) => void;
   onToolResultOpen?: (itemId: string) => void;
   isLocateFlashing?: boolean;
@@ -569,6 +575,8 @@ interface ToolLineProps {
   tool: ACPToolCall;
   approval?: PermissionRequest | null;
   workspaceCwd?: string;
+  /** See ToolGroupProps.turnArtifacts (#303). */
+  turnArtifacts?: readonly DaemonSessionArtifact[];
   onTurnOutputOpen?: (request: TurnOutputOpenRequest) => void;
   onToolResultOpen?: (itemId: string) => void;
   summaryOnly?: boolean;
@@ -1188,6 +1196,7 @@ function areToolLinePropsEqual(
 ): boolean {
   if (prev.approval?.id !== next.approval?.id) return false;
   if (prev.workspaceCwd !== next.workspaceCwd) return false;
+  if (prev.turnArtifacts !== next.turnArtifacts) return false;
   if (prev.onTurnOutputOpen !== next.onTurnOutputOpen) return false;
   if (prev.onToolResultOpen !== next.onToolResultOpen) return false;
   if (prev.summaryOnly !== next.summaryOnly) return false;
@@ -1300,6 +1309,7 @@ export const ToolLine = memo(function ToolLine({
   tool,
   approval,
   workspaceCwd,
+  turnArtifacts,
   onTurnOutputOpen,
   onToolResultOpen,
   summaryOnly = false,
@@ -1772,6 +1782,7 @@ export const ToolLine = memo(function ToolLine({
             display={mcpApp}
             toolId={tool.generatedUiToolCallId}
             visible={detailsVisible}
+            turnArtifacts={turnArtifacts}
           />
         ) : (
           <GeneratedUiFallback display={mcpApp} />
@@ -2066,6 +2077,7 @@ export const ToolGroup = memo(function ToolGroup({
   thoughts,
   pendingApproval,
   workspaceCwd,
+  turnArtifacts,
   onTurnOutputOpen,
   onToolResultOpen,
   isLocateFlashing = false,
@@ -2352,6 +2364,7 @@ export const ToolGroup = memo(function ToolGroup({
                         tool={tool}
                         approval={pendingApproval}
                         workspaceCwd={workspaceCwd}
+                        turnArtifacts={turnArtifacts}
                         onTurnOutputOpen={onTurnOutputOpen}
                         onToolResultOpen={onToolResultOpen}
                         summaryOnly={!singleTool || compactToolLines}
@@ -2386,6 +2399,7 @@ export const ToolGroup = memo(function ToolGroup({
           tool={tool}
           approval={pendingApproval}
           workspaceCwd={workspaceCwd}
+          turnArtifacts={turnArtifacts}
           onTurnOutputOpen={onTurnOutputOpen}
           onToolResultOpen={onToolResultOpen}
           forceExpanded={documentMode}

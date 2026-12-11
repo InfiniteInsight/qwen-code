@@ -20,6 +20,7 @@ import {
 } from '../../mcpAppHostContext';
 import { useI18n } from '../../i18n';
 import { useTheme } from '../../themeContext';
+import type { DaemonSessionArtifact } from '@qwen-code/sdk/daemon';
 import styles from './McpApp.module.css';
 import {
   GeneratedUiSlot,
@@ -287,14 +288,31 @@ export function GeneratedUiFallback({ display }: { display: McpAppDisplay }) {
   );
 }
 
+// #303 pairing rule for the read-only Artifact pointer: the records are the
+// turn's own `getArtifactsByTurn` list, which joins an Artifact to the turn
+// containing the tool call that registered it. Preference reads only the
+// record's own fields, never a title or timestamp guess: the first `html`
+// publication with a url, else the first record with a url. With no such
+// record the branch keeps the #296 note and shows no pointer.
+function turnArtifactPointer(
+  artifacts: readonly DaemonSessionArtifact[] | undefined,
+): DaemonSessionArtifact | undefined {
+  if (!artifacts?.length) return undefined;
+  const published = artifacts.filter((artifact) => Boolean(artifact.url));
+  return published.find((artifact) => artifact.kind === 'html') ?? published[0];
+}
+
 export function McpApp({
   display,
   toolId,
   visible = true,
+  turnArtifacts,
 }: {
   display: McpAppDisplay;
   toolId?: string;
   visible?: boolean;
+  /** Artifacts the daemon paired with this message's turn. */
+  turnArtifacts?: readonly DaemonSessionArtifact[];
 }) {
   const allowed = useMcpAppAdmission(display);
   const retention = useGeneratedUiRetention();
@@ -304,6 +322,7 @@ export function McpApp({
   const readOnly = useContext(McpAppReadOnlyContext);
   const { t } = useI18n();
   if (readOnly) {
+    const artifact = turnArtifactPointer(turnArtifacts);
     return (
       <div className={styles.fallback}>
         {isBundledGeneratedUi(display) ? (
@@ -312,6 +331,18 @@ export function McpApp({
             <div className={styles.fallbackNote}>
               {t('mcpApp.generatedUi.readOnlyNotice')}
             </div>
+            {artifact?.url ? (
+              <a
+                className={styles.fallbackArtifactLink}
+                href={artifact.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t('mcpApp.generatedUi.readOnlyArtifact', {
+                  title: artifact.title,
+                })}
+              </a>
+            ) : null}
           </>
         ) : (
           display.fallbackText

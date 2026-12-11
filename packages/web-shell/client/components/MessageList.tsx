@@ -5904,7 +5904,10 @@ export const MessageList = memo(
 
     const renderVirtualItem = useCallback(
       (index: number) => {
-        const renderDisplayItem = (displayItem: DisplayItem): ReactNode => {
+        const renderDisplayItem = (
+          displayItem: DisplayItem,
+          itemIndex: number,
+        ): ReactNode => {
           if (displayItem.type === 'parallel_agents') {
             return (
               <MessageTimestamp timestamp={displayItem.timestamp}>
@@ -6022,6 +6025,14 @@ export const MessageList = memo(
           const editableUserContent =
             displayItem.message.role === 'user'
               ? displayItem.message.content
+              : undefined;
+          // The turn this row sits in, from the same visibleItems walk
+          // getTurnIdByDisplayIndex performs; its paired Artifacts let a
+          // read-only Generated UI card point at one (#303).
+          const messageTurnId = visibleTurnIdByDisplayIndex[itemIndex];
+          const messageTurnArtifacts =
+            turnArtifacts && messageTurnId
+              ? turnArtifacts.get(messageTurnId)
               : undefined;
           // Only the newest user turn can be edited, and only while the
           // transcript still holds the turn the rewind would target.
@@ -6155,6 +6166,7 @@ export const MessageList = memo(
                   : undefined
               }
               onSourceOpen={onSourceOpen}
+              turnArtifacts={messageTurnArtifacts}
               generateContent={generateContent}
             />
           );
@@ -6172,7 +6184,7 @@ export const MessageList = memo(
         const item = visibleItems[itemIndex];
         if (!item) return null;
 
-        return renderDisplayItem(item);
+        return renderDisplayItem(item, itemIndex);
       },
       [
         hasHeader,
@@ -6204,6 +6216,8 @@ export const MessageList = memo(
         generateContent,
         headerOffset,
         visibleItems,
+        visibleTurnIdByDisplayIndex,
+        turnArtifacts,
         flashTarget,
         finalAssistantTurnIdByAssistantId,
         latestFinalAssistantTurnId,

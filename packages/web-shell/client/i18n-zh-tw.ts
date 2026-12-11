@@ -5331,6 +5331,8 @@ export const ZH_TW: Record<string, MessageValue> = {
     '此會話包含互動檢視；此會話未開啟互動檢視，僅顯示其儲存的標題與摘要。',
   'mcpApp.generatedUi.readOnlyNotice':
     '此會話包含互動檢視；目前唯讀頁面顯示其儲存的標題與摘要。',
+  'mcpApp.generatedUi.readOnlyArtifact': ({ title } = {}) =>
+    `開啟此輪次發布的自包含 Artifact：${title}`,
   'mcpApp.generatedUi.title': '互動檢視',
   'mcpApp.generatedUi.contextTag': ({ title } = {}) => `互動檢視參數：${title}`,
   'mcpApp.generatedUi.loading': '正在載入互動檢視…',

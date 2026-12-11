@@ -15,6 +15,7 @@ import {
 import { useMcpAppMessages } from '../../hooks/useMcpAppMessages';
 import { I18nProvider } from '../../i18n';
 import { ThemeProvider, WebShellThemeId } from '../../themeContext';
+import type { DaemonSessionArtifact } from '@qwen-code/sdk/daemon';
 import type { McpAppDisplay } from './McpApp';
 
 const appBridgeMocks = vi.hoisted(() => ({
@@ -1388,6 +1389,54 @@ describe('built-in Generated UI admission', () => {
     expect(container.textContent).toContain(
       'mcpApp.generatedUi.readOnlyNotice',
     );
+    // No Artifact record was paired with the turn, so no pointer appears.
+    expect(container.querySelector('a')).toBeNull();
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(appBridgeMocks.constructed).toBe(0);
+  });
+
+  // #303 option 2: the read-only page pairs the turn through
+  // getArtifactsByTurn, so a turn that published an Artifact with a url
+  // gets a pointer to that record's own url, preferring the html kind.
+  it('points the read-only disclosure at the turn\u2019s published Artifact', () => {
+    const readOnlyDisplay = {
+      ...display,
+      toolResult: {
+        content: [{ type: 'text', text: 'Bill\nEach pays 154.' }],
+        structuredContent: {
+          schemaVersion: 1,
+          documentId: 'g1_abc',
+          title: 'Bill',
+          summary: 'Each pays 154.',
+        },
+      },
+    };
+    const artifacts = [
+      {
+        id: 'art_file',
+        kind: 'file',
+        url: 'https://host/files/report.ts',
+        title: 'report.ts',
+      },
+      {
+        id: 'art_html',
+        kind: 'html',
+        url: 'https://host/artifacts/bill',
+        title: 'Bill',
+      },
+    ] as unknown as readonly DaemonSessionArtifact[];
+    const { container, rerender } = renderApp(readOnlyDisplay);
+    rerender(
+      <McpAppReadOnlyContext.Provider value={true}>
+        <McpApp display={readOnlyDisplay} turnArtifacts={artifacts} />
+      </McpAppReadOnlyContext.Provider>,
+    );
+    expect(container.textContent).toContain(
+      'mcpApp.generatedUi.readOnlyNotice',
+    );
+    const link = container.querySelector('a');
+    expect(link?.getAttribute('href')).toBe('https://host/artifacts/bill');
+    expect(link?.textContent).toContain('mcpApp.generatedUi.readOnlyArtifact');
     expect(container.querySelector('iframe')).toBeNull();
     expect(appBridgeMocks.constructed).toBe(0);
   });

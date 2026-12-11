@@ -35,6 +35,8 @@ export const MCP_APP_MESSAGES_EN: Record<string, Message> = {
     'This turn has an interactive view; interactive views are off for this session, so only its saved title and summary are shown.',
   'mcpApp.generatedUi.readOnlyNotice':
     'This turn has an interactive view; this read-only page shows its saved title and summary.',
+  'mcpApp.generatedUi.readOnlyArtifact': ({ title } = {}) =>
+    `Open the self-contained Artifact published in this turn: ${title}`,
   'mcpApp.generatedUi.title': 'Interactive view',
   'mcpApp.generatedUi.contextTag': ({ title } = {}) =>
     `Interactive view values: ${title}`,
@@ -94,6 +96,8 @@ export const MCP_APP_MESSAGES_ZH: Record<string, Message> = {
     '此会话包含交互视图；此会话未开启交互视图，仅显示其保存的标题和摘要。',
   'mcpApp.generatedUi.readOnlyNotice':
     '此会话包含交互视图；当前只读页面显示其保存的标题和摘要。',
+  'mcpApp.generatedUi.readOnlyArtifact': ({ title } = {}) =>
+    `打开此轮次发布的自包含 Artifact：${title}`,
   'mcpApp.generatedUi.title': '交互视图',
   'mcpApp.generatedUi.contextTag': ({ title } = {}) => `交互视图参数：${title}`,
   'mcpApp.generatedUi.loading': '正在加载交互视图…',
@@ -148,7 +152,9 @@ export const MCP_APP_MESSAGES_RU: Record<string, Message> = {
   'mcpApp.generatedUi.unavailable':
     'В этом обращении есть интерактивный вид; интерактивные виды для этой сессии выключены, поэтому показана только его сохранённые заголовок и сводка.',
   'mcpApp.generatedUi.readOnlyNotice':
-    'В этом обращении есть интерактивный вид; эта страница только для чтения показывает его сохранённые заголовок и сводку.',
+    'В этом обращении есть интерактивный вид; интерактивные виды для этой сессии выключены, поэтому показана только его сохранённые заголовок и сводка.',
+  'mcpApp.generatedUi.readOnlyArtifact': ({ title } = {}) =>
+    `Открыть самодостаточный Artifact, опубликованный в этом обращении: ${title}`,
   'mcpApp.generatedUi.title': 'Интерактивный вид',
   'mcpApp.generatedUi.contextTag': ({ title } = {}) =>
     `Значения интерактивного вида: ${title}`,
