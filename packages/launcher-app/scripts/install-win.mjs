@@ -21,6 +21,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
 const EXE_NAME = 'Qwen Remote Launcher.exe';
 const INSTALL_BASENAME = 'QwenRemoteLauncher';
+// Windows releases the exe's file locks some time after taskkill /F returns, so
+// the rename below would otherwise hit EACCES on the first attempt (#300).
+const LAUNCHER_STOP_TIMEOUT_MS = 15_000;
+const LAUNCHER_STOP_POLL_MS = 250;
 
 function flag(name, fallback = undefined) {
   const prefix = `--${name}=`;
@@ -140,7 +144,10 @@ function checkInstalled(installDir, expectedCommit) {
         `(installed copy predates #210; fork HEAD is ${expectedCommit}). Run: npm --prefix packages/launcher-app run install:win`,
     };
   }
-  if (expectedCommit !== 'unknown' && !commitsMatch(stamp.commit, expectedCommit)) {
+  if (
+    expectedCommit !== 'unknown' &&
+    !commitsMatch(stamp.commit, expectedCommit)
+  ) {
     return {
       ok: false,
       message:
@@ -167,14 +174,56 @@ function backupSuffix(now = new Date()) {
   ].join('');
 }
 
-function stopRunningLauncher() {
+function sleepSync(ms, wait = Atomics.wait) {
+  wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function isLauncherRunning({ run = execFileSync, exeName = EXE_NAME } = {}) {
+  let out;
   try {
-    execFileSync('taskkill.exe', ['/IM', EXE_NAME, '/F'], {
+    out = run('tasklist.exe', ['/FI', `IMAGENAME eq ${exeName}`, '/NH'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    // No tasklist.exe means no Windows process to wait for.
+    return false;
+  }
+  return String(out).toLowerCase().includes(exeName.toLowerCase());
+}
+
+function waitForLauncherExit({
+  isRunning = isLauncherRunning,
+  sleep = sleepSync,
+  deadlineMs = LAUNCHER_STOP_TIMEOUT_MS,
+  pollMs = LAUNCHER_STOP_POLL_MS,
+  now = Date.now,
+} = {}) {
+  const deadline = now() + deadlineMs;
+  while (isRunning({ now })) {
+    if (now() >= deadline) {
+      throw new Error(
+        `taskkill /F did not clear "${EXE_NAME}" within ${deadlineMs}ms, so ` +
+          `${INSTALL_BASENAME} is still locked and the backup rename would fail ` +
+          `EACCES (#300). Close the launcher and re-run.`,
+      );
+    }
+    sleep(pollMs);
+  }
+}
+
+function stopRunningLauncher({
+  kill = execFileSync,
+  wait = waitForLauncherExit,
+} = {}) {
+  try {
+    kill('taskkill.exe', ['/IM', EXE_NAME, '/F'], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch {
     // Exit code 128 when not running is normal.
   }
+  wait();
 }
 
 function startInstalledLauncher(installDir) {
@@ -196,54 +245,73 @@ function startInstalledLauncher(installDir) {
   );
 }
 
-const checkOnly = process.argv.includes('--check');
-const noProcessControl = process.argv.includes('--no-process-control');
-const expectedCommit = readForkCommit();
-const installDir = resolveInstallDir();
+function main() {
+  const checkOnly = process.argv.includes('--check');
+  const noProcessControl = process.argv.includes('--no-process-control');
+  const expectedCommit = readForkCommit();
+  const installDir = resolveInstallDir();
 
-if (checkOnly) {
-  const verdict = checkInstalled(installDir, expectedCommit);
-  if (!verdict.ok) {
-    console.error(verdict.message);
+  if (checkOnly) {
+    const verdict = checkInstalled(installDir, expectedCommit);
+    if (!verdict.ok) {
+      console.error(verdict.message);
+      process.exit(1);
+    }
+    console.log(verdict.message);
+    process.exit(0);
+  }
+
+  const unpackedDir = path.resolve(
+    flag('unpacked-dir', path.join(root, 'release', 'win-unpacked')),
+  );
+  const unpackedCheck = checkInstalled(unpackedDir, expectedCommit);
+  if (!unpackedCheck.ok) {
+    console.error(
+      `Refusing to install invalid unpacked build from ${unpackedDir}: ${unpackedCheck.message}`,
+    );
     process.exit(1);
   }
-  console.log(verdict.message);
-  process.exit(0);
+
+  if (!noProcessControl) {
+    stopRunningLauncher();
+  }
+
+  fs.mkdirSync(path.dirname(installDir), { recursive: true });
+  if (fs.existsSync(installDir)) {
+    const backup = `${installDir}.bak-${backupSuffix()}`;
+    fs.renameSync(installDir, backup);
+    console.log(`backed up previous install to ${backup}`);
+  }
+
+  fs.cpSync(unpackedDir, installDir, { recursive: true });
+
+  const postCheck = checkInstalled(installDir, expectedCommit);
+  if (!postCheck.ok) {
+    console.error(postCheck.message);
+    process.exit(1);
+  }
+  console.log(postCheck.message);
+
+  if (!noProcessControl && !process.argv.includes('--no-start')) {
+    startInstalledLauncher(installDir);
+    console.log(`started ${EXE_NAME} from ${installDir}`);
+  }
 }
 
-const unpackedDir = path.resolve(
-  flag('unpacked-dir', path.join(root, 'release', 'win-unpacked')),
-);
-const unpackedCheck = checkInstalled(unpackedDir, expectedCommit);
-if (!unpackedCheck.ok) {
-  console.error(
-    `Refusing to install invalid unpacked build from ${unpackedDir}: ${unpackedCheck.message}`,
-  );
-  process.exit(1);
-}
+export {
+  EXE_NAME,
+  LAUNCHER_STOP_TIMEOUT_MS,
+  LAUNCHER_STOP_POLL_MS,
+  isLauncherRunning,
+  waitForLauncherExit,
+  stopRunningLauncher,
+};
 
-if (!noProcessControl) {
-  stopRunningLauncher();
-}
-
-fs.mkdirSync(path.dirname(installDir), { recursive: true });
-let backupDir = null;
-if (fs.existsSync(installDir)) {
-  backupDir = `${installDir}.bak-${backupSuffix()}`;
-  fs.renameSync(installDir, backupDir);
-  console.log(`backed up previous install to ${backupDir}`);
-}
-
-fs.cpSync(unpackedDir, installDir, { recursive: true });
-
-const postCheck = checkInstalled(installDir, expectedCommit);
-if (!postCheck.ok) {
-  console.error(postCheck.message);
-  process.exit(1);
-}
-console.log(postCheck.message);
-
-if (!noProcessControl && !process.argv.includes('--no-start')) {
-  startInstalledLauncher(installDir);
-  console.log(`started ${EXE_NAME} from ${installDir}`);
+// Imported by installWin.test.ts for the #300 stop-wait cases, and run directly
+// by `npm run install:win` / `check:install:win`.
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main();
 }
