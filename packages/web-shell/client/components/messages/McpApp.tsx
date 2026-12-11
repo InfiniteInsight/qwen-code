@@ -302,11 +302,17 @@ export function McpApp({
   const sessionId = useContext(McpAppSessionContext);
   const surfaceVisible = useContext(McpAppVisibilityContext);
   const readOnly = useContext(McpAppReadOnlyContext);
+  const { t } = useI18n();
   if (readOnly) {
     return (
       <div className={styles.fallback}>
         {isBundledGeneratedUi(display) ? (
-          <GeneratedUiSummary display={display} />
+          <>
+            <GeneratedUiSummary display={display} />
+            <div className={styles.fallbackNote}>
+              {t('mcpApp.generatedUi.readOnlyNotice')}
+            </div>
+          </>
         ) : (
           display.fallbackText
         )}
