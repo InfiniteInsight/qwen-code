@@ -5327,7 +5327,10 @@ export const ZH_TW: Record<string, MessageValue> = {
   'mcpApp.generatedUi.openElsewhere': '已在另一處開啟。',
   'mcpApp.generatedUi.reopenNotice':
     '重新開啟將從原始內容開始，此前互動不會恢復。請先檢查原會話：已傳送的分析不會撤銷，也不會自動重發。',
-  'mcpApp.generatedUi.unavailable': '此會話未開啟互動檢視，僅顯示摘要。',
+  'mcpApp.generatedUi.unavailable':
+    '此會話包含互動檢視；此會話未開啟互動檢視，僅顯示其儲存的標題與摘要。',
+  'mcpApp.generatedUi.readOnlyNotice':
+    '此會話包含互動檢視；目前唯讀頁面顯示其儲存的標題與摘要。',
   'mcpApp.generatedUi.title': '互動檢視',
   'mcpApp.generatedUi.contextTag': ({ title } = {}) => `互動檢視參數：${title}`,
   'mcpApp.generatedUi.loading': '正在載入互動檢視…',

@@ -8,6 +8,7 @@ import {
   type McpAppGeneratedUi,
   McpAppMessagesContext,
   McpAppModelContextContext,
+  McpAppReadOnlyContext,
   McpAppSessionContext,
   McpAppToolsContext,
 } from '../../mcpAppHostContext';
@@ -1359,6 +1360,36 @@ describe('built-in Generated UI admission', () => {
     expect(container.textContent).toContain('Each pays 154.');
     expect(container.textContent).not.toContain('schemaVersion');
     expect(container.textContent).toContain('mcpApp.generatedUi.unavailable');
+  });
+
+  // #296 option 3: a read-only rendering must say the text is a fallback for a
+  // view the turn actually contains, not present the summary as the whole turn.
+  it('discloses the interactive view behind the read-only title and summary', () => {
+    const readOnlyDisplay = {
+      ...display,
+      toolResult: {
+        content: [{ type: 'text', text: 'Bill\nEach pays 154.' }],
+        structuredContent: {
+          schemaVersion: 1,
+          documentId: 'g1_abc',
+          title: 'Bill',
+          summary: 'Each pays 154.',
+        },
+      },
+    };
+    const { container, rerender } = renderApp(readOnlyDisplay);
+    rerender(
+      <McpAppReadOnlyContext.Provider value={true}>
+        <McpApp display={readOnlyDisplay} />
+      </McpAppReadOnlyContext.Provider>,
+    );
+    expect(container.textContent).toContain('Bill');
+    expect(container.textContent).toContain('Each pays 154.');
+    expect(container.textContent).toContain(
+      'mcpApp.generatedUi.readOnlyNotice',
+    );
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(appBridgeMocks.constructed).toBe(0);
   });
 
   it('lets the built-in card grow past the generic App height cap', async () => {

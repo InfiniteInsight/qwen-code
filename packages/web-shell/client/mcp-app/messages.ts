@@ -32,7 +32,9 @@ export const MCP_APP_MESSAGES_EN: Record<string, Message> = {
   'mcpApp.generatedUi.effect.refused': 'Not copied or downloaded.',
   'mcpApp.generatedUi.effect.copy': 'Copy',
   'mcpApp.generatedUi.unavailable':
-    'Interactive views are off for this session, so only the summary is shown.',
+    'This turn has an interactive view; interactive views are off for this session, so only its saved title and summary are shown.',
+  'mcpApp.generatedUi.readOnlyNotice':
+    'This turn has an interactive view; this read-only page shows its saved title and summary.',
   'mcpApp.generatedUi.title': 'Interactive view',
   'mcpApp.generatedUi.contextTag': ({ title } = {}) =>
     `Interactive view values: ${title}`,
@@ -88,7 +90,10 @@ export const MCP_APP_MESSAGES_ZH: Record<string, Message> = {
     `已开始下载：${name}`,
   'mcpApp.generatedUi.effect.refused': '未复制或下载。',
   'mcpApp.generatedUi.effect.copy': '复制',
-  'mcpApp.generatedUi.unavailable': '此会话未开启交互视图，仅显示摘要。',
+  'mcpApp.generatedUi.unavailable':
+    '此会话包含交互视图；此会话未开启交互视图，仅显示其保存的标题和摘要。',
+  'mcpApp.generatedUi.readOnlyNotice':
+    '此会话包含交互视图；当前只读页面显示其保存的标题和摘要。',
   'mcpApp.generatedUi.title': '交互视图',
   'mcpApp.generatedUi.contextTag': ({ title } = {}) => `交互视图参数：${title}`,
   'mcpApp.generatedUi.loading': '正在加载交互视图…',
@@ -141,7 +146,9 @@ export const MCP_APP_MESSAGES_RU: Record<string, Message> = {
   'mcpApp.generatedUi.effect.refused': 'Не скопировано и не загружено.',
   'mcpApp.generatedUi.effect.copy': 'Копировать',
   'mcpApp.generatedUi.unavailable':
-    'Интерактивные виды для этой сессии выключены, поэтому показана только сводка.',
+    'В этом обращении есть интерактивный вид; интерактивные виды для этой сессии выключены, поэтому показана только его сохранённые заголовок и сводка.',
+  'mcpApp.generatedUi.readOnlyNotice':
+    'В этом обращении есть интерактивный вид; эта страница только для чтения показывает его сохранённые заголовок и сводку.',
   'mcpApp.generatedUi.title': 'Интерактивный вид',
   'mcpApp.generatedUi.contextTag': ({ title } = {}) =>
     `Значения интерактивного вида: ${title}`,
