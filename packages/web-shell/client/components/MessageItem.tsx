@@ -51,6 +51,7 @@ import type {
 import { isTurnCallsPrompt, useOpenTurnCalls } from '../turnCallsContext';
 import { HookStatistics } from './messages/HookStatistics';
 import type { HookStatisticsTurn } from './messages/hook-statistics-context';
+import type { DaemonSessionArtifact } from '@qwen-code/sdk/daemon';
 
 interface MessageItemProps {
   hookTurn?: HookStatisticsTurn;
@@ -71,6 +72,12 @@ interface MessageItemProps {
   onToolResultOpen?: (itemId: string) => void;
   onInsightReportOpen?: (path: string) => void;
   workspaceCwd?: string;
+  /**
+   * Artifacts the daemon paired with this message's turn; forwarded to the
+   * tool group's read-only Generated UI cards for their Artifact pointer
+   * (#303).
+   */
+  turnArtifacts?: readonly DaemonSessionArtifact[];
   showRetryHint?: boolean;
   onRetryClick?: () => void;
   sendFailed?: boolean;
@@ -124,6 +131,7 @@ export const MessageItem = memo(function MessageItem({
   onToolResultOpen,
   onInsightReportOpen,
   workspaceCwd,
+  turnArtifacts,
   showRetryHint = false,
   onRetryClick,
   sendFailed = false,
@@ -304,6 +312,7 @@ export const MessageItem = memo(function MessageItem({
             compactSummary={compactMode && isSummaryRunId(message.id)}
             pendingApproval={pendingApproval}
             workspaceCwd={workspaceCwd}
+            turnArtifacts={turnArtifacts}
             isLocateFlashing={isLocateFlashing}
             generateContent={generateContent}
           />
@@ -518,6 +527,7 @@ function areMessageItemPropsEqual(
   if (prev.onTurnOutputOpen !== next.onTurnOutputOpen) return false;
   if (prev.onToolResultOpen !== next.onToolResultOpen) return false;
   if (prev.workspaceCwd !== next.workspaceCwd) return false;
+  if (prev.turnArtifacts !== next.turnArtifacts) return false;
   if (prev.showRetryHint !== next.showRetryHint) return false;
   if (prev.onRetryClick !== next.onRetryClick) return false;
   if (prev.sendFailed !== next.sendFailed) return false;
