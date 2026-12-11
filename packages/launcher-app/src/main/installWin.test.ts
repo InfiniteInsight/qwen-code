@@ -115,3 +115,116 @@ describe('scripts/install-win.mjs (#210)', () => {
     expect(driftedMsg).toContain('fork HEAD is def9876543');
   });
 });
+
+const scriptUrl = new URL('../../scripts/install-win.mjs', import.meta.url)
+  .href;
+
+type InstallWinModule = {
+  EXE_NAME: string;
+  LAUNCHER_STOP_TIMEOUT_MS: number;
+  LAUNCHER_STOP_POLL_MS: number;
+  isLauncherRunning: (opts?: {
+    run?: (...args: unknown[]) => string;
+    exeName?: string;
+  }) => boolean;
+  waitForLauncherExit: (opts?: {
+    isRunning?: (o: { now: () => number }) => boolean;
+    sleep?: (ms: number) => void;
+    deadlineMs?: number;
+    pollMs?: number;
+    now?: () => number;
+  }) => void;
+  stopRunningLauncher: (opts?: {
+    kill?: (...args: unknown[]) => unknown;
+    wait?: () => void;
+  }) => void;
+};
+
+// Non-literal specifier: tsc does not resolve it, so the untyped .mjs stays out
+// of `npm run typecheck` (tsconfig includes only src/).
+async function loadInstallWin(): Promise<InstallWinModule> {
+  return (await import(scriptUrl)) as InstallWinModule;
+}
+
+describe('scripts/install-win.mjs stop wait (#300)', () => {
+  it('returns only once tasklist stops reporting the exe', async () => {
+    const m = await loadInstallWin();
+    let polls = 0;
+    const sleeps: number[] = [];
+    m.waitForLauncherExit({
+      isRunning: () => {
+        polls += 1;
+        return polls <= 2;
+      },
+      sleep: (ms) => {
+        sleeps.push(ms);
+      },
+      now: () => 0,
+      deadlineMs: 10_000,
+      pollMs: 250,
+    });
+    expect(polls).toBe(3);
+    expect(sleeps).toEqual([250, 250]);
+  });
+
+  it('names the locked exe and EACCES when taskkill never clears it', async () => {
+    const m = await loadInstallWin();
+    let elapsed = 0;
+    let message = '';
+    try {
+      m.waitForLauncherExit({
+        isRunning: () => true,
+        sleep: () => {
+          elapsed += 250;
+        },
+        now: () => elapsed,
+        deadlineMs: 1_000,
+        pollMs: 250,
+      });
+    } catch (err) {
+      message = String((err as Error).message);
+    }
+    expect(message).toContain('Qwen Remote Launcher.exe');
+    expect(message).toContain('within 1000ms');
+    expect(message).toContain('EACCES');
+    expect(elapsed).toBe(1000);
+  });
+
+  it('kills then waits exactly once, even when taskkill exits 128', async () => {
+    const m = await loadInstallWin();
+    const killArgs: unknown[][] = [];
+    let waits = 0;
+    m.stopRunningLauncher({
+      kill: (cmd, args) => {
+        killArgs.push([cmd, ...(args as string[])]);
+        throw Object.assign(new Error('not found'), { status: 128 });
+      },
+      wait: () => {
+        waits += 1;
+      },
+    });
+    expect(killArgs).toEqual([
+      ['taskkill.exe', '/IM', 'Qwen Remote Launcher.exe', '/F'],
+    ]);
+    expect(waits).toBe(1);
+  });
+
+  it('reads tasklist case-insensitively and treats a missing tool as stopped', async () => {
+    const m = await loadInstallWin();
+    expect(
+      m.isLauncherRunning({
+        run: () => '"Qwen Remote Launcher.exe","1234","Console"',
+      }),
+    ).toBe(true);
+    expect(
+      m.isLauncherRunning({ run: () => 'INFO: No Tasks are running.' }),
+    ).toBe(false);
+    expect(
+      m.isLauncherRunning({
+        run: () => {
+          throw new Error('spawn tasklist.exe ENOENT');
+        },
+      }),
+    ).toBe(false);
+  });
+});
