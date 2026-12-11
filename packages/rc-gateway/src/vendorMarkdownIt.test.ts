@@ -41,9 +41,17 @@ describe('vendored markdown-it', () => {
     expect(Object.keys(mod).sort()).toEqual(['MarkdownIt']);
   });
 
-  it('starts with a provenance comment naming the pinned version', () => {
+  it('starts with a provenance comment naming the pinned version', async () => {
+    // Read the version from the generator's own resolver rather than a literal,
+    // so a lockfile bump cannot leave this assertion stale (#295).
+    const { markdownItVersion } = (await import(scriptUrl)) as {
+      markdownItVersion: () => string;
+    };
+    const pinned = markdownItVersion().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const firstLine = readFileSync(vendored, 'utf8').split('\n')[0];
-    expect(firstLine).toMatch(/^\/\*.*markdown-it 15\.0\.0.*\*\/$/);
+    expect(firstLine).toMatch(
+      new RegExp(`^\\/\\*.*markdown-it ${pinned}.*\\*\\/$`),
+    );
   });
 
   it('ships a license file', () => {

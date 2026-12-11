@@ -26,7 +26,8 @@ import { build } from 'esbuild';
 const pkgDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outFile = join(pkgDir, 'public', 'vendor', 'markdown-it.js');
 
-function markdownItVersion() {
+/** The installed markdown-it version the banner stamps (also read by the test). */
+export function markdownItVersion() {
   const require = createRequire(join(pkgDir, 'package.json'));
   const manifest = require.resolve('markdown-it/package.json');
   return JSON.parse(readFileSync(manifest, 'utf8')).version;
