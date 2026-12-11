@@ -48,6 +48,7 @@ import {
   type Http2SecureServer,
   type Http2ServerRequest,
   type Http2ServerResponse,
+  type ServerHttp2Session,
 } from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import type { SecureContext } from 'node:tls';
@@ -218,6 +219,23 @@ export function createHttp2Front(
   let front: Http2SecureServer | undefined;
   let loopback: Http2SecureServer | undefined;
 
+  // #302: unlike `http.Server`, `Http2SecureServer` exposes no
+  // `closeAllConnections()`, so its live sessions are tracked here and
+  // destroyed on `close()`. Otherwise `server.close()` waits on an
+  // `/rc/events` stream that never ends by itself, and the gateway's SIGTERM
+  // drain never reaches its own `process.exit`, costing the unit a 90 s wait
+  // and a SIGKILL (`Result=timeout`).
+  // `ServerHttp2Session` is used unparameterized to match the unparameterized
+  // `Http2SecureServer` the two binds are declared as (every type parameter
+  // defaults).
+  const frontSessions = new Set<ServerHttp2Session>();
+  const trackSessions = (srv: Http2SecureServer): void => {
+    srv.on('session', (session) => {
+      frontSessions.add(session);
+      session.on('close', () => frontSessions.delete(session));
+    });
+  };
+
   const handler = (req: Http2ServerRequest, res: Http2ServerResponse): void => {
     const innerAddress = inner?.address();
     if (typeof innerAddress !== 'object' || innerAddress === null) {
@@ -281,6 +299,7 @@ export function createHttp2Front(
           allowHTTP1: true,
         };
         front = createSecureServer(secureOptions, handler);
+        trackSessions(front);
 
         // The extra bind is a convenience socket, so a collision on it must not
         // take the public one down. `startPrimary` is idempotent because a
@@ -304,6 +323,7 @@ export function createHttp2Front(
 
         // Bound first, so onListening only ever fires once both are settled.
         loopback = createSecureServer(secureOptions, handler);
+        trackSessions(loopback);
         loopback.once('error', (err: Error) => {
           loopback = undefined;
           // eslint-disable-next-line no-console
@@ -317,10 +337,22 @@ export function createHttp2Front(
       });
     },
     async close() {
+      // #302: `server.close()` stops accepting new connections but its callback
+      // waits for every live socket to end, and an SSE `/rc/events` stream never
+      // ends on its own. Under `KillMode=mixed` that unbounded await is what
+      // made a stop run the full `TimeoutStopSec` and take `Result=timeout`.
+      // Destroying the tracked sessions and forcing the inner sockets closed
+      // lets each close callback fire, so the shutdown handler reaches its own
+      // `process.exit`.
+      for (const session of frontSessions) session.destroy();
+      frontSessions.clear();
       const open: Array<Promise<void>> = [];
       if (front) open.push(new Promise((r) => front!.close(() => r())));
       if (loopback) open.push(new Promise((r) => loopback!.close(() => r())));
-      if (inner) open.push(new Promise((r) => inner!.close(() => r())));
+      if (inner) {
+        inner.closeAllConnections();
+        open.push(new Promise((r) => inner!.close(() => r())));
+      }
       await Promise.all(open);
     },
     address() {

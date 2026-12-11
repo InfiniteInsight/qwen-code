@@ -2029,12 +2029,17 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
             once: (ev: 'error', fn: (err: Error) => void) => void;
             removeListener: (ev: 'error', fn: (err: Error) => void) => void;
             close: (cb: () => void) => void;
+            closeAllConnections: () => void;
           };
         }
       ).listen(port, bind.host, () => {
         srv.removeListener('error', onError);
-        closeGatewayListener = () =>
-          new Promise<void>((r) => srv.close(() => r()));
+        // #302: `closeAllConnections()` first, so a live SSE stream cannot keep
+        // the `close()` callback (and so the whole SIGTERM drain) pending.
+        closeGatewayListener = () => {
+          srv.closeAllConnections();
+          return new Promise<void>((r) => srv.close(() => r()));
+        };
         resolve();
       });
       const onError = (err: Error): void => {
@@ -2408,12 +2413,23 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
       }
     }
 
-    const shutdown = async () => {
-      await cleanupServeResources();
-      await handle.stop();
-      // #294: an end recorded just before the signal is on disk before exit.
-      await endedSessions.flush();
-      process.exit(0);
+    // #302: a second SIGTERM (systemd's escalation, or an impatient operator)
+    // must not start a second concurrent drain racing the first one's exit.
+    let shutdownRequested = false;
+    const shutdown = (): void => {
+      if (shutdownRequested) return;
+      shutdownRequested = true;
+      void drainWithinBudget({
+        drain: async () => {
+          await cleanupServeResources();
+          await handle.stop();
+          // #294: an end recorded just before the signal is on disk before exit.
+          await endedSessions.flush();
+        },
+        exit: (code) => process.exit(code),
+        // eslint-disable-next-line no-console
+        log: (line) => console.warn(line),
+      });
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
@@ -2424,6 +2440,69 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     await cleanupServeResources();
     throw err;
   }
+}
+
+/**
+ * `#302`: the default SIGTERM drain budget. It must stay well under the unit's
+ * `TimeoutStopUSec` (90 s), because systemd's `KillMode=mixed` gives the main
+ * process exactly that long to exit before SIGKILLing the whole cgroup and
+ * recording `Result=timeout` (an operator-visible crash).
+ *
+ * 30 s is chosen against the drain's own worst case, not arbitrarily: the
+ * daemon pool's per-entry stop is bounded at `stopGraceMs` (3 s) + 1 s, and the
+ * in-flight spawns it waits on afterward at `probeTimeoutMs` (5 s), so the
+ * pieces sum to roughly 13 s before `endedSessions.flush()`. The margin belongs
+ * to #294: an end recorded just before the signal must still reach disk.
+ */
+export const SHUTDOWN_DRAIN_BUDGET_MS = 30_000;
+
+/**
+ * Run `drain()` under a deadline and `exit(0)` on whichever comes first
+ * (`#302`).
+ *
+ * Every await in the real drain is individually bounded except the listener
+ * close, which historically waited on live SSE sockets forever. The deadline is
+ * the backstop: a stop must be self-initiated and bounded rather than relying
+ * on systemd's escalation to reach `status=9`.
+ *
+ * A rejecting drain also exits 0. A teardown error is worth a log line, but it
+ * must not convert an operator's `systemctl stop` into a `failed` unit, which
+ * is the same operator-visible crash this issue is about.
+ *
+ * `exit` and `budgetMs` are injected so a test can observe which path won
+ * without killing the test runner.
+ */
+export async function drainWithinBudget(opts: {
+  drain: () => Promise<void>;
+  budgetMs?: number;
+  exit: (code: number) => void;
+  log?: (line: string) => void;
+}): Promise<void> {
+  const budgetMs = opts.budgetMs ?? SHUTDOWN_DRAIN_BUDGET_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), budgetMs);
+    timer.unref?.();
+  });
+  const outcome = await Promise.race([
+    opts.drain().then(
+      () => 'drained' as const,
+      () => 'failed' as const,
+    ),
+    deadline,
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+  if (outcome === 'timeout') {
+    opts.log?.(
+      `shutdown: drain exceeded ${budgetMs}ms, exiting anyway (a lingering connection must not cost the unit a SIGKILL)`,
+    );
+  } else if (outcome === 'failed') {
+    opts.log?.(
+      'shutdown: drain reported an error, exiting anyway (a teardown failure must not mark the unit failed)',
+    );
+  }
+  opts.exit(0);
 }
 
 /** Read all of stdin as UTF-8 (used by `routing test` when no positional). */

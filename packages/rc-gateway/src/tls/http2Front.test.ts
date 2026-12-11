@@ -101,6 +101,17 @@ function buildInner(): Inner {
     done.unref?.();
   });
 
+  // #302: a stream that never ends. `server.close()` will not invoke its
+  // callback while this socket is open, so this is the exact shape that made a
+  // stop burn the unit's full `TimeoutStopSec` and take `Result=timeout`.
+  // The one write is what puts the response head on the wire: `flushHeaders()`
+  // is a no-op on an `Http2ServerResponse`, so without it the client's
+  // 'response' event would never fire.
+  app.get('/never', (_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write(': open\n\n');
+  });
+
   // Slow enough that serial delivery would be obvious next to parallel.
   app.get('/slow', (_req, res) => {
     const t = setTimeout(() => res.status(200).json({ done: true }), 150);
@@ -315,6 +326,44 @@ describe('createHttp2Front', () => {
     } finally {
       session.close();
     }
+  });
+
+  it('close() drops a live event stream instead of waiting for it (#302)', async () => {
+    const port = await bootFront();
+    const session = await openSession(port);
+    const stream = session.request({
+      [H2.HTTP2_HEADER_METHOD]: 'GET',
+      [H2.HTTP2_HEADER_PATH]: '/never',
+    });
+    // Fails loudly if the stream never starts, rather than letting the close()
+    // below be measured against a request that never reached the front.
+    await new Promise<void>((resolve, reject) => {
+      stream.once('response', () => resolve());
+      stream.once('error', reject);
+    });
+    // A stream that never calls `res.end()`. The only way this settles is if
+    // the server tears the session down, so it is the direct proof that
+    // `close()` did not wait for the response to finish.
+    const settled = new Promise<string>((resolve) => {
+      stream.on('close', () => resolve('close'));
+      stream.on('end', () => resolve('end'));
+      stream.on('error', (err) => resolve(`error:${err.code}`));
+    });
+
+    const started = Date.now();
+    await front!.close();
+    front = undefined; // afterEach must not close a second time
+    const elapsed = Date.now() - started;
+
+    // Before #302 this await never resolved: `front.close(cb)` waited on the
+    // open stream, so the shutdown handler never reached `process.exit(0)` and
+    // systemd escalated to SIGKILL at 90 s.
+    expect(elapsed).toBeLessThan(2000);
+    const outcome = await Promise.race([
+      settled,
+      new Promise<string>((r) => setTimeout(() => r('pending'), 2000).unref()),
+    ]);
+    expect(outcome).not.toBe('pending');
   });
 
   it('multiplexes concurrent streams onto the one connection', async () => {
