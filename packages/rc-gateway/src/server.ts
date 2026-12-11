@@ -652,6 +652,12 @@ export interface GatewayDeps {
      * timer; an end report that leaves a tab crashed runs one at once.
      */
     autoReopen?: boolean;
+    /**
+     * Overrides the accepted-reopen ceiling (routes/hostTabs.ts
+     * `REOPEN_BUDGET_MAX` / `REOPEN_BUDGET_WINDOW_MS`); unset, the defaults
+     * apply.
+     */
+    reopenBudget?: { max?: number; windowMs?: number };
   };
   /** Workflow orchestration (add-workflow-orchestration). Routes mount only when set. */
   workflows?: {
@@ -1010,6 +1016,9 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
         folderExists: deps.hostTabs.folderExists,
         autoReopen: deps.hostTabs.autoReopen === true,
         endedSessions,
+        ...(deps.hostTabs.reopenBudget
+          ? { reopenBudget: deps.hostTabs.reopenBudget }
+          : {}),
       })
     : undefined;
   if (deps.hostAttach) {

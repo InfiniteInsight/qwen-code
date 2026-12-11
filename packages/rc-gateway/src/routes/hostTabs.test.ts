@@ -87,6 +87,8 @@ interface BootOpts {
   autoReopen?: boolean;
   /** The sessions ended on purpose (#294). */
   endedSessions?: EndedSessions;
+  /** Overrides the accepted-reopen ceiling (#301). */
+  reopenBudget?: { max?: number; windowMs?: number };
   /** Also issue write, reader and share tokens (each is a real argon2id hash). */
   scoped?: boolean;
 }
@@ -154,6 +156,7 @@ async function boot(opts: BootOpts = {}) {
               ? {}
               : { folderExists: opts.folderExists ?? (async () => true) }),
             autoReopen: opts.autoReopen === true,
+            ...(opts.reopenBudget ? { reopenBudget: opts.reopenBudget } : {}),
           },
         }),
   });
@@ -696,6 +699,144 @@ describe('POST /rc/host/tabs/:tabId/reopen', () => {
       token: g.owner,
     });
     expect([res.status, res.body.code]).toEqual([409, 'folder_gone']);
+  });
+
+  /** Distinct valid session ids, for a test that needs N tabs. */
+  const SESSIONS = Array.from(
+    { length: 12 },
+    (_, i) =>
+      `f9a5ddef-edc9-472e-8c52-ea6da2609e${i.toString(16).padStart(2, '0')}`,
+  );
+
+  /** N closed tabs on N sessions, each on its own pid, for a burst. */
+  const closedTabs = async (
+    g: Awaited<ReturnType<typeof boot>>,
+    n: number,
+    startPid = 60,
+  ) => {
+    const out = [];
+    for (let i = 0; i < n; i += 1) {
+      const pid = startPid + i;
+      g.probe.fd0.set(pid, `/dev/pts/${pid}`);
+      const t = await g.registry.start({
+        sessionId: SESSIONS[i],
+        cwd: `/srv/w`,
+        pid,
+      });
+      await send(g.url, `/rc/host/tabs/${t.tabId}/end`, {
+        body: { exitCode: 129 },
+      });
+      out.push(t);
+    }
+    return out;
+  };
+
+  it('an actor past the reopen budget is refused 429 and spawns no further daemon (#301)', async () => {
+    const asked: string[] = [];
+    const g = await boot({
+      reopenBudget: { max: 3, windowMs: 60_000 },
+      endpointFor: async (sid, cwd) => {
+        asked.push(sid);
+        return ENDPOINT(cwd);
+      },
+    });
+    await g.poll();
+    const tabs = await closedTabs(g, 5);
+    for (const t of tabs.slice(0, 3)) {
+      expect(
+        (
+          await send(g.url, `/rc/host/tabs/${t.tabId}/reopen`, {
+            token: g.owner,
+          })
+        ).status,
+      ).toBe(202);
+    }
+    for (const t of tabs.slice(3)) {
+      const res = await send(g.url, `/rc/host/tabs/${t.tabId}/reopen`, {
+        token: g.owner,
+      });
+      expect([res.status, res.body.code]).toEqual([
+        429,
+        'reopen_burst_limited',
+      ]);
+      expect(typeof res.body.retryAfterMs).toBe('number');
+      expect(res.body.limit).toBe(3);
+    }
+    // The ceiling is checked before the daemon is resolved, so the burst cost
+    // three spawns, not five.
+    expect(asked).toHaveLength(3);
+    expect(await g.requests.readAll()).toHaveLength(3);
+    const rows = await auditRows(g.auditPath, 'host_tab_reopened', 2);
+    const refused = rows.filter(
+      (r) => r.detail?.code === 'reopen_burst_limited',
+    );
+    expect(refused).toHaveLength(2);
+    expect(
+      refused.every((r) => r.outcome === 'failed' && r.detail?.auto === false),
+    ).toBe(true);
+  });
+
+  it('a refused reopen costs no budget (#301)', async () => {
+    const g = await boot({ reopenBudget: { max: 2, windowMs: 60_000 } });
+    await g.poll();
+    g.probe.fd0.set(70, '/dev/pts/70');
+    const live = await g.registry.start({
+      sessionId: S1,
+      cwd: '/srv/w',
+      pid: 70,
+    });
+    const tabs = await closedTabs(g, 2, 71);
+    for (let i = 0; i < 4; i += 1) {
+      const res = await send(g.url, `/rc/host/tabs/${live.tabId}/reopen`, {
+        token: g.owner,
+      });
+      expect([res.status, res.body.code]).toEqual([409, 'tab_live']);
+    }
+    for (const t of tabs) {
+      expect(
+        (
+          await send(g.url, `/rc/host/tabs/${t.tabId}/reopen`, {
+            token: g.owner,
+          })
+        ).status,
+      ).toBe(202);
+    }
+    expect(
+      (
+        await send(g.url, `/rc/host/tabs/${tabs[0].tabId}/reopen`, {
+          token: g.owner,
+        })
+      ).body.code,
+    ).toBe('reopen_burst_limited');
+  });
+
+  it('the reopen budget window slides, so the next reopen lands (#301)', async () => {
+    const g = await boot({ reopenBudget: { max: 1, windowMs: 60_000 } });
+    await g.poll();
+    const tabs = await closedTabs(g, 2, 80);
+    expect(
+      (
+        await send(g.url, `/rc/host/tabs/${tabs[0].tabId}/reopen`, {
+          token: g.owner,
+        })
+      ).status,
+    ).toBe(202);
+    expect(
+      (
+        await send(g.url, `/rc/host/tabs/${tabs[1].tabId}/reopen`, {
+          token: g.owner,
+        })
+      ).body.code,
+    ).toBe('reopen_burst_limited');
+    g.tick(60_000);
+    await g.poll();
+    expect(
+      (
+        await send(g.url, `/rc/host/tabs/${tabs[1].tabId}/reopen`, {
+          token: g.owner,
+        })
+      ).status,
+    ).toBe(202);
   });
 
   it('answers alreadyMirrored and queues nothing when a terminal already shows the conversation', async () => {

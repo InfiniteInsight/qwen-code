@@ -249,6 +249,11 @@ export interface HostTabRoutesDeps {
   endedSessions?: { has(sessionId: string): boolean };
   /** Clock for the automatic reopen's window; defaults to the registry's. */
   now?: () => number;
+  /**
+   * Overrides {@link REOPEN_BUDGET_MAX} / {@link REOPEN_BUDGET_WINDOW_MS} for
+   * the accepted-reopen ceiling; unset, both defaults apply.
+   */
+  reopenBudget?: { max?: number; windowMs?: number };
 }
 
 /** How often the automatic reopen looks, when it is on. */
@@ -263,6 +268,21 @@ export const HOST_TAB_SWEEP_MS = 5_000;
  * found gone by the gateway's first read after it starts.
  */
 export const AUTO_REOPEN_WINDOW_MS = 10 * 60_000;
+
+/**
+ * How many reopens one actor may have accepted inside {@link
+ * REOPEN_BUDGET_WINDOW_MS}. The automatic reopen is already bounded by
+ * {@link AUTO_REOPEN_WINDOW_MS} and one try per record per run; the manual
+ * route carries no age bound at all (#256: an ended-on-purpose tab stays the
+ * owner's to bring back), so a launcher that comes back and reopens every
+ * listed record, or a client retrying in a loop, reaches this ceiling instead
+ * of the daemon pool. Only an accepted reopen spends budget: every refusal
+ * leaves the window untouched.
+ */
+export const REOPEN_BUDGET_MAX = 10;
+
+/** The window {@link REOPEN_BUDGET_MAX} accepted reopens are counted over. */
+export const REOPEN_BUDGET_WINDOW_MS = 60_000;
 
 /** Reasons the automatic reopen never acts on: the user's own acts. */
 const NEVER_AUTO: ReadonlySet<string> = new Set([
@@ -421,6 +441,27 @@ export function createHostTabRoutes(deps: HostTabRoutesDeps): HostTabRoutes {
 
   const notFound = { error: 'Tab not found', code: 'tab_not_found' };
   const inFlightReopens = new Set<string>();
+  const budgetMax = deps.reopenBudget?.max ?? REOPEN_BUDGET_MAX;
+  const budgetWindowMs = deps.reopenBudget?.windowMs ?? REOPEN_BUDGET_WINDOW_MS;
+  /** Accepted reopen moments per actor, oldest first; a refusal never enters. */
+  const reopenAccepted = new Map<string, number[]>();
+  const clock = () => (deps.now ?? registry.now)();
+
+  /**
+   * How long until this actor may accept another reopen, or undefined when the
+   * window still has room. Prunes the window's stale marks; records nothing, so
+   * a refusal costs no budget.
+   */
+  const reopenRetryAfterMs = (actor: string, at: number) => {
+    const marks = (reopenAccepted.get(actor) ?? []).filter(
+      (t) => at - t < budgetWindowMs,
+    );
+    if (marks.length) reopenAccepted.set(actor, marks);
+    else reopenAccepted.delete(actor);
+    return marks.length >= budgetMax
+      ? marks[0] + budgetWindowMs - at
+      : undefined;
+  };
 
   const reopenTab = async (
     tabId: string,
@@ -536,6 +577,25 @@ export function createHostTabRoutes(deps: HostTabRoutesDeps): HostTabRoutes {
           sid,
         );
       }
+      // The ceiling is checked before the daemon is resolved, so a burst costs
+      // no pooled daemon spawn.
+      const retryAfterMs = reopenRetryAfterMs(
+        opts.actorTokenId ?? 'auto',
+        clock(),
+      );
+      if (retryAfterMs !== undefined) {
+        return refuse(
+          429,
+          {
+            error: `This client has already had ${budgetMax} tabs reopened in the last ${Math.round(budgetWindowMs / 1000)}s`,
+            code: 'reopen_burst_limited',
+            retryAfterMs,
+            limit: budgetMax,
+            windowMs: budgetWindowMs,
+          },
+          sid,
+        );
+      }
       const found = await deps.endpointFor(sid, tab.cwd);
       if (!found.ok) {
         return refuse(
@@ -588,6 +648,12 @@ export function createHostTabRoutes(deps: HostTabRoutesDeps): HostTabRoutes {
         linuxArgv: command.linuxArgv,
         title: command.title,
       });
+      // Only an accepted reopen spends budget, so a refused attempt (a live
+      // tab, a gone folder, an absent launcher) never eats the next one.
+      const actor = opts.actorTokenId ?? 'auto';
+      const marks = reopenAccepted.get(actor) ?? [];
+      marks.push(clock());
+      reopenAccepted.set(actor, marks);
       void audit?.record({
         action: 'host_tab_reopened',
         ...(opts.actorTokenId ? { actorTokenId: opts.actorTokenId } : {}),
@@ -693,6 +759,7 @@ export function createHostTabRoutes(deps: HostTabRoutesDeps): HostTabRoutes {
         if (
           out.status === 502 ||
           out.status === 503 ||
+          out.status === 429 ||
           'alreadyMirrored' in out.body ||
           out.body.code === 'reopen_in_progress' ||
           out.body.code === 'launcher_unavailable'
