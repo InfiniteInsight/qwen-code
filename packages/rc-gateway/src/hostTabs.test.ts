@@ -331,6 +331,7 @@ describe('HostTabRegistry', () => {
   let clock: number;
   let ids: number;
   let probe: ReturnType<typeof tableProbe>;
+  let logs: string[];
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'rc-tabs-'));
@@ -339,6 +340,7 @@ describe('HostTabRegistry', () => {
     clock = 1_000_000;
     ids = 0;
     probe = tableProbe();
+    logs = [];
   });
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
@@ -351,6 +353,9 @@ describe('HostTabRegistry', () => {
       probe,
       ghostGraceMs: GRACE,
       endsDir: ends,
+      log: (line) => {
+        logs.push(line);
+      },
     });
   const stateOf = async (reg: HostTabRegistry, id: string) =>
     (await reg.view(id))?.state;
@@ -460,6 +465,38 @@ describe('HostTabRegistry', () => {
     probe.boot = 'boot-2';
     clock += 1;
     expect(await stateOf(second, live.tabId)).toBe('ghost');
+  });
+
+  it('one boot change marks every record lost in a single pass and says so once with a count (#301)', async () => {
+    for (const pid of [11, 12, 13]) {
+      probe.procs.set(pid, { start: `${pid}`, fd0: `/dev/pts/${pid}` });
+    }
+    const reg = await open();
+    const started = [];
+    for (const pid of [11, 12, 13]) {
+      started.push(await reg.start({ sessionId: S1, cwd: '/srv/w', pid }));
+    }
+    logs.length = 0;
+    probe.boot = 'boot-2';
+    clock += 5_000;
+    await reg.list();
+    // 100 rows sharing one lostAt is otherwise indistinguishable from 100
+    // independent crashes when the journal is read back.
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/marked 3 tabs lost in one pass at 1005000\b/);
+    expect(new Set(started.map((r) => reg.get(r.tabId)?.lostAt))).toEqual(
+      new Set([1_000_000 + 5_000]),
+    );
+  });
+
+  it('a single record going lost logs no mass-transition line (#301)', async () => {
+    probe.procs.set(21, { start: '21', fd0: '/dev/pts/21' });
+    const reg = await open();
+    await reg.start({ sessionId: S1, cwd: '/srv/w', pid: 21 });
+    logs.length = 0;
+    probe.procs.delete(21);
+    await reg.list();
+    expect(logs).toEqual([]);
   });
 
   it('takes in an end a wrapper left on disk, once, and removes the file', async () => {

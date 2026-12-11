@@ -1293,6 +1293,8 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
       {
         ghostGraceMs: LAUNCHER_STALE_MS,
         endsDir: hostTabEndsDir(join(homedir(), '.qwen', 'rc')),
+        // eslint-disable-next-line no-console
+        log: (line) => console.log(line),
       },
     );
     // Shared read-time cost rollup (UsageStore.sessionTotals) - the SAME

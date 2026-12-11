@@ -442,6 +442,8 @@ export interface HostTabRegistryOptions {
   endsDir?: string;
   maxAgeMs?: number;
   cap?: number;
+  /** Where a mass transition is announced; unset, nothing is logged. */
+  log?: (line: string) => void;
 }
 
 export interface StartTabInput {
@@ -566,6 +568,7 @@ export class HostTabRegistry {
     const bootId = await this.probe.bootId();
     const liveIds = new Set<string>();
     let changed = force;
+    let markedLost = 0;
     for (const r of this.records) {
       if (r.endedAt !== undefined) continue;
       let live = false;
@@ -582,8 +585,18 @@ export class HostTabRegistry {
         }
       } else if (r.lostAt === undefined) {
         r.lostAt = now;
+        markedLost += 1;
         changed = true;
       }
+    }
+    // One boot change makes every open record's pid belong to a dead boot, so
+    // a single pass marks the whole registry lost at one instant. Say so once
+    // with a count: 100 rows sharing one lostAt is otherwise indistinguishable
+    // from 100 independent crashes when reading the journal back (#301).
+    if (markedLost > 1) {
+      this.opts.log?.(
+        `host-tabs: marked ${markedLost} tabs lost in one pass at ${now} (a boot change marks every record at once)`,
+      );
     }
     const states = deriveTabStates(
       this.records,
