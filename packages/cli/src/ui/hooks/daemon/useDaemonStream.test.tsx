@@ -2189,7 +2189,9 @@ describe('useDaemonStream', () => {
         data: {
           requestId: 'req-no-tcid',
           toolCall: { title: 'Edit file' },
-          options: [{ optionId: 'allow_once', kind: 'allow_once', name: 'Yes' }],
+          options: [
+            { optionId: 'allow_once', kind: 'allow_once', name: 'Yes' },
+          ],
         },
       });
     });
@@ -2326,7 +2328,9 @@ describe('useDaemonStream', () => {
         data: {
           requestId: 'req-stale',
           toolCall: { toolCallId: 'tc-stale', title: 'Write file' },
-          options: [{ optionId: 'allow_once', kind: 'allow_once', name: 'Yes' }],
+          options: [
+            { optionId: 'allow_once', kind: 'allow_once', name: 'Yes' },
+          ],
         },
       });
     });
@@ -2365,6 +2369,87 @@ describe('useDaemonStream', () => {
       expect(result.current.daemonFollowupSuggestion).toBeUndefined();
       expect(result.current.activePermission).toBeUndefined();
       expect(result.current.streamingState).toBe(StreamingState.Idle);
+    });
+  });
+
+  it('updates driver.state.models and configOptions when config_option_update arrives over SSE', async () => {
+    const driver = makeFakeDriver({
+      clientId: 'me',
+      state: {
+        models: {
+          currentModelId: 'qwen4-35b-a3b(openai)',
+          availableModels: [
+            {
+              modelId: 'qwen4-35b-a3b(openai)',
+              name: 'Qwen4 35B',
+              _meta: { contextLimit: 360448 },
+            },
+          ],
+        },
+      },
+    });
+    const added: HistoryItemWithoutId[] = [];
+    const addItem: AddHistoryItem = (item) => {
+      added.push(item);
+      return added.length;
+    };
+    const { result } = renderHook(() => useDaemonStream(driver, addItem));
+    await waitFor(() => expect(result.current.initError).toBeNull());
+
+    act(() => {
+      driver.push(
+        su({
+          sessionUpdate: 'config_option_update',
+          configOptions: [
+            {
+              id: 'model',
+              category: 'model',
+              currentValue: 'qwen4-35b-a3b(openai)',
+              options: [
+                { value: 'qwen4-35b-a3b(openai)', name: 'Qwen4 35B' },
+                {
+                  value: 'nemo-chonk-nano-95b(openai)',
+                  name: 'Nemo Chonk Nano 95B',
+                },
+              ],
+            },
+          ],
+          _meta: {
+            'qwen.models': {
+              currentModelId: 'qwen4-35b-a3b(openai)',
+              availableModels: [
+                {
+                  modelId: 'qwen4-35b-a3b(openai)',
+                  name: 'Qwen4 35B',
+                  _meta: { contextLimit: 360448 },
+                },
+                {
+                  modelId: 'nemo-chonk-nano-95b(openai)',
+                  name: 'Nemo Chonk Nano 95B',
+                  _meta: { contextLimit: 1048576 },
+                },
+              ],
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      const models = driver.state?.models as
+        | {
+            availableModels?: Array<{
+              modelId: string;
+              _meta?: { contextLimit?: number };
+            }>;
+          }
+        | undefined;
+      expect(models?.availableModels?.map((m) => m.modelId)).toEqual([
+        'qwen4-35b-a3b(openai)',
+        'nemo-chonk-nano-95b(openai)',
+      ]);
+      expect(models?.availableModels?.[1]?._meta?.contextLimit).toBe(1048576);
+      expect(driver.state?.configOptions).toHaveLength(1);
     });
   });
 });

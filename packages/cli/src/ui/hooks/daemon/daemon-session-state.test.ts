@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  applyConfigOptionUpdateToDaemonState,
   readDaemonModels,
   readDaemonModes,
   readDaemonReasoningEffort,
@@ -121,5 +122,121 @@ describe('readDaemonReasoningEffort', () => {
     ]) {
       expect(readDaemonReasoningEffort(s as never)).toBeUndefined();
     }
+  });
+});
+
+describe('applyConfigOptionUpdateToDaemonState', () => {
+  it('replaces configOptions and models from _meta["qwen.models"] on config_option_update', () => {
+    const state: { models?: unknown; configOptions?: unknown } = {
+      models: {
+        currentModelId: 'flint(openai)',
+        availableModels: [{ modelId: 'flint(openai)', name: 'flint' }],
+      },
+      configOptions: [],
+    };
+    const nextModels = {
+      currentModelId: 'flint(openai)',
+      availableModels: [
+        { modelId: 'flint(openai)', name: 'flint' },
+        {
+          modelId: 'nemo-chonk-nano-95b(openai)',
+          name: 'NemoChonk',
+          _meta: { contextLimit: 1048576 },
+        },
+      ],
+    };
+    const nextConfigOptions = [
+      {
+        id: 'model',
+        category: 'model',
+        type: 'select',
+        currentValue: 'flint(openai)',
+        options: [
+          { value: 'flint(openai)', name: 'flint' },
+          { value: 'nemo-chonk-nano-95b(openai)', name: 'NemoChonk' },
+        ],
+      },
+    ];
+
+    expect(
+      applyConfigOptionUpdateToDaemonState(state, {
+        sessionUpdate: 'config_option_update',
+        configOptions: nextConfigOptions,
+        _meta: { 'qwen.models': nextModels },
+      }),
+    ).toBe(true);
+
+    expect(state.configOptions).toEqual(nextConfigOptions);
+    const { availableModels } = readDaemonModels(state);
+    expect(
+      resolveDaemonModelArg(availableModels, 'nemo-chonk-nano-95b'),
+    ).toEqual({
+      kind: 'ok',
+      modelId: 'nemo-chonk-nano-95b(openai)',
+    });
+  });
+
+  it('derives availableModels from the model config option when _meta is absent and preserves existing _meta', () => {
+    const state: { models?: unknown; configOptions?: unknown } = {
+      models: {
+        currentModelId: 'flint(openai)',
+        availableModels: [
+          {
+            modelId: 'flint(openai)',
+            name: 'flint',
+            _meta: { contextLimit: 262144 },
+          },
+        ],
+      },
+    };
+    expect(
+      applyConfigOptionUpdateToDaemonState(state, {
+        sessionUpdate: 'config_option_update',
+        configOptions: [
+          {
+            id: 'model',
+            category: 'model',
+            type: 'select',
+            currentValue: 'flint(openai)',
+            options: [
+              { value: 'flint(openai)', name: 'flint', description: 'fast' },
+              {
+                value: 'nemo-chonk-nano-95b(openai)',
+                name: 'NemoChonk',
+                description: '1M',
+              },
+            ],
+          },
+        ],
+      }),
+    ).toBe(true);
+
+    const models = state.models as {
+      currentModelId: string;
+      availableModels: Array<Record<string, unknown>>;
+    };
+    expect(models.availableModels).toEqual([
+      {
+        modelId: 'flint(openai)',
+        name: 'flint',
+        description: 'fast',
+        _meta: { contextLimit: 262144 },
+      },
+      {
+        modelId: 'nemo-chonk-nano-95b(openai)',
+        name: 'NemoChonk',
+        description: '1M',
+      },
+    ]);
+  });
+
+  it('ignores unrelated session updates', () => {
+    const state = { models: STATE.models };
+    expect(
+      applyConfigOptionUpdateToDaemonState(state, {
+        sessionUpdate: 'agent_message_chunk',
+      }),
+    ).toBe(false);
+    expect(state.models).toBe(STATE.models);
   });
 });

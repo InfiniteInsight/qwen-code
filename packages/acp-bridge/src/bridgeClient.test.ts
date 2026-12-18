@@ -6242,3 +6242,161 @@ describe('persisted last user prompt metadata', () => {
     expect(local.changed).not.toHaveBeenCalled();
   });
 });
+
+describe('BridgeClient - config_option_update syncs restoreState.models', () => {
+  it('updates restoreState.models from _meta["qwen.models"] on hot-reloaded modelProviders', async () => {
+    const sessionId = 'session-model-hot-reload';
+    const publish = vi.fn().mockReturnValue(true);
+    const entry = {
+      sessionId,
+      events: { publish },
+      restoreState: {
+        models: {
+          currentModelId: 'qwen4-35b-a3b(openai)',
+          availableModels: [
+            {
+              modelId: 'qwen4-35b-a3b(openai)',
+              name: 'Qwen4',
+              description: null,
+            },
+          ],
+        },
+        configOptions: [],
+      },
+    };
+    const noFlow = () => {
+      throw new Error('test: permission flow should not run');
+    };
+    const client = new BridgeClient(
+      ((id: string) => (id === sessionId ? entry : undefined)) as never,
+      noFlow as never,
+      { request: noFlow } as never,
+      0,
+      Infinity,
+    );
+
+    const updatedModels = {
+      currentModelId: 'qwen4-35b-a3b(openai)',
+      availableModels: [
+        {
+          modelId: 'qwen4-35b-a3b(openai)',
+          name: 'Qwen4',
+          description: null,
+          _meta: { contextLimit: 360448 },
+        },
+        {
+          modelId: 'nemo-chonk-nano-95b(openai)',
+          name: 'NemoChonk',
+          description: '1M',
+          _meta: { contextLimit: 1048576 },
+        },
+      ],
+    };
+    const updatedConfigOptions = [
+      {
+        id: 'model',
+        name: 'Model',
+        description: 'AI model to use',
+        category: 'model',
+        type: 'select' as const,
+        currentValue: 'qwen4-35b-a3b(openai)',
+        options: [
+          { value: 'qwen4-35b-a3b(openai)', name: 'Qwen4', description: '' },
+          {
+            value: 'nemo-chonk-nano-95b(openai)',
+            name: 'NemoChonk',
+            description: '1M',
+          },
+        ],
+      },
+    ];
+
+    await client.sessionUpdate({
+      sessionId,
+      update: {
+        sessionUpdate: 'config_option_update',
+        configOptions: updatedConfigOptions,
+        _meta: { 'qwen.models': updatedModels },
+      },
+    });
+
+    expect(entry.restoreState.configOptions).toEqual(updatedConfigOptions);
+    expect(entry.restoreState.models).toEqual(updatedModels);
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'session_update',
+      }),
+    );
+  });
+
+  it('derives restoreState.models from model configOption when _meta is absent', async () => {
+    const sessionId = 'session-model-fallback';
+    const publish = vi.fn().mockReturnValue(true);
+    const entry = {
+      sessionId,
+      events: { publish },
+      restoreState: {
+        models: {
+          currentModelId: 'm1(openai)',
+          availableModels: [
+            {
+              modelId: 'm1(openai)',
+              name: 'M1',
+              description: null,
+              _meta: { contextLimit: 131072 },
+            },
+          ],
+        },
+        configOptions: [],
+      },
+    };
+    const noFlow = () => {
+      throw new Error('test: permission flow should not run');
+    };
+    const client = new BridgeClient(
+      ((id: string) => (id === sessionId ? entry : undefined)) as never,
+      noFlow as never,
+      { request: noFlow } as never,
+      0,
+      Infinity,
+    );
+
+    await client.sessionUpdate({
+      sessionId,
+      update: {
+        sessionUpdate: 'config_option_update',
+        configOptions: [
+          {
+            id: 'model',
+            name: 'Model',
+            description: 'AI model to use',
+            category: 'model',
+            type: 'select' as const,
+            currentValue: 'm1(openai)',
+            options: [
+              { value: 'm1(openai)', name: 'M1', description: '' },
+              { value: 'm2(openai)', name: 'M2', description: 'new model' },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(entry.restoreState.models).toEqual({
+      currentModelId: 'm1(openai)',
+      availableModels: [
+        {
+          modelId: 'm1(openai)',
+          name: 'M1',
+          description: null,
+          _meta: { contextLimit: 131072 },
+        },
+        {
+          modelId: 'm2(openai)',
+          name: 'M2',
+          description: 'new model',
+        },
+      ],
+    });
+  });
+});

@@ -191,6 +191,76 @@ export function readDaemonReasoningEffort(
   return undefined;
 }
 
+/**
+ * Fold an incoming ACP `config_option_update` into a live attached client's
+ * cached daemon state (`DaemonSessionClient.state`) so `/model` and the model
+ * picker reflect hot-reloaded `modelProviders` without needing a re-attach.
+ */
+export function applyConfigOptionUpdateToDaemonState(
+  state: DaemonSessionStateLike | null | undefined,
+  update: unknown,
+): boolean {
+  if (!state || typeof state !== 'object') return false;
+  const rec = asRecord(update);
+  if (rec['sessionUpdate'] !== 'config_option_update') return false;
+
+  const configOptions = rec['configOptions'];
+  if (!Array.isArray(configOptions)) return false;
+  state.configOptions = configOptions;
+
+  const meta = asRecord(rec['_meta']);
+  const metaModels = asRecord(meta['qwen.models']);
+  if (
+    typeof metaModels['currentModelId'] === 'string' &&
+    Array.isArray(metaModels['availableModels'])
+  ) {
+    state.models = meta['qwen.models'];
+    return true;
+  }
+
+  const modelOpt = configOptions.find((raw) => {
+    const o = asRecord(raw);
+    return o['category'] === 'model' || o['id'] === 'model';
+  });
+  if (!modelOpt) return true;
+  const optRec = asRecord(modelOpt);
+  const rawOptions = optRec['options'];
+  if (!Array.isArray(rawOptions)) return true;
+
+  const prevModels = asRecord(state.models);
+  const prevById = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(prevModels['availableModels'])) {
+    for (const prev of prevModels['availableModels']) {
+      const p = asRecord(prev);
+      const id = str(p['modelId']);
+      if (id) prevById.set(id, p);
+    }
+  }
+
+  const availableModels: Array<Record<string, unknown>> = [];
+  for (const raw of rawOptions) {
+    const o = asRecord(raw);
+    const modelId = str(o['value']);
+    if (!modelId) continue;
+    const prev = prevById.get(modelId);
+    const description = str(o['description']);
+    availableModels.push({
+      modelId,
+      name: str(o['name']) ?? modelId,
+      ...(description ? { description } : {}),
+      ...(prev?.['_meta'] !== undefined ? { _meta: prev['_meta'] } : {}),
+    });
+  }
+  const currentModelId =
+    str(optRec['currentValue']) ?? str(prevModels['currentModelId']) ?? '';
+  state.models = {
+    ...prevModels,
+    currentModelId,
+    availableModels,
+  };
+  return true;
+}
+
 export type DaemonModelResolution =
   | { kind: 'ok'; modelId: string }
   | { kind: 'ambiguous'; matches: string[] }
