@@ -911,6 +911,90 @@ export function clearGoalTurn(
  * theatre. Stage 4+ remote-sandbox deployments swap this `Client` for a
  * sandbox-aware variant.
  */
+function syncRestoreStateFromConfigOptionUpdate(
+  restoreState: BridgeSessionState,
+  update: Extract<SessionUpdate, { sessionUpdate: 'config_option_update' }>,
+): void {
+  restoreState.configOptions = update.configOptions;
+
+  const metaModels = update._meta?.['qwen.models'];
+  if (
+    metaModels &&
+    typeof metaModels === 'object' &&
+    !Array.isArray(metaModels)
+  ) {
+    const rec = metaModels as Record<string, unknown>;
+    if (
+      typeof rec['currentModelId'] === 'string' &&
+      Array.isArray(rec['availableModels'])
+    ) {
+      restoreState.models = metaModels as BridgeSessionState['models'];
+      return;
+    }
+  }
+
+  if (!Array.isArray(update.configOptions)) return;
+  const modelOpt = update.configOptions.find(
+    (opt) =>
+      opt &&
+      typeof opt === 'object' &&
+      ((opt as { category?: unknown }).category === 'model' ||
+        (opt as { id?: unknown }).id === 'model'),
+  ) as
+    | {
+        currentValue?: unknown;
+        options?: unknown;
+      }
+    | undefined;
+  if (!modelOpt || !Array.isArray(modelOpt.options)) return;
+
+  const prevById = new Map<string, Record<string, unknown>>();
+  const prevAvailable = restoreState.models?.availableModels;
+  if (Array.isArray(prevAvailable)) {
+    for (const prev of prevAvailable) {
+      if (
+        prev &&
+        typeof prev === 'object' &&
+        typeof prev.modelId === 'string'
+      ) {
+        prevById.set(prev.modelId, prev as unknown as Record<string, unknown>);
+      }
+    }
+  }
+
+  const availableModels: NonNullable<
+    BridgeSessionState['models']
+  >['availableModels'] = [];
+  for (const rawOpt of modelOpt.options) {
+    if (!rawOpt || typeof rawOpt !== 'object') continue;
+    const opt = rawOpt as Record<string, unknown>;
+    const modelId = typeof opt['value'] === 'string' ? opt['value'] : undefined;
+    if (!modelId) continue;
+    const prev = prevById.get(modelId);
+    const description =
+      typeof opt['description'] === 'string' && opt['description'].length > 0
+        ? opt['description']
+        : null;
+    availableModels.push({
+      modelId,
+      name: typeof opt['name'] === 'string' ? opt['name'] : modelId,
+      description,
+      ...(prev?.['_meta'] !== undefined
+        ? { _meta: prev['_meta'] as Record<string, unknown> }
+        : {}),
+    });
+  }
+  const currentModelId =
+    typeof modelOpt.currentValue === 'string'
+      ? modelOpt.currentValue
+      : (restoreState.models?.currentModelId ?? '');
+  restoreState.models = {
+    ...(restoreState.models ?? {}),
+    currentModelId,
+    availableModels,
+  };
+}
+
 export class BridgeClient implements Client {
   constructor(
     /**
@@ -1293,7 +1377,7 @@ export class BridgeClient implements Client {
       entry?.restoreState &&
       params.update.sessionUpdate === 'config_option_update'
     ) {
-      entry.restoreState.configOptions = params.update.configOptions;
+      syncRestoreStateFromConfigOptionUpdate(entry.restoreState, params.update);
     }
     const update = params.update;
     if (

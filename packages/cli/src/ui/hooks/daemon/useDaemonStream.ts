@@ -83,6 +83,7 @@ import {
   isTransportError,
 } from './daemon-loss.js';
 import {
+  applyConfigOptionUpdateToDaemonState,
   readDaemonModels,
   readDaemonModes,
   readDaemonReasoningEffort,
@@ -421,6 +422,10 @@ export function useDaemonStream(
           clearPendingState();
           return;
         }
+      }
+      if (frame.type === 'session_update') {
+        const update = (frame.data as { update?: unknown } | undefined)?.update;
+        applyConfigOptionUpdateToDaemonState(currentDriver.state, update);
       }
       const prevUsage = stateRef.current.lastUsage;
       const { state, committed } = projectDaemonEvent(stateRef.current, frame);

@@ -2522,6 +2522,8 @@ describe('QwenAgent MCP SSE/HTTP support', () => {
         getDefaultReasoningConfig: ReturnType<typeof vi.fn>;
         getRecoveryStatusForClient: ReturnType<typeof vi.fn>;
         reloadReasoningSelection: ReturnType<typeof vi.fn>;
+        reloadModelProvidersFromDisk: ReturnType<typeof vi.fn>;
+        sendUpdate: ReturnType<typeof vi.fn>;
         persistReasoningSelection: ReturnType<typeof vi.fn>;
         setSessionReasoningSelection: ReturnType<typeof vi.fn>;
         getSessionReasoningSelection: ReturnType<typeof vi.fn>;
@@ -6505,6 +6507,8 @@ describe('QwenAgent MCP SSE/HTTP support', () => {
             getDefaultReasoningConfig(createdConfig, _settings),
           ),
           reloadReasoningSelection: vi.fn(),
+          reloadModelProvidersFromDisk: vi.fn().mockResolvedValue(undefined),
+          sendUpdate: vi.fn().mockResolvedValue(undefined),
           persistReasoningSelection: vi.fn(),
           setSessionReasoningSelection: vi.fn(),
           getSessionReasoningSelection: vi.fn(),
@@ -7671,6 +7675,90 @@ describe('QwenAgent MCP SSE/HTTP support', () => {
 
     mockConnectionState.resolve();
     await agentPromise;
+  });
+
+  it('publishes config_option_update with refreshed models on live sessions after workspaceModelProvidersReload', async () => {
+    const innerConfig = await setupSessionMocks(
+      'session-provider-reload-emits-config-options',
+    );
+    innerConfig.getAuthType = vi.fn().mockReturnValue('openai');
+    innerConfig.getModel = vi.fn().mockReturnValue('qwen4-35b-a3b');
+    innerConfig.getAllConfiguredModels = vi.fn().mockReturnValue([
+      {
+        id: 'qwen4-35b-a3b',
+        label: 'Qwen4 35B',
+        authType: 'openai',
+        contextWindowSize: 360448,
+      },
+    ]);
+    const { agent, agentPromise } = await bootAcpAgent();
+    try {
+      await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+      lastSessionMock!.reloadModelProvidersFromDisk.mockImplementationOnce(
+        async () => {
+          innerConfig.getAllConfiguredModels.mockReturnValue([
+            {
+              id: 'qwen4-35b-a3b',
+              label: 'Qwen4 35B',
+              authType: 'openai',
+              contextWindowSize: 360448,
+            },
+            {
+              id: 'nemo-chonk-nano-95b',
+              label: 'Nemo Chonk Nano 95B',
+              authType: 'openai',
+              contextWindowSize: 1048576,
+            },
+          ]);
+        },
+      );
+      lastSessionMock!.sendUpdate.mockClear();
+
+      const result = await agent.extMethod(
+        SERVE_CONTROL_EXT_METHODS.workspaceModelProvidersReload,
+        { cwd: '/tmp' },
+      );
+
+      expect(result).toMatchObject({
+        configsRefreshed: 2,
+        configsFailed: 0,
+      });
+      expect(
+        lastSessionMock!.reloadModelProvidersFromDisk,
+      ).toHaveBeenCalledOnce();
+      expect(lastSessionMock!.sendUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionUpdate: 'config_option_update',
+          configOptions: expect.arrayContaining([
+            expect.objectContaining({
+              id: 'model',
+              category: 'model',
+              options: expect.arrayContaining([
+                expect.objectContaining({
+                  value: 'nemo-chonk-nano-95b(openai)',
+                  name: 'Nemo Chonk Nano 95B',
+                }),
+              ]),
+            }),
+          ]),
+          _meta: expect.objectContaining({
+            'qwen.models': expect.objectContaining({
+              availableModels: expect.arrayContaining([
+                expect.objectContaining({
+                  modelId: 'nemo-chonk-nano-95b(openai)',
+                  _meta: expect.objectContaining({
+                    contextLimit: 1048576,
+                  }),
+                }),
+              ]),
+            }),
+          }),
+        }),
+      );
+    } finally {
+      mockConnectionState.resolve();
+      await agentPromise;
+    }
   });
 
   it('refreshes a config when provider reload completes during config setup', async () => {

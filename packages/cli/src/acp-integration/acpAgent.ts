@@ -16596,6 +16596,7 @@ class QwenAgent implements Agent {
           try {
             await session.reloadModelProvidersFromDisk();
             configsRefreshed += 1;
+            await this.publishSessionConfigOptionsUpdate(session, id);
           } catch {
             configsFailed += 1;
             debugLogger.warn(`Model-provider reload failed for session ${id}`);
@@ -16785,6 +16786,10 @@ class QwenAgent implements Agent {
               }
             } else if (changed.has('model')) {
               session.reloadReasoningSelection();
+            }
+
+            if (sessionProvidersChanged || changed.has('model')) {
+              await this.publishSessionConfigOptionsUpdate(session, id);
             }
 
             if (changed.has('tools')) {
@@ -18875,6 +18880,30 @@ class QwenAgent implements Agent {
         );
       }
       throw error;
+    }
+  }
+
+  private async publishSessionConfigOptionsUpdate(
+    session: Session,
+    sessionId: string,
+  ): Promise<void> {
+    if (typeof session.sendUpdate !== 'function') return;
+    try {
+      const config = session.getConfig();
+      const configOptions = this.buildConfigOptions(
+        config,
+        session.getDefaultReasoningConfig?.(),
+      );
+      const models = this.buildAvailableModels(config);
+      await session.sendUpdate({
+        sessionUpdate: 'config_option_update',
+        configOptions,
+        ...(models ? { _meta: { 'qwen.models': models } } : {}),
+      });
+    } catch (err) {
+      debugLogger.warn(
+        `Failed to publish config_option_update for session ${sessionId}: ${err}`,
+      );
     }
   }
 
