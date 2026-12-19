@@ -1200,6 +1200,13 @@ describe('Session', () => {
       isTrustedFolder: vi.fn().mockReturnValue(true),
       getTelemetryLogPromptsEnabled: vi.fn().mockReturnValue(false),
       getUsageStatisticsEnabled: vi.fn().mockReturnValue(false),
+      getDebugLogger: vi.fn().mockReturnValue({
+        debug: vi.fn(),
+        warn: vi.fn(),
+        log: vi.fn(),
+        info: vi.fn(),
+        error: vi.fn(),
+      }),
       getContentGeneratorConfig: vi.fn().mockReturnValue(undefined),
       getChatRecordingService: vi
         .fn()
@@ -72174,6 +72181,179 @@ describe('Session', () => {
       }
 
       expect(rejection).toBe(longErr);
+    });
+  });
+
+  describe('mid-stream content and thought loop detection', () => {
+    const CHANT_PHRASE =
+      'Let me do it. Let me run it. OK. Emitting the tool call now. ';
+
+    function makeChantChunks(
+      count: number,
+      { thought = false, trailingCall = false, chunkSize = 13 } = {},
+    ) {
+      const fullText = CHANT_PHRASE.repeat(count);
+      const chunks: Array<{ type: unknown; value?: unknown; info?: unknown }> =
+        [];
+      for (let i = 0; i < fullText.length; i += chunkSize) {
+        const piece = fullText.slice(i, i + chunkSize);
+        chunks.push({
+          type: core.StreamEventType.CHUNK,
+          value: {
+            candidates: [
+              {
+                content: {
+                  role: 'model',
+                  parts: [
+                    thought ? { text: piece, thought: true } : { text: piece },
+                  ],
+                },
+              },
+            ],
+          },
+        });
+      }
+      if (trailingCall) {
+        chunks.push({
+          type: core.StreamEventType.CHUNK,
+          value: {
+            functionCalls: [
+              {
+                id: 'call-after-loop',
+                name: 'run_shell_command',
+                args: { command: 'echo hi' },
+              },
+            ],
+          },
+        });
+      }
+      return chunks;
+    }
+
+    it.each(['warn', 'stop'] as const)(
+      'halts a mid-stream thought chanting loop under loopProtection=%s when skipLoopDetection is false',
+      async (mode) => {
+        mockConfig.getSkipLoopDetection = vi.fn().mockReturnValue(false);
+        mockConfig.getLoopProtection = vi.fn().mockReturnValue(mode);
+
+        let capturedSignal: AbortSignal | undefined;
+        let yieldedCount = 0;
+        const chunks = makeChantChunks(80, {
+          thought: true,
+          trailingCall: true,
+        });
+        mockChat.sendMessageStream = vi
+          .fn()
+          .mockImplementation(async (_model, request) => {
+            capturedSignal = request.config?.abortSignal;
+            return (async function* () {
+              for (const chunk of chunks) {
+                yieldedCount += 1;
+                yield chunk;
+              }
+            })();
+          });
+
+        await expect(
+          session.prompt({
+            sessionId: 'test-session-id',
+            prompt: [{ type: 'text', text: 'do the task' }],
+          }),
+        ).rejects.toMatchObject({
+          code: -32603,
+          data: expect.objectContaining({
+            code: 'LOOP_DETECTED',
+            errorKind: 'loop_detected',
+            loopType: core.LoopType.CHANTING_IDENTICAL_SENTENCES,
+          }),
+        });
+
+        expect(capturedSignal?.aborted).toBe(true);
+        expect(yieldedCount).toBeLessThan(chunks.length);
+      },
+    );
+
+    it('halts a mid-stream visible content chanting loop when skipLoopDetection is false', async () => {
+      mockConfig.getSkipLoopDetection = vi.fn().mockReturnValue(false);
+      mockConfig.getLoopProtection = vi.fn().mockReturnValue('warn');
+
+      const chunks = makeChantChunks(80, { thought: false });
+      mockChat.sendMessageStream = vi
+        .fn()
+        .mockResolvedValue(createStreamWithChunks(chunks));
+
+      await expect(
+        session.prompt({
+          sessionId: 'test-session-id',
+          prompt: [{ type: 'text', text: 'explain' }],
+        }),
+      ).rejects.toMatchObject({
+        code: -32603,
+        data: expect.objectContaining({
+          code: 'LOOP_DETECTED',
+          loopType: core.LoopType.CHANTING_IDENTICAL_SENTENCES,
+        }),
+      });
+    });
+
+    it('does not halt mid-stream chanting when skipLoopDetection is true', async () => {
+      mockConfig.getSkipLoopDetection = vi.fn().mockReturnValue(true);
+      mockConfig.getLoopProtection = vi.fn().mockReturnValue('stop');
+
+      const chunks = makeChantChunks(80, { thought: true });
+      mockChat.sendMessageStream = vi
+        .fn()
+        .mockResolvedValue(createStreamWithChunks(chunks));
+
+      const result = await session.prompt({
+        sessionId: 'test-session-id',
+        prompt: [{ type: 'text', text: 'do the task' }],
+      });
+
+      expect(result.stopReason).toBe('end_turn');
+    });
+
+    it('does not halt mid-stream chanting when loopProtection is off', async () => {
+      mockConfig.getSkipLoopDetection = vi.fn().mockReturnValue(false);
+      mockConfig.getLoopProtection = vi.fn().mockReturnValue('off');
+
+      const chunks = makeChantChunks(80, { thought: true });
+      mockChat.sendMessageStream = vi
+        .fn()
+        .mockResolvedValue(createStreamWithChunks(chunks));
+
+      const result = await session.prompt({
+        sessionId: 'test-session-id',
+        prompt: [{ type: 'text', text: 'do the task' }],
+      });
+
+      expect(result.stopReason).toBe('end_turn');
+    });
+
+    it('resets mid-stream loop buffer on StreamEventType.RETRY', async () => {
+      mockConfig.getSkipLoopDetection = vi.fn().mockReturnValue(false);
+      mockConfig.getLoopProtection = vi.fn().mockReturnValue('stop');
+
+      // 7 repeats is below the 10-repeat chanting threshold; repeating across a
+      // RETRY boundary must not accumulate into a false positive.
+      const beforeRetry = makeChantChunks(7, { thought: true });
+      const afterRetry = makeChantChunks(7, { thought: true });
+      mockChat.sendMessageStream = vi
+        .fn()
+        .mockResolvedValue(
+          createStreamWithChunks([
+            ...beforeRetry,
+            { type: core.StreamEventType.RETRY },
+            ...afterRetry,
+          ]),
+        );
+
+      const result = await session.prompt({
+        sessionId: 'test-session-id',
+        prompt: [{ type: 'text', text: 'do the task' }],
+      });
+
+      expect(result.stopReason).toBe('end_turn');
     });
   });
 });

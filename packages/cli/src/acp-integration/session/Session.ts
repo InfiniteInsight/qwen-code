@@ -73,6 +73,7 @@ import {
 } from '@qwen-code/qwen-code-core/services/session-api-history.js';
 import {
   getTurnToolCallCapHalt,
+  LoopDetectionService,
   shouldRemindTurnToolCallCap,
 } from '@qwen-code/qwen-code-core/services/loopDetectionService.js';
 import {
@@ -10493,6 +10494,11 @@ export class Session implements SessionContext {
       return { stopReason: 'cancelled' };
     }
 
+    if (isLoopDetectedTurnError(error)) {
+      this.todoStopGuard.suspend();
+      throw error;
+    }
+
     this.todoStopGuard.pauseForTrustedRetry();
 
     const errorStatus = getErrorStatus(error);
@@ -11533,6 +11539,10 @@ export class Session implements SessionContext {
               ? { supersededAutomaticContinuation: true }
               : {}),
           };
+        }
+        if (isLoopDetectedTurnError(error)) {
+          this.todoStopGuard.suspend();
+          throw error;
         }
         this.todoStopGuard.pauseForTrustedRetry();
         const errorStatus = getErrorStatus(error);
@@ -12606,10 +12616,34 @@ export class Session implements SessionContext {
     }
 
     const chat = this.#getCurrentChat();
+    const streamLoopDetector = !this.config.getSkipLoopDetection()
+      ? new LoopDetectionService(this.config)
+      : null;
+    streamLoopDetector?.reset(promptId);
+    const streamAbortController = streamLoopDetector
+      ? new AbortController()
+      : null;
+    const forwardAbort = streamAbortController
+      ? () => {
+          streamAbortController.abort(abortSignal.reason);
+        }
+      : null;
+    if (streamAbortController && forwardAbort) {
+      if (abortSignal.aborted) {
+        streamAbortController.abort(abortSignal.reason);
+      } else {
+        abortSignal.addEventListener('abort', forwardAbort, { once: true });
+      }
+    }
+    const detachAbortListener = () => {
+      if (forwardAbort) {
+        abortSignal.removeEventListener('abort', forwardAbort);
+      }
+    };
     const request = {
       message,
       config: {
-        abortSignal,
+        abortSignal: streamAbortController?.signal ?? abortSignal,
       },
     };
     const goalPermit = goalTurnContext.getStore();
@@ -12652,10 +12686,12 @@ export class Session implements SessionContext {
         },
       );
     } catch (error) {
+      detachAbortListener();
       llmClient.discardManagedAutoMemoryRecallDelivery(memoryDelivery);
       throw error;
     }
     if (!sourceStream) {
+      detachAbortListener();
       llmClient.discardManagedAutoMemoryRecallDelivery(memoryDelivery);
       return { responseStream: null, stopReason: 'end_turn' };
     }
@@ -12681,6 +12717,36 @@ export class Session implements SessionContext {
       try {
         for await (const event of sourceStream) {
           if (event.type === StreamEventType.CHUNK) {
+            if (streamLoopDetector) {
+              for (const part of event.value.candidates?.[0]?.content?.parts ??
+                []) {
+                if (!part.text) continue;
+                const loopHit = part.thought
+                  ? streamLoopDetector.addAndCheckHeuristicLoops({
+                      type: LlmEventType.Thought,
+                      value: { subject: '', description: part.text },
+                    })
+                  : streamLoopDetector.addAndCheckHeuristicLoops({
+                      type: LlmEventType.Content,
+                      value: part.text,
+                    });
+                if (loopHit) {
+                  streamAbortController?.abort(new Error('loop detected'));
+                  try {
+                    await sourceStream.return?.(undefined);
+                  } catch {
+                    // Best-effort cleanup of the aborted upstream iterator.
+                  }
+                  if (abortSignal.aborted) {
+                    return;
+                  }
+                  throw createLoopDetectedTurnError({
+                    loopType: streamLoopDetector.getLastLoopType() ?? undefined,
+                    loopDetail: streamLoopDetector.getLastLoopDetail(),
+                  });
+                }
+              }
+            }
             receivedChunk = true;
             for (const call of event.value.functionCalls ?? []) {
               callResponses.set(call, attempt);
@@ -12707,6 +12773,7 @@ export class Session implements SessionContext {
             event.type === StreamEventType.RETRY ||
             event.type === StreamEventType.MODEL_FALLBACK
           ) {
+            streamLoopDetector?.reset(promptId);
             receivedChunk = false;
             attempt = newModelResponseFacts();
           }
@@ -12716,6 +12783,7 @@ export class Session implements SessionContext {
           commitMemoryDelivery();
         }
       } finally {
+        detachAbortListener();
         if (!committed && receivedChunk && abortSignal.aborted) {
           commitMemoryDelivery();
         }
