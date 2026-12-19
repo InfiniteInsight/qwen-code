@@ -9,6 +9,7 @@ import type { PromptContentBlock } from '@qwen-code/sdk';
 import { UnknownSessionError, type SessionDaemon } from '../daemonPool.js';
 import type { AuditRecorder } from '../auditLog.js';
 import {
+  daemonErrorBody,
   daemonUnavailableBody,
   isSessionLevelGone,
 } from '../daemonHttpError.js';
@@ -52,6 +53,66 @@ export type PromptAcceptedHook = (
 /** Shared singleton queue (module-level so all route instances share state). */
 const sharedQueue = new PromptQueue();
 
+export interface LoopDetectedOutcomeDetail {
+  loopType?: string;
+  toolCallCount?: number;
+  toolCallLimit?: number;
+}
+
+function extractLoopDetectedDetail(
+  err: unknown,
+): LoopDetectedOutcomeDetail | undefined {
+  const candidates: Array<Record<string, unknown>> = [];
+  const body = daemonErrorBody(err);
+  if (body) {
+    candidates.push(body);
+    const nested = body['error'];
+    if (
+      typeof nested === 'object' &&
+      nested !== null &&
+      !Array.isArray(nested)
+    ) {
+      candidates.push(nested as Record<string, unknown>);
+    }
+    const nestedData = body['data'];
+    if (
+      typeof nestedData === 'object' &&
+      nestedData !== null &&
+      !Array.isArray(nestedData)
+    ) {
+      candidates.push(nestedData as Record<string, unknown>);
+    }
+  }
+  if (typeof err === 'object' && err !== null) {
+    const obj = err as Record<string, unknown>;
+    candidates.push(obj);
+    const errData = obj['data'];
+    if (
+      typeof errData === 'object' &&
+      errData !== null &&
+      !Array.isArray(errData)
+    ) {
+      candidates.push(errData as Record<string, unknown>);
+    }
+  }
+  for (const c of candidates) {
+    if (c['errorKind'] === 'loop_detected' || c['code'] === 'LOOP_DETECTED') {
+      return {
+        ...(typeof c['loopType'] === 'string'
+          ? { loopType: c['loopType'] }
+          : {}),
+        ...(typeof c['toolCallCount'] === 'number'
+          ? { toolCallCount: c['toolCallCount'] }
+          : {}),
+        ...(typeof c['toolCallLimit'] === 'number'
+          ? { toolCallLimit: c['toolCallLimit'] }
+          : {}),
+      };
+    }
+  }
+  return undefined;
+}
+
 export interface PromptRouteOptions {
   /** ms to wait for the per-session slot before returning 503 (default: 120_000). */
   queueWaitMs?: number;
@@ -84,7 +145,11 @@ export interface PromptRouteOptions {
     sessionId: string,
     outcome:
       | { ok: true; stopReason: string }
-      | { ok: false; reason: 'timeout' | 'error' },
+      | {
+          ok: false;
+          reason: 'timeout' | 'error' | 'loop_detected';
+          detail?: LoopDetectedOutcomeDetail;
+        },
   ) => void;
 }
 
@@ -197,9 +262,16 @@ export function createPromptRoute(
             // #211: a write or owner caller also gets the daemon's answer.
             res.status(502).json(daemonUnavailableBody(req, err));
           }
-          // #40: the turn ended in failure - a backgrounded client should
-          // still hear about it (fires even when the client is gone).
-          opts.onTurnEnd?.(sessionId, { ok: false, reason: 'error' });
+          // #40/#306: the turn ended in failure - a backgrounded client should
+          // still hear about it (fires even when the client is gone). Surface
+          // structured loop_detected rejections specifically.
+          const loopDetail = extractLoopDetectedDetail(err);
+          opts.onTurnEnd?.(
+            sessionId,
+            loopDetail
+              ? { ok: false, reason: 'loop_detected', detail: loopDetail }
+              : { ok: false, reason: 'error' },
+          );
           return;
         }
       } finally {

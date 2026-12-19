@@ -1564,7 +1564,9 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
         void notifier?.notify(
           {
             type: outcome.ok ? 'prompt_completed' : 'prompt_failed',
-            data: outcome.ok ? {} : { reason: outcome.reason },
+            data: outcome.ok
+              ? {}
+              : { reason: outcome.reason, ...(outcome.detail ?? {}) },
           },
           { sessionId },
         );

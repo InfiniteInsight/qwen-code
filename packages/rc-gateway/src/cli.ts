@@ -1399,6 +1399,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     const antigravityBridge = new AntigravityBridge({
       defaultWorkspaceCwd,
       endedSessions, // #294
+      hostTabs,
     });
     const compositeDaemon = createCompositeSessionDaemon(
       daemonPool,

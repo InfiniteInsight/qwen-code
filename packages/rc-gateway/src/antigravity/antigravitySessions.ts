@@ -211,6 +211,236 @@ function rowToSummary(
   };
 }
 
+export interface AntigravitySessionDiskStatus {
+  sessionId: string;
+  activeOnDisk: boolean;
+  status?: string;
+  title?: string;
+  updatedAt?: string;
+  workspaceCwds: string[];
+}
+
+const ANTIGRAVITY_ACTIVE_DISK_STATUSES = new Set([
+  'CASCADE_RUN_STATUS_RUNNING',
+  'CASCADE_RUN_STATUS_BUSY',
+  'CASCADE_RUN_STATUS_CANCELING',
+]);
+
+/**
+ * True when an Antigravity `conversation_summaries.status` string represents an
+ * active run (running, busy, or canceling).
+ */
+export function isAntigravityDiskStatusActive(
+  status: string | null | undefined,
+): boolean {
+  return (
+    typeof status === 'string' &&
+    ANTIGRAVITY_ACTIVE_DISK_STATUSES.has(status.trim())
+  );
+}
+
+/**
+ * True when the latest step in `<sessionId>.db` is an in-flight `ask_question`
+ * (`step_type = 132`, non-terminal status `1` / `2` / `9` without a
+ * `Completed At:` marker), meaning an external CLI/WSL turn is parked waiting
+ * for user input. Never throws.
+ */
+export function hasPendingAntigravityAskQuestionOnDisk(
+  sessionId: string,
+  appDataDir = defaultAntigravityAppDataDir(),
+): boolean {
+  if (!isValidSessionId(sessionId)) return false;
+  const dbPath = join(
+    antigravityConversationsDir(appDataDir),
+    `${sessionId}.db`,
+  );
+  if (!existsSync(dbPath)) return false;
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const row = db
+      .prepare(
+        `SELECT step_type, status, step_payload
+           FROM steps
+          ORDER BY idx DESC
+          LIMIT 1`,
+      )
+      .get() as
+      | {
+          step_type: number | null;
+          status: number | null;
+          step_payload: Buffer | null;
+        }
+      | undefined;
+    if (!row || row.step_type !== 132) return false;
+    if (row.status !== 1 && row.status !== 2 && row.status !== 9) return false;
+    const buf = row.step_payload;
+    if (!Buffer.isBuffer(buf) || buf.length === 0) return false;
+    const text = buf.toString('utf8');
+    return text.includes('ask_question') && !text.includes('Completed At:');
+  } catch {
+    return false;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+}
+
+/**
+ * Default staleness cutoff when discovering untracked standalone CLI `agy`
+ * conversations that report an active status in `conversation_summaries.db`.
+ * Bounds out crashed/SIGKILLed historical rows without suppressing real runs.
+ */
+export const ANTIGRAVITY_EXTERNAL_ACTIVE_MAX_AGE_MS = 15 * 60 * 1000;
+
+/**
+ * Discover Antigravity conversations actively running in standalone `agy` CLI
+ * processes (outside `qwen-rc attach`) by querying `conversation_summaries.db`
+ * for active `CASCADE_RUN_STATUS_*` rows modified within `maxAgeMs`.
+ */
+export function listExternallyActiveAntigravitySessions(
+  appDataDir = defaultAntigravityAppDataDir(),
+  maxAgeMs = ANTIGRAVITY_EXTERNAL_ACTIVE_MAX_AGE_MS,
+  nowMs = Date.now(),
+): AntigravitySessionDiskStatus[] {
+  const dbPath = antigravitySummariesDbPath(appDataDir);
+  if (!existsSync(dbPath)) return [];
+  const convDir = antigravityConversationsDir(appDataDir);
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const rows = db
+      .prepare(
+        `SELECT conversation_id, title, last_modified_time, workspace_uris, status
+           FROM conversation_summaries
+          WHERE status IN (
+            'CASCADE_RUN_STATUS_RUNNING',
+            'CASCADE_RUN_STATUS_BUSY',
+            'CASCADE_RUN_STATUS_CANCELING'
+          )`,
+      )
+      .all() as Array<{
+      conversation_id: string;
+      title: string | null;
+      last_modified_time: string | null;
+      workspace_uris: string | null;
+      status: string | null;
+    }>;
+    const out: AntigravitySessionDiskStatus[] = [];
+    for (const row of rows) {
+      const sid = row.conversation_id;
+      if (!isValidSessionId(sid)) continue;
+      if (!existsSync(join(convDir, `${sid}.db`))) continue;
+      const updatedAt = normalizeAntigravityTimestamp(row.last_modified_time);
+      const updatedMs = Date.parse(updatedAt);
+      if (
+        Number.isFinite(maxAgeMs) &&
+        maxAgeMs >= 0 &&
+        (!Number.isFinite(updatedMs) || nowMs - updatedMs > maxAgeMs)
+      ) {
+        continue;
+      }
+      out.push({
+        sessionId: sid,
+        activeOnDisk: true,
+        ...(typeof row.status === 'string' && row.status.trim()
+          ? { status: row.status.trim() }
+          : {}),
+        ...(typeof row.title === 'string' && row.title.trim()
+          ? { title: row.title.trim() }
+          : {}),
+        updatedAt,
+        workspaceCwds: parseWorkspaceUris(row.workspace_uris),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+}
+
+/**
+ * Batch-read current summary status, title, workspaces, and active `.db`
+ * presence for a set of Antigravity session IDs in a single read-only SQLite
+ * query. Used by live-state snapshots so WSL terminal turns
+ * (`CASCADE_RUN_STATUS_RUNNING`) and archived/deleted sessions are reflected
+ * accurately without spawning `agy acp`.
+ */
+export function readAntigravitySessionStatuses(
+  sessionIds: string[],
+  appDataDir = defaultAntigravityAppDataDir(),
+): Map<string, AntigravitySessionDiskStatus> {
+  const out = new Map<string, AntigravitySessionDiskStatus>();
+  const valid = [...new Set(sessionIds.filter((id) => isValidSessionId(id)))];
+  if (valid.length === 0) return out;
+
+  const convDir = antigravityConversationsDir(appDataDir);
+  for (const id of valid) {
+    out.set(id, {
+      sessionId: id,
+      activeOnDisk: existsSync(join(convDir, `${id}.db`)),
+      workspaceCwds: [],
+    });
+  }
+
+  const dbPath = antigravitySummariesDbPath(appDataDir);
+  if (!existsSync(dbPath)) return out;
+
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const placeholders = valid.map(() => '?').join(', ');
+    const rows = db
+      .prepare(
+        `SELECT conversation_id, title, last_modified_time, workspace_uris, status
+           FROM conversation_summaries
+          WHERE conversation_id IN (${placeholders})`,
+      )
+      .all(...valid) as Array<{
+      conversation_id: string;
+      title: string | null;
+      last_modified_time: string | null;
+      workspace_uris: string | null;
+      status: string | null;
+    }>;
+    for (const row of rows) {
+      const entry = out.get(row.conversation_id);
+      if (!entry) continue;
+      if (typeof row.status === 'string' && row.status.trim().length > 0) {
+        entry.status = row.status.trim();
+      }
+      if (typeof row.title === 'string' && row.title.trim().length > 0) {
+        entry.title = row.title.trim();
+      }
+      if (
+        typeof row.last_modified_time === 'string' &&
+        row.last_modified_time.trim().length > 0
+      ) {
+        entry.updatedAt = normalizeAntigravityTimestamp(row.last_modified_time);
+      }
+      entry.workspaceCwds = parseWorkspaceUris(row.workspace_uris);
+    }
+  } catch {
+    // best-effort read; keep activeOnDisk checks from stat/existsSync
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+  return out;
+}
+
 /**
  * Look up a single Antigravity session summary by ID.
  */

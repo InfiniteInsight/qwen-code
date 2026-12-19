@@ -78,6 +78,8 @@ self.addEventListener('push', (event) => {
   let title;
   if (p.kind === 'permission.required') title = 'Permission needed';
   else if (p.kind === 'session.turn_complete') title = 'Reply ready';
+  else if (p.kind === 'session.loop_detected')
+    title = 'Loop protection triggered';
   else if (p.kind === 'session.turn_failed') title = 'Turn failed';
   else title = 'qwen-code';
   const actions =

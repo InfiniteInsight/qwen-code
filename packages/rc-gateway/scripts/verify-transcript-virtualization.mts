@@ -32585,13 +32585,14 @@ PAGE_SCENARIOS.push({
         liveDotState({ isWaitingForUserQuestion: true, hasActivePrompt: true }),
         liveDotState({ isWaitingForPermission: true, hasRunningBackgroundTasks: true }),
         liveDotState({ activeWorkState: 'active' }),
+        liveDotState({ activeWorkState: 'active', hasRunningBackgroundTasks: true }),
         liveDotState({ hasActivePrompt: true, hasRunningBackgroundTasks: true }),
         liveDotState({ hasRunningBackgroundTasks: true }),
         liveDotState({ hasActivePrompt: false, activeWorkState: 'idle', hasRunningBackgroundTasks: false }),
         liveDotState({}),
       ]`)) as string[];
       expect(
-        JSON.stringify(order) === JSON.stringify(['wait', 'wait', 'run', 'run', 'bg', 'idle', 'idle']),
+        JSON.stringify(order) === JSON.stringify(['wait', 'wait', 'run', 'bg', 'run', 'bg', 'idle', 'idle']),
         `liveDotState ranks the states ${JSON.stringify(order)}`,
       );
       await shot(page, 'p550-dots-390');

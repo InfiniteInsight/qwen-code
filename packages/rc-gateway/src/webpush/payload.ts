@@ -92,6 +92,54 @@ export const REVIEW_EVENT_KINDS: Record<string, string> = {
   review_failed: 'review.failed',
 };
 
+const LOOP_TYPE_LABELS: Record<string, string> = {
+  turn_tool_call_cap: 'tool-call limit',
+  model_tool_call_cap: 'tool-call limit',
+  consecutive_identical_tool_calls: 'repeated tool calls',
+  global_tool_call_duplicate: 'duplicate tool calls',
+  tool_call_loop: 'repeated tool calls',
+  invalid_tool_params_stagnation: 'repeated invalid tool calls',
+  content_chant: 'repetitive output',
+  llm_detected_loop: 'cognitive loop',
+};
+
+function isLoopDetectedData(data: Record<string, unknown>): boolean {
+  return data.errorKind === 'loop_detected' || data.code === 'LOOP_DETECTED';
+}
+
+function isCancelledTurnErrorData(data: Record<string, unknown>): boolean {
+  return (
+    data.errorKind === 'cancelled' ||
+    data.code === 'CANCELLED' ||
+    data.error === 'cancelled'
+  );
+}
+
+/**
+ * Metadata-only summary for loop-protection stops (#306). Constructed strictly
+ * from known enum labels and numeric counts so no raw error messages, file
+ * paths, or prompt content can leak into a push payload.
+ */
+function formatLoopDetectedSummary(data: Record<string, unknown>): string {
+  const count = data.toolCallCount;
+  const limit = data.toolCallLimit;
+  if (
+    typeof count === 'number' &&
+    Number.isFinite(count) &&
+    typeof limit === 'number' &&
+    Number.isFinite(limit) &&
+    limit > 0
+  ) {
+    return `Loop protection stopped the turn (${count}/${limit} tool calls)`;
+  }
+  const loopType = typeof data.loopType === 'string' ? data.loopType : '';
+  const label = LOOP_TYPE_LABELS[loopType];
+  if (label) {
+    return `Loop protection stopped the turn (${label})`;
+  }
+  return 'Loop protection stopped the turn';
+}
+
 /**
  * Map a daemon event to a metadata-only push payload, or null if the event is
  * not notifiable this cycle. `data` is read defensively with optional chaining;
@@ -248,6 +296,16 @@ export function buildPayload(
   }
 
   if (event.type === 'prompt_failed') {
+    if (data.reason === 'loop_detected' || isLoopDetectedData(data)) {
+      return {
+        v: 1,
+        kind: 'session.loop_detected',
+        sessionId: ctx.sessionId,
+        ...(ctx.sessionName ? { sessionName: ctx.sessionName } : {}),
+        summary: truncate(formatLoopDetectedSummary(data)),
+        url: sessionUrl(ctx.sessionId),
+      };
+    }
     const reason =
       typeof data.reason === 'string' && data.reason.length > 0
         ? data.reason
@@ -260,6 +318,34 @@ export function buildPayload(
       summary: truncate(
         reason === 'timeout' ? 'Turn timed out' : 'Turn failed',
       ),
+      url: sessionUrl(ctx.sessionId),
+    };
+  }
+
+  // Daemon-emitted turn_error SSE events (#306): covers TUI/terminal-started
+  // turns (where POST /session/:id/prompt never ran) and structured loop
+  // protection stops (`errorKind: 'loop_detected'` / `code: 'LOOP_DETECTED'`).
+  // User-initiated cancellations are silent.
+  if (event.type === 'turn_error') {
+    if (isLoopDetectedData(data)) {
+      return {
+        v: 1,
+        kind: 'session.loop_detected',
+        sessionId: ctx.sessionId,
+        ...(ctx.sessionName ? { sessionName: ctx.sessionName } : {}),
+        summary: truncate(formatLoopDetectedSummary(data)),
+        url: sessionUrl(ctx.sessionId),
+      };
+    }
+    if (isCancelledTurnErrorData(data)) {
+      return null;
+    }
+    return {
+      v: 1,
+      kind: 'session.turn_failed',
+      sessionId: ctx.sessionId,
+      ...(ctx.sessionName ? { sessionName: ctx.sessionName } : {}),
+      summary: truncate('Turn failed'),
       url: sessionUrl(ctx.sessionId),
     };
   }

@@ -112,10 +112,11 @@ export const KIND_SCOPE: Record<string, RcScope> = {
   // the spec table - SESSION_READ is the floor both kinds must clear).
   'session.interrupted': SESSION_READ,
   'session.recovered': SESSION_READ,
-  // Turn endings (#40): visible to any read-scoped client, same floor as the
-  // other session lifecycle kinds.
+  // Turn endings (#40, #306): visible to any read-scoped client, same floor as
+  // the other session lifecycle kinds.
   'session.turn_complete': SESSION_READ,
   'session.turn_failed': SESSION_READ,
+  'session.loop_detected': SESSION_READ,
 };
 
 /**
@@ -129,7 +130,16 @@ export const KIND_SCOPE: Record<string, RcScope> = {
 export const WATCHED_SUPPRESS_KINDS = new Set([
   'session.turn_complete',
   'session.turn_failed',
+  'session.loop_detected',
 ]);
+
+/**
+ * Window (ms) for deduplicating a turn failure reported by BOTH the daemon SSE
+ * stream (`turn_error` via SessionEventPump) and the HTTP prompt route
+ * (`prompt_failed` via `onTurnEnd`) for the same session (#306).
+ */
+const TURN_FAILURE_DEDUP_MS = 5_000;
+const TURN_FAILURE_DEDUP_MAX = 512;
 
 /**
  * Scope-filtered fan-out of push payloads. The notifier resolves each
@@ -173,6 +183,15 @@ export class PushNotifier {
 
   /** Edge-detector for the end-of-quiet-window digest flush (D4, cycle 75). */
   private readonly quietWatcher = new QuietDigestWatcher();
+  /**
+   * Recent turn-failure notifications per sessionId, keyed by which producer
+   * fired (`turn_error` vs `prompt_failed`), so a phone-submitted prompt whose
+   * failure arrives on both SSE and HTTP does not double-push (#306).
+   */
+  private readonly recentTurnFailure = new Map<
+    string,
+    { eventType: 'turn_error' | 'prompt_failed'; at: number }
+  >();
 
   /**
    * Hot-swap the routing matcher (notification-routing hot-reload). The swap is a
@@ -268,6 +287,34 @@ export class PushNotifier {
   ): Promise<void> {
     const built = buildPayload(event, ctx);
     if (!built) return;
+    // Deduplicate complementary `turn_error` (SSE pump) and `prompt_failed`
+    // (HTTP prompt route) notifications for the same session within 5 s (#306).
+    if (event.type === 'turn_error' || event.type === 'prompt_failed') {
+      const nowMs = now.getTime();
+      const prev = this.recentTurnFailure.get(ctx.sessionId);
+      if (
+        prev &&
+        prev.eventType !== event.type &&
+        nowMs - prev.at >= 0 &&
+        nowMs - prev.at < TURN_FAILURE_DEDUP_MS
+      ) {
+        void this.audit?.record({
+          action: 'push_suppressed',
+          target: ctx.sessionId,
+          detail: { kind: built.kind, reason: 'duplicate_turn_failure' },
+        });
+        return;
+      }
+      this.recentTurnFailure.delete(ctx.sessionId);
+      this.recentTurnFailure.set(ctx.sessionId, {
+        eventType: event.type,
+        at: nowMs,
+      });
+      if (this.recentTurnFailure.size > TURN_FAILURE_DEDUP_MAX) {
+        const oldest = this.recentTurnFailure.keys().next().value;
+        if (oldest !== undefined) this.recentTurnFailure.delete(oldest);
+      }
+    }
     // Redact, cap and budget ONCE, before any gate or transport (#169), so the
     // web push and APNs fan-outs carry the same bounded, redacted payload.
     const { payload, truncated } = finalizePayload(built);

@@ -54,6 +54,7 @@ function fakeIdb(token: string | undefined) {
 // Runs sw.js against a stand-in global with NO localStorage, as in a worker.
 async function push(opts: {
   token?: string;
+  kind?: string;
   fetchImpl?: (
     url: string,
     init: { headers: Record<string, string>; signal?: AbortSignal },
@@ -91,7 +92,11 @@ async function push(opts: {
   const waits: Array<Promise<unknown>> = [];
   handlers['push']!({
     data: {
-      json: () => ({ v: 1, kind: 'permission.required', summary: 's' }),
+      json: () => ({
+        v: 1,
+        kind: opts.kind ?? 'permission.required',
+        summary: 's',
+      }),
     },
     waitUntil: (p: Promise<unknown>) => waits.push(p),
   });
@@ -162,5 +167,21 @@ describe('the daemon name on a push title (#171)', () => {
     });
     await vi.advanceTimersByTimeAsync(5000);
     expect((await p).title).toBe('Permission needed');
+  });
+
+  it('renders Loop protection triggered for session.loop_detected (#306)', async () => {
+    const plain = await push({
+      kind: 'session.loop_detected',
+      fetchImpl: manifest([]),
+    });
+    expect(plain.title).toBe('Loop protection triggered');
+    const prefixed = await push({
+      token: 'tok',
+      kind: 'session.loop_detected',
+      fetchImpl: manifest([
+        { name: 'workstation-1', url: 'https://ws1.example.test/ui/' },
+      ]),
+    });
+    expect(prefixed.title).toBe('[workstation-1] Loop protection triggered');
   });
 });

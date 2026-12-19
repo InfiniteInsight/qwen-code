@@ -1131,4 +1131,68 @@ describe('the end report (#212)', () => {
     expect(code).toBe(0);
     expect(spawnCount).toBe(2);
   });
+
+  it('exits 0 (quit) and closes an Antigravity WSL tab cleanly when agy-sync signals ended: true (#305)', async () => {
+    await loadOrCreateLocalToken(hostAttachTokenPath(rcDir));
+    const agyArgv = [
+      '/home/evan/.local/bin/agy',
+      '--dangerously-skip-permissions',
+      '--resume',
+      SESSION,
+    ];
+    let spawnCount = 0;
+    const endReports: Array<Record<string, unknown>> = [];
+    const lines: string[] = [];
+    const code = await runHostAttach({
+      argv: ['--session', SESSION, '/srv/work'],
+      cwd: '/srv/work',
+      rcDir,
+      agySyncPollMs: 10,
+      agySyncQuietMs: 500,
+      stderr: (line) => void lines.push(line),
+      shieldSignals: () => () => {},
+      holdSignals: () => () => {},
+      request: async (_t, _tok, path, body) => {
+        if (path.endsWith('/end')) {
+          endReports.push(body as Record<string, unknown>);
+          return { status: 200, body: {} };
+        }
+        return {
+          status: 200,
+          body: {
+            sessionId: SESSION,
+            workspaceCwd: '/srv/work',
+            linuxArgv: agyArgv,
+            tabId: TAB,
+          },
+        };
+      },
+      spawn: (async (_cmd, _args, _opts, reloadSignal) => {
+        spawnCount++;
+        writeAntigravitySyncState(rcDir, {
+          sessionId: SESSION,
+          epoch: 3,
+          updatedAt: Date.now(),
+          hasActivePrompt: false,
+          ended: true,
+        });
+        await new Promise<void>((resolve) => {
+          if (reloadSignal?.aborted) {
+            resolve();
+            return;
+          }
+          reloadSignal?.addEventListener('abort', () => resolve(), {
+            once: true,
+          });
+        });
+        return { status: null, signal: 'SIGTERM' };
+      }) as unknown as HostAttachRunDeps['spawn'],
+    });
+    expect(code).toBe(0);
+    expect(spawnCount).toBe(1);
+    expect(endReports).toEqual([{ exitCode: 0 }]);
+    expect(lines.some((l) => l.includes('was ended; closing this tab'))).toBe(
+      true,
+    );
+  });
 });

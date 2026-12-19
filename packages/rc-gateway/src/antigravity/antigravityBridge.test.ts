@@ -851,4 +851,404 @@ describe('AntigravityBridge & createCompositeSessionDaemon', () => {
       await customBridge.stop();
     }
   });
+
+  it('keeps open Antigravity sessions in live-state after agy acp exits and across gateway restarts', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    let currentProc: FakeAcpProcess | undefined;
+    const b1 = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      defaultWorkspaceCwd: cwd,
+      spawnProcess: () => {
+        currentProc = new FakeAcpProcess();
+        return currentProc;
+      },
+    });
+    try {
+      await b1.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+      expect(
+        b1.getLiveSessionsForWorkspace(cwd).map((s) => s['sessionId']),
+      ).toEqual([EXISTING_SID]);
+
+      // Simulate `agy acp` exiting on its own after extended idle.
+      currentProc!.emit('exit', 0, null);
+      expect(
+        b1.getLiveSessionsForWorkspace(cwd).map((s) => s['sessionId']),
+      ).toEqual([EXISTING_SID]);
+    } finally {
+      await b1.stop();
+    }
+
+    // Simulate a gateway restart with a fresh AntigravityBridge instance:
+    // the persisted open session stays visible without spawning `agy acp`.
+    let spawnsOnRestart = 0;
+    const b2 = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      defaultWorkspaceCwd: cwd,
+      spawnProcess: () => {
+        spawnsOnRestart++;
+        return new FakeAcpProcess();
+      },
+    });
+    try {
+      expect(
+        b2.getLiveSessionsForWorkspace(cwd).map((s) => s['sessionId']),
+      ).toEqual([EXISTING_SID]);
+      expect(spawnsOnRestart).toBe(0);
+
+      // Explicitly ending the session removes it even when unloaded.
+      await b2.closeSession(EXISTING_SID);
+      expect(b2.getLiveSessionsForWorkspace(cwd)).toEqual([]);
+      expect(spawnsOnRestart).toBe(0);
+    } finally {
+      await b2.stop();
+    }
+  });
+
+  it('seeds live Antigravity sessions from hostTabs and reports external CASCADE_RUN_STATUS_RUNNING', async () => {
+    const otherCwd = '/home/evan/projects/Claude-Remote-Rescue';
+    let spawns = 0;
+    const b = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      defaultWorkspaceCwd: '/home/evan/projects/other',
+      spawnProcess: () => {
+        spawns++;
+        return new FakeAcpProcess();
+      },
+      hostTabs: {
+        list: async () => [
+          { sessionId: EXISTING_SID, cwd: otherCwd, state: 'live' },
+        ],
+      },
+    });
+    try {
+      // Mark the conversation as actively running in SQLite (as a WSL `agy` tab does).
+      const db = new Database(join(appDataDir, 'conversation_summaries.db'));
+      db.prepare(
+        `UPDATE conversation_summaries SET status = ? WHERE conversation_id = ?`,
+      ).run('CASCADE_RUN_STATUS_RUNNING', EXISTING_SID);
+      db.close();
+
+      const qwenStub = {
+        async getSessionLiveState() {
+          return { sessions: [] };
+        },
+        async peekSessionLiveState() {
+          return undefined;
+        },
+      } as unknown as SessionDaemon;
+      const composite = createCompositeSessionDaemon(qwenStub, b);
+
+      // Querying a different workspace with `includeAllAntigravity: true`
+      // surfaces the live Antigravity host-tab session with active run status
+      // and zero `agy acp` spawns.
+      const snap = (await composite.peekSessionLiveState?.(
+        '/home/evan/projects/unrelated',
+        { includeAllAntigravity: true },
+      )) as { sessions: Array<Record<string, unknown>> };
+      expect(spawns).toBe(0);
+      expect(snap.sessions).toHaveLength(1);
+      expect(snap.sessions[0]).toMatchObject({
+        sessionId: EXISTING_SID,
+        cwd: otherCwd,
+        engine: 'antigravity',
+        hasActivePrompt: true,
+        activeWorkState: 'active',
+      });
+    } finally {
+      await b.stop();
+    }
+  });
+
+  it('does not let replayed in_progress tools or superseded ask_question calls stick status dots', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    const b = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      defaultWorkspaceCwd: cwd,
+      spawnProcess: () => {
+        const proc = new FakeAcpProcess();
+        const origEmit = proc.stdout.write.bind(proc.stdout);
+        proc.stdout.write = ((chunk: unknown) => {
+          const line = String(chunk);
+          if (line.includes('"Hi from Antigravity!"')) {
+            origEmit(chunk as string);
+            // Replay an unclosed historical tool call and an earlier ask_question
+            // followed by a later user message.
+            origEmit(
+              `${JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'session/update',
+                params: {
+                  sessionId: EXISTING_SID,
+                  update: {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'call_stale_tool',
+                    name: 'run_command',
+                    status: 'in_progress',
+                  },
+                },
+              })}\n`,
+            );
+            origEmit(
+              `${JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'session/update',
+                params: {
+                  sessionId: EXISTING_SID,
+                  update: {
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'call_old_ask',
+                    name: 'ask_question',
+                    args: { questions: [{ question: 'Proceed?' }] },
+                  },
+                },
+              })}\n`,
+            );
+            origEmit(
+              `${JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'session/update',
+                params: {
+                  sessionId: EXISTING_SID,
+                  update: {
+                    sessionUpdate: 'user_message_chunk',
+                    content: { type: 'text', text: 'Yes, continue' },
+                  },
+                },
+              })}\n`,
+            );
+            return true;
+          }
+          return origEmit(chunk as string);
+        }) as typeof proc.stdout.write;
+        return proc;
+      },
+    });
+    try {
+      await b.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+      const live = b.getLiveSessionsForWorkspace(cwd);
+      expect(live).toHaveLength(1);
+      expect(live[0]).toMatchObject({
+        sessionId: EXISTING_SID,
+        hasActivePrompt: false,
+        hasRunningBackgroundTasks: false,
+        isWaitingForUserQuestion: false,
+        isWaitingForPermission: false,
+        activeWorkState: 'idle',
+      });
+    } finally {
+      await b.stop();
+    }
+  });
+
+  it('defers synthetic turn_complete while SQLite status is still RUNNING during external disk sync (#304)', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    const restored = await bridge.resumeSession(EXISTING_SID, {
+      workspaceCwd: cwd,
+    });
+    const abort = new AbortController();
+    const gen = bridge.subscribeEvents(EXISTING_SID, {
+      lastEventId: restored.lastEventId,
+      signal: abort.signal,
+    });
+    await gen.next(); // replay_complete
+
+    // Mark conversation RUNNING in SQLite as an external WSL `agy` turn does.
+    const db = new Database(join(appDataDir, 'conversation_summaries.db'));
+    db.prepare(
+      `UPDATE conversation_summaries SET status = ? WHERE conversation_id = ?`,
+    ).run('CASCADE_RUN_STATUS_RUNNING', EXISTING_SID);
+    db.close();
+
+    extraTurnsOnDisk.push({
+      user: 'External turn in progress',
+      agent: 'Partial output',
+    });
+    writeFileSync(
+      join(appDataDir, 'conversations', `${EXISTING_SID}.db-wal`),
+      'mid-turn-wal-flush',
+    );
+
+    const userEv = await gen.next();
+    const agentEv = await gen.next();
+    expect(userEv.value?.type).toBe('session_update');
+    expect(agentEv.value?.type).toBe('session_update');
+
+    // No synthetic turn_complete should arrive while SQLite is still RUNNING.
+    const nextEvPromise = gen.next();
+    const raced = await Promise.race([
+      nextEvPromise.then((r) => ({ kind: 'event' as const, r })),
+      new Promise<{ kind: 'timeout' }>((resolve) =>
+        setTimeout(() => resolve({ kind: 'timeout' }), 120),
+      ),
+    ]);
+    expect(raced.kind).toBe('timeout');
+
+    // Once SQLite flips to IDLE, the watcher emits the real turn_complete.
+    const db2 = new Database(join(appDataDir, 'conversation_summaries.db'));
+    db2
+      .prepare(
+        `UPDATE conversation_summaries SET status = ? WHERE conversation_id = ?`,
+      )
+      .run('CASCADE_RUN_STATUS_IDLE', EXISTING_SID);
+    db2.close();
+
+    const completeEv = await nextEvPromise;
+    abort.abort();
+    expect(completeEv.value).toMatchObject({
+      type: 'turn_complete',
+      data: { sessionId: EXISTING_SID, stopReason: 'end_turn' },
+    });
+  });
+
+  it('recognizes BUSY/CANCELING statuses, pending SQLite ask_question, and standalone active CLI agy sessions (#304)', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    const standaloneSid = '33333333-4444-4555-8666-777777777777';
+    const staleSid = '44444444-5555-4666-8777-888888888888';
+
+    // Put a real SQLite steps table on EXISTING_SID with a pending ask_question at latest idx.
+    const convDbPath = join(appDataDir, 'conversations', `${EXISTING_SID}.db`);
+    rmSync(convDbPath, { force: true });
+    const convDb = new Database(convDbPath);
+    convDb.exec(`
+      CREATE TABLE steps (
+        idx INTEGER PRIMARY KEY,
+        step_type INTEGER NOT NULL DEFAULT 0,
+        status INTEGER NOT NULL DEFAULT 0,
+        step_payload BLOB
+      );
+    `);
+    convDb
+      .prepare(
+        `INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)`,
+      )
+      .run(
+        5,
+        132,
+        2,
+        Buffer.from('call_999 ask_question {"questions":[{"question":"Go?"}]}'),
+      );
+    convDb.close();
+
+    writeFileSync(
+      join(appDataDir, 'conversations', `${standaloneSid}.db`),
+      'sqlite',
+    );
+    writeFileSync(
+      join(appDataDir, 'conversations', `${staleSid}.db`),
+      'sqlite',
+    );
+
+    const db = new Database(join(appDataDir, 'conversation_summaries.db'));
+    db.prepare(
+      `UPDATE conversation_summaries SET status = ? WHERE conversation_id = ?`,
+    ).run('CASCADE_RUN_STATUS_BUSY', EXISTING_SID);
+    db.prepare(
+      `INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      standaloneSid,
+      'Standalone CLI Agy',
+      'Running directly in terminal',
+      2,
+      new Date().toISOString(),
+      JSON.stringify([`file://${cwd}`]),
+      'CASCADE_RUN_STATUS_CANCELING',
+    );
+    db.prepare(
+      `INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      staleSid,
+      'Old Crashed Agy',
+      'Crashed hours ago',
+      2,
+      new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      JSON.stringify([`file://${cwd}`]),
+      'CASCADE_RUN_STATUS_RUNNING',
+    );
+    db.close();
+
+    await bridge.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+    const live = bridge.getLiveSessionsForWorkspace(cwd);
+    const existingRow = live.find((r) => r['sessionId'] === EXISTING_SID);
+    const standaloneRow = live.find((r) => r['sessionId'] === standaloneSid);
+    const staleRow = live.find((r) => r['sessionId'] === staleSid);
+
+    expect(existingRow).toMatchObject({
+      hasActivePrompt: true,
+      isWaitingForUserQuestion: true,
+      hasPendingPermission: true,
+      activeWorkState: 'active',
+    });
+    expect(standaloneRow).toMatchObject({
+      sessionId: standaloneSid,
+      displayName: 'Standalone CLI Agy',
+      hasActivePrompt: true,
+      activeWorkState: 'active',
+    });
+    expect(staleRow).toBeUndefined();
+  });
+
+  it('writes ended sync marker on closeSession, avoids promoting passive reads, and auto-closes rec.open when WSL tab quits (#305)', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    let tabState = 'live';
+    let tabEndedAt: number | undefined;
+    const b = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      defaultWorkspaceCwd: cwd,
+      spawnProcess: () => new FakeAcpProcess(),
+      hostTabs: {
+        list: async () => [
+          {
+            sessionId: EXISTING_SID,
+            cwd,
+            state: tabState,
+            ...(tabEndedAt !== undefined ? { endedAt: tabEndedAt } : {}),
+          },
+        ],
+      },
+    });
+    try {
+      // Passive read (`sessionStatus`) loads in ACP but must not persist `open: true`.
+      await b.sessionStatus(EXISTING_SID);
+      await b.syncFromHostTabs(true);
+      expect(
+        b.getLiveSessionsForWorkspace(cwd).map((s) => s['sessionId']),
+      ).toEqual([EXISTING_SID]);
+
+      // Explicit resume opens the session; when the tracked WSL tab quits with
+      // 0 web subscribers, syncFromHostTabs clears `rec.open`.
+      await b.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+      tabState = 'quit';
+      tabEndedAt = Date.now() + 100;
+      await b.syncFromHostTabs(true);
+      expect(b.getLiveSessionsForWorkspace(cwd)).toEqual([]);
+
+      // Re-open, then call closeSession: sync marker gets `ended: true`.
+      await b.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+      await b.closeSession(EXISTING_SID);
+      const endedSync = readAntigravitySyncState(rcDir, EXISTING_SID);
+      expect(endedSync?.ended).toBe(true);
+      expect(endedSync?.hasActivePrompt).toBe(false);
+
+      // Resuming clears the `ended: true` sync marker.
+      await b.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+      const clearedSync = readAntigravitySyncState(rcDir, EXISTING_SID);
+      expect(clearedSync?.ended).toBeUndefined();
+    } finally {
+      await b.stop();
+    }
+  });
 });
