@@ -497,8 +497,16 @@
          sit on this one. */
       #model-picker-dialog,
       #rename-dialog {
-        background: var(--g1-band);
         color: var(--g1-ink);
+      }
+      /* The model picker is a modal over the whole page, so its ground sits
+         one step lighter than a band: the dialog's bounds read against the
+         page and its own backdrop instead of melting into them. */
+      #model-picker-dialog {
+        background: var(--g1-raise);
+      }
+      #rename-dialog {
+        background: var(--g1-band);
       }
       #rename-dialog::backdrop,
       #model-picker-dialog::backdrop {
@@ -2950,7 +2958,8 @@
          (#h1-status .dot), so the list and the open conversation agree:
          waiting on you, working, background work, open. The words are the
          dot's name and title (LIVE_DOT_WORDS), never the colour alone. */
-      #past-list .s .dot[data-state='wait'] {
+      #past-list .s .dot[data-state='wait'],
+      #past-list .s .dot[data-state='paused'] {
         background: var(--g1-dot-wait);
       }
       #past-list .s .dot[data-state='run'] {
@@ -3157,7 +3166,8 @@
          never clipped by the scroller it opens in, and it flips above the
          button over the thumb zone. */
       #list-menu,
-      #list-folders {
+      #list-folders,
+      #strip-menu {
         position: fixed;
         z-index: 200;
         width: 200px;
@@ -3171,12 +3181,14 @@
         box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
       }
       #list-menu[hidden],
-      #list-folders[hidden] {
+      #list-folders[hidden],
+      #strip-menu[hidden] {
         display: none;
       }
       #list-menu [role='menuitem'],
       #list-folders [role='menuitem'],
-      #list-folders [role='menuitemradio'] {
+      #list-folders [role='menuitemradio'],
+      #strip-menu [role='menuitem'] {
         min-height: 44px;
         padding: 0 14px;
         border: 0;
@@ -3191,10 +3203,13 @@
       #list-folders [role='menuitem']:hover,
       #list-folders [role='menuitem']:focus,
       #list-folders [role='menuitemradio']:hover,
-      #list-folders [role='menuitemradio']:focus {
+      #list-folders [role='menuitemradio']:focus,
+      #strip-menu [role='menuitem']:hover,
+      #strip-menu [role='menuitem']:focus {
         background: var(--g1-on);
       }
-      #list-menu [role='menuitem'].danger {
+      #list-menu [role='menuitem'].danger,
+      #strip-menu [role='menuitem'].danger {
         color: #ff7b72;
       }
       /* #193. The folder filter the folder line opens: All folders, then
@@ -7593,10 +7608,17 @@
             flex: none;
             display: inline-flex;
             align-items: stretch;
-            border: 1px solid var(--g1-link);
+            border: 1px solid var(--g1-edge);
             border-radius: 999px;
-            background: var(--g1-on);
+            background: var(--g1-raise);
             overflow: hidden;
+          }
+          #live-strip .live-pill-group:hover {
+            border-color: var(--g1-ink-mid);
+          }
+          #live-strip .live-pill-group.is-current {
+            border-color: var(--g1-link);
+            background: var(--g1-on);
           }
           #live-strip .live-pill-group:focus-within {
             outline: 2px solid var(--g1-link);
@@ -7623,25 +7645,33 @@
             border: none;
             border-radius: 0;
             background: transparent;
-            color: var(--g1-ink-hi);
+            color: var(--g1-ink-mid);
             padding-right: 8px;
           }
+          #live-strip .live-pill-group.is-current .live-pill {
+            color: var(--g1-ink-hi);
+          }
           #live-strip .live-pill-group .live-pill:focus-visible,
-          #live-strip .live-pill-group .live-pill-edit:focus-visible {
+          #live-strip .live-pill-group .live-pill-edit:focus-visible,
+          #live-strip .live-pill-group .live-pill-end:focus-visible {
             outline: none;
           }
-          #live-strip .live-pill-edit {
+          #live-strip .live-pill-edit,
+          #live-strip .live-pill-end {
             flex: none;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            min-width: 30px;
-            padding: 0 8px 0 6px;
+            min-width: 28px;
+            padding: 0 7px 0 6px;
             border: none;
             border-left: 1px solid var(--g1-edge);
             background: transparent;
-            color: var(--g1-link);
+            color: var(--g1-ink-mid);
             cursor: pointer;
+          }
+          #live-strip .live-pill-edit {
+            color: var(--g1-link);
           }
           #live-strip .live-pill-edit:hover {
             background: rgba(88, 166, 255, 0.14);
@@ -7649,6 +7679,14 @@
           }
           #live-strip .live-pill-edit:active {
             background: rgba(88, 166, 255, 0.24);
+          }
+          #live-strip .live-pill-end:hover {
+            background: rgba(248, 81, 73, 0.14);
+            color: #ff7b72;
+          }
+          #live-strip .live-pill-end:active {
+            background: rgba(248, 81, 73, 0.26);
+            color: #ff7b72;
           }
           #live-strip .live-pill:hover {
             border-color: var(--g1-ink-mid);
@@ -9809,6 +9847,21 @@
         // the thumb zone back while the confirmation is still on screen. After
         // the timer is set, which is what marks this card answered.
         entry.el.classList.add('retiring');
+        if (typeof patchRowLiveState === 'function' && entry.sessionId) {
+          let stillPending = false;
+          for (const other of cards.values()) {
+            if (other.sessionId === entry.sessionId && other.retireTimer === undefined) {
+              stillPending = true;
+              break;
+            }
+          }
+          if (!stillPending) {
+            patchRowLiveState(entry.sessionId, {
+              isWaitingForPermission: false,
+              isWaitingForUserQuestion: false,
+            });
+          }
+        }
         syncPinnedCards();
       }
       // Every card belongs to the conversation that raised it, so a switch drops
@@ -9867,8 +9920,17 @@
         }
         if (pin) pin.setWaiting(waiting);
         const pane = $('pane-chat');
-        if (pin) pane.dataset.card = pin.kind;
-        else delete pane.dataset.card;
+        if (pin) {
+          pane.dataset.card = pin.kind;
+          if (typeof patchRowLiveState === 'function' && pin.sessionId) {
+            patchRowLiveState(
+              pin.sessionId,
+              pin.kind === 'question'
+                ? { isWaitingForUserQuestion: true }
+                : { isWaitingForPermission: true },
+            );
+          }
+        } else delete pane.dataset.card;
         // The status line's word, and the placeholder with it (it is fitted
         // after renderRunControls has settled the row's width).
         renderStatusLine();
@@ -10729,6 +10791,14 @@
         turnOpen = true;
         stopQuietWatch();
         setProcessing(true);
+        if (typeof patchRowLiveState === 'function' && watchedSessionId) {
+          patchRowLiveState(watchedSessionId, {
+            hasActivePrompt: true,
+            activeWorkState: 'active',
+            isWaitingForPermission: false,
+            isWaitingForUserQuestion: false,
+          });
+        }
         renderStatusLine(); // #184: Stop takes Send's place
         if (typeof renderLiveStrip === 'function') renderLiveStrip();
       }
@@ -13209,6 +13279,7 @@
         }
         if (btn.dataset.state !== state) {
           btn.dataset.state = state;
+          if (typeof paintRowMarks === 'function') paintRowMarks();
           if (typeof renderLiveStrip === 'function') renderLiveStrip();
         }
         h1Text($('h1-state'), word);
@@ -13274,6 +13345,15 @@
         const sheet = $('h1-sheet');
         if (sheet.hidden === !open) return;
         sheet.hidden = !open;
+        // On the phone layout the strip stacks above the sheet, so while the
+        // sheet is open it steps aside to its chip instead of holding space
+        // over the dropdown. The pane layout puts the sheet beside the strip,
+        // where it cannot cover it, so there the strip stays as the user left
+        // it.
+        if (!paneLayout()) {
+          liveStripSheetPause = open;
+          renderLiveStrip();
+        }
         $('h1-status').setAttribute('aria-expanded', String(open));
         syncTurnPoll(); // #131: starts with the sheet, stops when it shuts
         if (!open) return;
@@ -18499,9 +18579,21 @@
             renderStreamStateReadout();
             return addSystem('error: ' + errWord, true);
           }
-          case 'session_died':
+          case 'session_died': {
             endTurn();
-            if (!insideReplay && typeof markSessionError === 'function' && watchedSessionId) {
+            const diedReason = strOr(ev.data && ev.data.reason, 'session_died');
+            const endedDeliberately =
+              diedReason === 'ended_by_client' ||
+              (typeof endedOnPurpose === 'object' &&
+                endedOnPurpose &&
+                watchedSessionId &&
+                endedOnPurpose.has(watchedSessionId));
+            if (
+              !insideReplay &&
+              !endedDeliberately &&
+              typeof markSessionError === 'function' &&
+              watchedSessionId
+            ) {
               markSessionError(
                 watchedSessionId,
                 'session ended',
@@ -18509,10 +18601,10 @@
               );
             }
             return addSystem(
-              'session ended: ' +
-                strOr(ev.data && ev.data.reason, 'session_died'),
-              true,
+              'session ended: ' + diedReason,
+              !endedDeliberately,
             );
+          }
           case 'client_evicted':
             endTurn();
             return addSystem(
@@ -28758,7 +28850,12 @@
       function openH1Menu() {
         const id = watchedSessionId;
         const row = onScreenRow();
-        const open = !!id && (row ? !!row.live : true);
+        const open =
+          !!id &&
+          (!row ||
+            !!row.live ||
+            watchStreamAlive ||
+            row.engine === 'antigravity');
         const off = (el, yes) => el.classList.toggle('h1-off', !!yes);
         off($('h1-menu-recap'), !id || $('recap-toggle').hidden);
         off($('btw-toggle'), !id);
@@ -28894,7 +28991,10 @@
         if (!paneLayout()) {
           $('h1-title').setAttribute('aria-expanded', String(open));
         }
-        if (!open && !listShown()) stopLiveTick(); // #255: off screen
+        if (!open && !listShown()) {
+          stopListRosterTick();
+          if (!liveTickWanted()) stopLiveTick(); // #255: off screen
+        }
         if (!open) return;
         closeH1Menu(false);
         setMoreOpen(false);
@@ -30784,6 +30884,10 @@
       let liveStripLastWatched = null;
       let liveStripCollapsed =
         uiRead(LIVE_STRIP_COLLAPSED_KEY, (v) => typeof v === 'boolean') === true;
+      // Transient, not persisted: while the inspector sheet is open on the
+      // phone layout the strip steps aside to its chip, and comes back to
+      // whatever the user had chosen when the sheet shuts.
+      let liveStripSheetPause = false;
 
       function markSessionError(sid, reason, isDaemonDead) {
         if (!sid) return;
@@ -30811,6 +30915,8 @@
         '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
       const STRIP_EDIT_SVG =
         '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L5.5 12.5 2.5 13.5l1-3z"/></svg>';
+      const STRIP_CLOSE_SVG =
+        '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 
       function setLiveStripCollapsed(next) {
         liveStripCollapsed = !!next;
@@ -30845,17 +30951,37 @@
         return null;
       }
 
-      function setRowIdleInList(sid) {
-        if (!sid) return;
+      function patchRowLiveState(sid, patch) {
+        if (!sid || !patch || typeof patch !== 'object') return;
         for (const c of pastConvos) {
           if (c && c.sessionId === sid) {
-            c.hasActivePrompt = false;
-            if (c.activity === 'running') c.activity = 'idle';
-            if (c.liveState && typeof c.liveState === 'object') {
-              c.liveState.hasActivePrompt = false;
-              if (c.liveState.activeWorkState === 'active') {
-                c.liveState.activeWorkState = 'idle';
+            if (typeof patch.hasActivePrompt === 'boolean') {
+              c.hasActivePrompt = patch.hasActivePrompt;
+              if (!patch.hasActivePrompt && c.activity === 'running') {
+                c.activity = 'idle';
+              } else if (patch.hasActivePrompt) {
+                c.activity = 'running';
               }
+            }
+            if (
+              typeof patch.isWaitingForPermission === 'boolean' ||
+              typeof patch.isWaitingForUserQuestion === 'boolean'
+            ) {
+              const waitPerm =
+                typeof patch.isWaitingForPermission === 'boolean'
+                  ? patch.isWaitingForPermission
+                  : Boolean(c.liveState && c.liveState.isWaitingForPermission);
+              const waitQ =
+                typeof patch.isWaitingForUserQuestion === 'boolean'
+                  ? patch.isWaitingForUserQuestion
+                  : Boolean(c.liveState && c.liveState.isWaitingForUserQuestion);
+              c.hasPendingPermission = waitPerm || waitQ;
+              c.isWaitingForPermission = waitPerm;
+            }
+            if (c.liveState && typeof c.liveState === 'object') {
+              Object.assign(c.liveState, patch);
+            } else if (c.live) {
+              c.liveState = { ...patch };
             }
           }
         }
@@ -30864,13 +30990,32 @@
             if (got && got.live && got.live.has && got.live.has(sid)) {
               const l = got.live.get(sid);
               if (l && typeof l === 'object') {
-                l.hasActivePrompt = false;
-                if (l.activity === 'running') l.activity = 'idle';
-                if (l.activeWorkState === 'active') l.activeWorkState = 'idle';
+                Object.assign(l, patch);
+                if (typeof patch.hasActivePrompt === 'boolean') {
+                  if (!patch.hasActivePrompt && l.activity === 'running') {
+                    l.activity = 'idle';
+                  }
+                }
+                // Advance liveSeq so an in-flight poll sent before this local
+                // SSE transition cannot overwrite the fresher state.
+                if (typeof liveSeqNext === 'number') {
+                  got.liveSeq = ++liveSeqNext;
+                }
               }
             }
           }
         }
+        if (typeof paintRowMarks === 'function') paintRowMarks();
+      }
+
+      function setRowIdleInList(sid) {
+        if (!sid) return;
+        patchRowLiveState(sid, {
+          hasActivePrompt: false,
+          activeWorkState: 'idle',
+          isWaitingForPermission: false,
+          isWaitingForUserQuestion: false,
+        });
       }
 
       function armBgIdleVerify(slot) {
@@ -30891,7 +31036,8 @@
             if (!st.ok || !st.body || typeof st.body !== 'object') return;
             if (
               st.body.hasActivePrompt === false &&
-              st.body.activeWorkState !== 'active'
+              (st.body.activeWorkState !== 'active' ||
+                st.body.hasRunningBackgroundTasks === true)
             ) {
               slot.turnOpen = false;
               slot.daemonTurnActive = false;
@@ -30999,12 +31145,17 @@
         const sentAt = TranscriptModel.frameStamp(ev);
         if (ev.type === 'permission_request' && ev.data) {
           slot.hasPendingPermission = true;
+          patchRowLiveState(slot.sessionId, { isWaitingForPermission: true });
           markBgSlotAdvanced(slot);
           renderLiveStrip();
           return;
         }
         if (ev.type === 'permission_resolved') {
           slot.hasPendingPermission = false;
+          patchRowLiveState(slot.sessionId, {
+            isWaitingForPermission: false,
+            isWaitingForUserQuestion: false,
+          });
           renderLiveStrip();
           return;
         }
@@ -31070,6 +31221,13 @@
               }
               if (!slot.insideReplay) {
                 slot.turnOpen = true;
+                slot.hasPendingPermission = false;
+                patchRowLiveState(slot.sessionId, {
+                  hasActivePrompt: true,
+                  activeWorkState: 'active',
+                  isWaitingForPermission: false,
+                  isWaitingForUserQuestion: false,
+                });
                 armBgIdleVerify(slot);
                 renderLiveStrip();
               }
@@ -31083,12 +31241,28 @@
             }
             if (!slot.insideReplay) {
               slot.turnOpen = true;
+              slot.hasPendingPermission = false;
+              patchRowLiveState(slot.sessionId, {
+                hasActivePrompt: true,
+                activeWorkState: 'active',
+                isWaitingForPermission: false,
+                isWaitingForUserQuestion: false,
+              });
               armBgIdleVerify(slot);
               renderLiveStrip();
             }
             return;
           }
           if (su === 'agent_message_chunk') {
+            if (!slot.insideReplay && !slot.turnOpen) {
+              slot.turnOpen = true;
+              patchRowLiveState(slot.sessionId, {
+                hasActivePrompt: true,
+                activeWorkState: 'active',
+              });
+              armBgIdleVerify(slot);
+              renderLiveStrip();
+            }
             if (
               u.content &&
               u.content.type === 'image' &&
@@ -31120,6 +31294,15 @@
             return;
           }
           if (su === 'agent_thought_chunk' && text) {
+            if (!slot.insideReplay && !slot.turnOpen) {
+              slot.turnOpen = true;
+              patchRowLiveState(slot.sessionId, {
+                hasActivePrompt: true,
+                activeWorkState: 'active',
+              });
+              armBgIdleVerify(slot);
+              renderLiveStrip();
+            }
             slot.model.appendThought(text, sentAt);
             return;
           }
@@ -31130,6 +31313,15 @@
                 slot.runningToolIds.delete(u.toolCallId);
               } else if (su === 'tool_call' || st) {
                 slot.runningToolIds.add(u.toolCallId);
+                if (!slot.insideReplay && !slot.turnOpen) {
+                  slot.turnOpen = true;
+                  patchRowLiveState(slot.sessionId, {
+                    hasActivePrompt: true,
+                    activeWorkState: 'active',
+                  });
+                  armBgIdleVerify(slot);
+                  renderLiveStrip();
+                }
               }
             }
             slot.model.upsertTool(u, sentAt);
@@ -31156,6 +31348,7 @@
           slot.model.settleAllSubagents();
           slot.turnOpen = false;
           slot.daemonTurnActive = false;
+          slot.hasPendingPermission = false;
           slot.runningToolIds.clear();
           if (slot.bgIdleVerifyTimer) {
             clearTimeout(slot.bgIdleVerifyTimer);
@@ -31180,6 +31373,7 @@
           slot.model.failTurn(TranscriptModel.turnErrorText(d), failKey);
           slot.turnOpen = false;
           slot.daemonTurnActive = false;
+          slot.hasPendingPermission = false;
           slot.runningToolIds.clear();
           setRowIdleInList(slot.sessionId);
           markBgSlotAdvanced(slot);
@@ -31194,6 +31388,7 @@
           const d = ev.data && typeof ev.data === 'object' ? ev.data : {};
           slot.turnOpen = false;
           slot.daemonTurnActive = false;
+          slot.hasPendingPermission = false;
           slot.runningToolIds.clear();
           setRowIdleInList(slot.sessionId);
           if (!slot.insideReplay && d.recovered === false) {
@@ -31215,10 +31410,21 @@
           slot.model.finishThought();
           slot.turnOpen = false;
           slot.daemonTurnActive = false;
+          slot.hasPendingPermission = false;
           slot.runningToolIds.clear();
           markBgSlotAdvanced(slot);
           if (!slot.insideReplay && ev.type === 'session_died') {
-            markSessionError(slot.sessionId, 'session ended', true);
+            const diedReason = strOr(ev.data && ev.data.reason, '');
+            const endedDeliberately =
+              diedReason === 'ended_by_client' ||
+              (typeof endedOnPurpose === 'object' &&
+                endedOnPurpose &&
+                endedOnPurpose.has(slot.sessionId));
+            if (endedDeliberately) {
+              evictWarmSession(slot.sessionId);
+            } else {
+              markSessionError(slot.sessionId, 'session ended', true);
+            }
           } else if (!slot.insideReplay && ev.type === 'stream_error') {
             markSessionError(slot.sessionId, 'stream error', false);
           } else {
@@ -31311,6 +31517,7 @@
         slot.lastSeenEventId = watermark;
         slot.daemonTurnActive = !!(stBody && stBody.hasActivePrompt === true);
         slot.turnOpen = slot.daemonTurnActive;
+        slot.bgHasBgTasks = !!(stBody && stBody.hasRunningBackgroundTasks === true);
         slot.hasPendingPermission = !!(
           stBody &&
           (stBody.isWaitingForPermission === true ||
@@ -31671,12 +31878,18 @@
             turnOpen: !!(
               s.hasActivePrompt ||
               s.activity === 'running' ||
-              (ls && (ls.hasActivePrompt || ls.activeWorkState === 'active'))
+              (ls &&
+                (ls.hasActivePrompt ||
+                  (ls.activeWorkState === 'active' &&
+                    ls.hasRunningBackgroundTasks !== true)))
             ),
             daemonTurnActive: !!(
               s.hasActivePrompt ||
               s.activity === 'running' ||
-              (ls && (ls.hasActivePrompt || ls.activeWorkState === 'active'))
+              (ls &&
+                (ls.hasActivePrompt ||
+                  (ls.activeWorkState === 'active' &&
+                    ls.hasRunningBackgroundTasks !== true)))
             ),
             insideReplay: true,
             runningToolIds: new Set(),
@@ -31762,7 +31975,14 @@
           savedPlace,
           bgAdvanced: false,
           everConnected: true,
-          hasPendingPermission: false,
+          hasPendingPermission: Boolean(pinnedCard()),
+          bgHasBgTasks: Boolean(
+            (typeof rosterRunning === 'function' && rosterRunning().length > 0) ||
+              (typeof agentsOn === 'function' &&
+                agentsOn() &&
+                typeof agentsRunningCount === 'function' &&
+                agentsRunningCount() > 0),
+          ),
           needsResync: false,
           resyncing: false,
           bgRetryAttempt: 0,
@@ -32006,22 +32226,43 @@
         for (const s of pastConvos) {
           if (!s || !s.live || s.parentSessionId) continue;
           const slot = warmSessions.get(s.sessionId);
-          // Reconcile stuck slot.turnOpen when a fresh liveState snapshot says idle
-          if (
-            slot &&
-            s.liveState &&
-            s.liveState.hasActivePrompt === false &&
-            s.liveState.activeWorkState !== 'active' &&
-            !slot.bgStream
-          ) {
-            slot.turnOpen = false;
-            slot.daemonTurnActive = false;
+          // Reconcile stuck warm-slot flags when a fresh liveState snapshot
+          // disagrees. The poll is the daemon's own state, so it clears a
+          // stuck turnOpen, pending permission, or background-task flag even
+          // when the slot has a parked bgStream whose frame went missing.
+          if (slot && s.liveState) {
+            if (
+              s.liveState.hasActivePrompt === false &&
+              (s.liveState.activeWorkState !== 'active' ||
+                s.liveState.hasRunningBackgroundTasks === true)
+            ) {
+              slot.turnOpen = false;
+              slot.daemonTurnActive = false;
+            }
+            if (
+              s.liveState.isWaitingForPermission === false &&
+              s.liveState.isWaitingForUserQuestion === false
+            ) {
+              slot.hasPendingPermission = false;
+            }
+            if (typeof s.liveState.hasRunningBackgroundTasks === 'boolean') {
+              slot.bgHasBgTasks = s.liveState.hasRunningBackgroundTasks;
+            } else if (s.liveState.activeWorkState === 'idle') {
+              slot.bgHasBgTasks = false;
+            }
           }
           put(s.sessionId, strOr(s.title, ''), rowFolder(s), rowStripDotState(s), false);
         }
         warmSessions.forEach((slot, sid) => {
           if (sid === watchedSessionId) return;
           const curRow = pastConvos.find((c) => c && c.sessionId === sid);
+          // Only live/open sessions belong in #live-strip so its membership
+          // matches the Conversations dropdown's live dots 1-to-1; cold warm
+          // transcripts remain cached in warmSessions for instant switching.
+          const isLiveNow = Boolean(
+            (curRow && curRow.live) || isSessionLiveInList(sid),
+          );
+          if (!isLiveNow) return;
           const ls = curRow && curRow.live ? curRow.liveState : null;
           const isWaiting =
             slot.hasPendingPermission ||
@@ -32029,14 +32270,13 @@
           const isWorking =
             slot.turnOpen ||
             slot.daemonTurnActive ||
-            (ls && (ls.hasActivePrompt === true || ls.activeWorkState === 'active'));
+            (ls &&
+              (ls.hasActivePrompt === true ||
+                (ls.activeWorkState === 'active' &&
+                  ls.hasRunningBackgroundTasks !== true)));
           const isBg =
             slot.bgHasBgTasks || (ls && ls.hasRunningBackgroundTasks === true);
-          const isAliveNow =
-            (curRow && curRow.live) ||
-            isSessionLiveInList(sid) ||
-            (slot.bgStream && slot.bgStream.alive);
-          if (isWaiting || isWorking || isBg || (isAliveNow && daemonSessionDead.has(sid))) {
+          if (isWaiting || isWorking || isBg || daemonSessionDead.has(sid)) {
             dropSessionErrorQuiet(sid);
           }
           const st = isWaiting
@@ -32047,9 +32287,7 @@
                 ? 'bg'
                 : sessionErrors.has(sid)
                   ? 'off'
-                  : isAliveNow
-                    ? 'idle'
-                    : 'warm';
+                  : 'idle';
           // A connected warm slot's real-time SSE state is authoritative over a
           // potentially 30s-stale pastConvos poll, so turn_complete flips blue -> green immediately.
           put(sid, slot.title, slot.cwd, st, !!slot.everConnected);
@@ -32057,24 +32295,42 @@
         if (watchedSessionId) {
           const curRow = pastConvos.find((c) => c && c.sessionId === watchedSessionId);
           const barState = $('h1-status') && $('h1-status').dataset.state;
+          // The 1 s live-state poll is the daemon's own in-memory truth and
+          // is as fresh as the SSE frames, so when it speaks for this
+          // session it decides the activity state. Keeping barState even
+          // when the poll said otherwise froze the chip on 'run' after a
+          // turn_complete frame went missing, and on 'idle' after a
+          // prompt_start frame went missing.
+          const pollState =
+            curRow && curRow.live && curRow.liveState
+              ? liveDotState(curRow.liveState)
+              : null;
           let curState = 'warm';
-          if (
+          if (barState === 'paused') {
+            curState = 'paused'; // only the agent sheet knows this one
+          } else if (
+            pollState === 'wait' ||
+            pollState === 'run' ||
+            pollState === 'bg'
+          ) {
+            dropSessionErrorQuiet(watchedSessionId);
+            curState = pollState;
+          } else if (sessionErrors.has(watchedSessionId)) {
+            curState = 'off';
+          } else if (barState === 'off') {
+            curState = 'off';
+          } else if (pollState === 'idle') {
+            curState = 'idle';
+          } else if (
             barState === 'wait' ||
-            barState === 'paused' ||
             barState === 'run' ||
             barState === 'bg'
           ) {
             dropSessionErrorQuiet(watchedSessionId);
             curState = barState;
-          } else if (sessionErrors.has(watchedSessionId)) {
-            curState = 'off';
-          } else if (barState === 'off' || barState === 'idle') {
-            curState = barState;
           } else if (turnOpen || daemonTurnActive) {
             curState = 'run';
-          } else if (curRow && curRow.live) {
-            curState = rowStripDotState(curRow);
-          } else if (watchStreamAlive) {
+          } else if (barState === 'idle' || watchStreamAlive) {
             curState = 'idle';
           }
           const curTitle = watchedSessionTitle || (curRow && strOr(curRow.title, '')) || '';
@@ -32098,9 +32354,13 @@
         if (!box) return;
         const entries = collectStripEntries();
         if (entries.length < 2) {
+          if (typeof closeStripMenu === 'function') closeStripMenu(false);
           if (!box.hidden) box.hidden = true;
           if (chip && !chip.hidden) chip.hidden = true;
           liveStripSig = '';
+          if (typeof liveTickWanted === 'function' && !liveTickWanted()) {
+            stopLiveTick();
+          }
           return;
         }
         const sig = JSON.stringify([
@@ -32112,10 +32372,12 @@
             e.sessionId === watchedSessionId,
           ]),
         ]);
-        if (sig === liveStripSig && box.hidden === liveStripCollapsed) return;
+        const collapsed = liveStripCollapsed || liveStripSheetPause;
+        if (sig === liveStripSig && box.hidden === collapsed) return;
         liveStripSig = sig;
 
-        if (liveStripCollapsed) {
+        if (collapsed) {
+          if (typeof closeStripMenu === 'function') closeStripMenu(false);
           box.hidden = true;
           box.textContent = '';
           if (chip && chipText) {
@@ -32140,9 +32402,11 @@
             if (hasErr) summary += ' · issue';
             else if (hasWait) summary += ' · waiting';
             else if (runningCount > 0) summary += ' · ' + runningCount + ' working';
+            else if (bgCount > 0) summary += ' · background';
             chipText.textContent = summary + ' ▾';
             chip.hidden = false;
           }
+          if (typeof startLiveTick === 'function') startLiveTick();
           return;
         }
 
@@ -32171,9 +32435,13 @@
         let activeNode = null;
         for (const e of entries) {
           const isCurrent = e.sessionId === watchedSessionId;
+          const grp = document.createElement('div');
+          grp.className = isCurrent
+            ? 'live-pill-group is-current'
+            : 'live-pill-group';
           const btn = document.createElement('button');
           btn.type = 'button';
-          btn.className = isCurrent ? 'live-pill in-group' : 'live-pill';
+          btn.className = 'live-pill in-group';
           btn.dataset.session = e.sessionId;
           if (isCurrent) btn.setAttribute('aria-current', 'true');
           const dot = document.createElement('span');
@@ -32192,6 +32460,7 @@
             (e.cwd ? ' (' + e.cwd + ')' : '');
           btn.append(dot, ttl);
           btn.addEventListener('click', () => {
+            closeStripMenu(false);
             switchToConversation(e.sessionId, e.cwd, e.title, {
               hostTerminal: true,
               live: e.state !== 'warm',
@@ -32199,15 +32468,15 @@
           });
           btn.addEventListener('contextmenu', (ev) => {
             ev.preventDefault();
-            openRenameDialog({
+            openStripMenu(btn, {
               sessionId: e.sessionId,
               title: e.title,
+              label,
               cwd: e.cwd,
             });
           });
+          grp.appendChild(btn);
           if (isCurrent) {
-            const grp = document.createElement('div');
-            grp.className = 'live-pill-group';
             const editBtn = document.createElement('button');
             editBtn.type = 'button';
             editBtn.className = 'live-pill-edit';
@@ -32216,18 +32485,29 @@
             editBtn.innerHTML = STRIP_EDIT_SVG;
             editBtn.addEventListener('click', (ev) => {
               ev.stopPropagation();
+              closeStripMenu(false);
               openRenameDialog({
                 sessionId: e.sessionId,
                 title: e.title,
                 cwd: e.cwd,
               });
             });
-            grp.append(btn, editBtn);
-            pills.appendChild(grp);
+            grp.appendChild(editBtn);
             activeNode = grp;
-          } else {
-            pills.appendChild(btn);
           }
+          const endBtn = document.createElement('button');
+          endBtn.type = 'button';
+          endBtn.className = 'live-pill-end';
+          endBtn.setAttribute('aria-label', 'End ' + label);
+          endBtn.title = 'End session';
+          endBtn.innerHTML = STRIP_CLOSE_SVG;
+          endBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            closeStripMenu(false);
+            void endSession(e.sessionId, '"' + label + '"', setStatus);
+          });
+          grp.appendChild(endBtn);
+          pills.appendChild(grp);
         }
         box.appendChild(pills);
         if (prevScrollLeft > 0) pills.scrollLeft = prevScrollLeft;
@@ -32238,7 +32518,99 @@
             activeNode.scrollIntoView({ block: 'nearest', inline: 'nearest' });
           }
         }
+        if (typeof startLiveTick === 'function') startLiveTick();
       }
+
+      // Context menu (right-click / long-press) for #live-strip chips: Rename
+      // and End session, styled and keyboard-navigated like #list-menu.
+      let stripMenuEl = null;
+      let stripMenuFor = null;
+      function stripMenu() {
+        if (stripMenuEl) return stripMenuEl;
+        stripMenuEl = document.createElement('div');
+        stripMenuEl.id = 'strip-menu';
+        stripMenuEl.setAttribute('role', 'menu');
+        stripMenuEl.hidden = true;
+        stripMenuEl.addEventListener('keydown', (e) =>
+          menuKeys(e, stripMenuEl, () => closeStripMenu(true)),
+        );
+        $('app-body').appendChild(stripMenuEl);
+        return stripMenuEl;
+      }
+      function closeStripMenu(refocus) {
+        if (!stripMenuFor) return;
+        const anchor = stripMenuFor.anchor;
+        stripMenuFor = null;
+        if (stripMenuEl) stripMenuEl.hidden = true;
+        if (refocus && anchor && anchor.isConnected) {
+          anchor.focus({ preventScroll: true });
+        }
+      }
+      function openStripMenu(anchor, entry) {
+        if (stripMenuFor && stripMenuFor.sessionId === entry.sessionId) {
+          closeStripMenu(true);
+          return;
+        }
+        closeStripMenu(false);
+        const menu = stripMenu();
+        menu.textContent = '';
+        menu.setAttribute('aria-label', 'Actions for ' + entry.label);
+        const items = [
+          [
+            'Rename',
+            false,
+            () =>
+              openRenameDialog({
+                sessionId: entry.sessionId,
+                title: entry.title,
+                cwd: entry.cwd,
+              }),
+          ],
+          [
+            'End session',
+            true,
+            () =>
+              endSession(
+                entry.sessionId,
+                '"' + entry.label + '"',
+                setStatus,
+              ),
+          ],
+        ];
+        for (const [text, danger, act] of items) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.setAttribute('role', 'menuitem');
+          b.tabIndex = -1;
+          b.textContent = text;
+          if (danger) b.className = 'danger';
+          b.onclick = () => {
+            closeStripMenu(true);
+            void act();
+          };
+          menu.appendChild(b);
+        }
+        stripMenuFor = { anchor, sessionId: entry.sessionId };
+        menu.hidden = false;
+        const r = anchor.getBoundingClientRect();
+        const w = menu.offsetWidth;
+        const h = menu.offsetHeight;
+        const left = Math.min(Math.max(8, r.left), window.innerWidth - 8 - w);
+        let top = r.bottom + 4;
+        if (top + h > window.innerHeight - 4) top = Math.max(4, r.top - 4 - h);
+        menu.style.left = Math.round(left) + 'px';
+        menu.style.top = Math.round(top) + 'px';
+        const first = menu.querySelector('[role="menuitem"]');
+        if (first) first.focus({ preventScroll: true });
+      }
+      document.addEventListener('pointerdown', (e) => {
+        if (!stripMenuFor || !stripMenuEl || stripMenuEl.hidden) return;
+        if (stripMenuEl.contains(e.target) || stripMenuFor.anchor.contains(e.target)) {
+          return;
+        }
+        closeStripMenu(false);
+      });
+      window.addEventListener('resize', () => closeStripMenu(false));
 
       // A row is a switch: the list goes, and with it anything ⌘K opened it
       // over (opening the list shut More and its panel screen), and the
@@ -33105,12 +33477,32 @@
       // it was read from (the resume, archive and delete go there), a
       // conversation listed by two folders shown once, under the first.
       function mergeFolderRows(folders) {
+        // Combine every folder's live-state map up front so a session listed
+        // first in curDirPath's `includeAntigravity=all` raw scan still keeps
+        // its live status even when its live-state entry came from another
+        // folder (or from curDirPath's own `includeAntigravity=all` live-state).
+        // When the same session appears in multiple folders' maps (e.g.
+        // Antigravity multi-workspace URIs + curDirPath's includeAll), pick
+        // the highest `liveSeq` so a slower folder never overwrites fresher state.
+        const allLive = new Map();
+        const allLiveSeq = new Map();
+        for (const cwd of folders) {
+          const got = folderRows.get(cwd);
+          if (!got || !got.live) continue;
+          const seq = typeof got.liveSeq === 'number' ? got.liveSeq : 0;
+          for (const [id, st] of got.live) {
+            if (!allLive.has(id) || seq > (allLiveSeq.get(id) ?? -1)) {
+              allLive.set(id, st);
+              allLiveSeq.set(id, seq);
+            }
+          }
+        }
         const seen = new Set();
         const out = [];
         for (const cwd of folders) {
           const got = folderRows.get(cwd);
           if (!got) continue;
-          for (const s of mergeLiveSessions(got.raw, got.live)) {
+          for (const s of mergeLiveSessions(got.raw, got.live, allLive)) {
             if (!s || !s.sessionId || seen.has(s.sessionId)) continue;
             seen.add(s.sessionId);
             const rowCwd =
@@ -33528,13 +33920,14 @@
       // #190: `spawn` false reads with spawn=0, which answers only from a
       // daemon the gateway already runs for that folder and otherwise says
       // nothing is open there, so asking it about a folder costs no daemon.
-      async function readLiveStates(cwd, spawn) {
+      async function readLiveStates(cwd, spawn, includeAllAntigravity) {
         liveReadsInFlight.set(cwd, (liveReadsInFlight.get(cwd) || 0) + 1);
         try {
           const res = await fetch(
             '/rc/sessions/live-state?workspace=' +
               encodeURIComponent(cwd) +
-              (spawn ? '' : '&spawn=0'),
+              (spawn ? '' : '&spawn=0') +
+              (includeAllAntigravity ? '&includeAntigravity=all' : ''),
             { headers: { Authorization: 'Bearer ' + token() } },
           );
           if (!res.ok) {
@@ -33594,28 +33987,39 @@
       // for them inside the dated list. They are also, by nature, the
       // conversations someone is in right now, which is where the top of a
       // recency list already puts the newest work.
-      function mergeLiveSessions(sessions, live) {
+      function mergeLiveSessions(sessions, live, allLive) {
         const list = Array.isArray(sessions) ? sessions : [];
-        if (!live) return list;
+        const lookup = allLive && allLive.size > 0 ? allLive : live;
+        if (!lookup && !live) return list;
         const seen = new Set();
         const marked = list.map((s) => {
-          if (s && live.has(s.sessionId)) {
+          if (s && lookup && lookup.has(s.sessionId)) {
             seen.add(s.sessionId);
             // #255: and the snapshot entry itself, which the dot is read from.
-            return { ...s, live: true, liveState: live.get(s.sessionId) };
+            return { ...s, live: true, liveState: lookup.get(s.sessionId) };
           }
           return s;
         });
         const only = [];
-        for (const [id, st] of live) {
-          if (seen.has(id)) continue;
-          only.push({
-            sessionId: id,
-            live: true,
-            liveOnly: true,
-            updatedAt: typeof st.updatedAt === 'string' ? st.updatedAt : undefined,
-            liveState: st, // #255
-          });
+        if (live) {
+          for (const [id, st] of live) {
+            if (seen.has(id)) continue;
+            only.push({
+              sessionId: id,
+              live: true,
+              liveOnly: true,
+              ...(typeof st.cwd === 'string' && st.cwd ? { cwd: st.cwd } : {}),
+              ...(typeof st.displayName === 'string' && st.displayName
+                ? { title: st.displayName }
+                : {}),
+              ...(typeof st.engine === 'string' && st.engine
+                ? { engine: st.engine }
+                : {}),
+              updatedAt:
+                typeof st.updatedAt === 'string' ? st.updatedAt : undefined,
+              liveState: st, // #255
+            });
+          }
         }
         return only.concat(marked);
       }
@@ -33640,6 +34044,7 @@
       // agree, with words as the dot's name and title, never colour alone.
       const LIVE_DOT_WORDS = {
         wait: 'waiting on you',
+        paused: 'paused',
         run: 'working',
         bg: 'background work',
         idle: 'open',
@@ -33649,32 +34054,126 @@
         if (st.isWaitingForPermission === true) return 'wait';
         if (st.isWaitingForUserQuestion === true) return 'wait';
         if (st.hasActivePrompt === true) return 'run';
-        if (st.activeWorkState === 'active') return 'run';
+        // activeWorkState counts holds too (background tasks, child holds,
+        // notifications), not only an open turn, so it must not outrank the
+        // dedicated background flag: a session whose only work is background
+        // tasks reads purple, not blue.
         if (st.hasRunningBackgroundTasks === true) return 'bg';
+        if (st.activeWorkState === 'active') return 'run';
         return 'idle';
       }
       function paintLiveDot(dot, s) {
-        const lsState = liveDotState(s.liveState);
-        if (
-          s &&
-          s.sessionId &&
-          (lsState === 'wait' ||
-            lsState === 'run' ||
-            lsState === 'bg' ||
-            daemonSessionDead.has(s.sessionId))
-        ) {
-          dropSessionErrorQuiet(s.sessionId);
+        const sid = s && s.sessionId ? s.sessionId : null;
+        const pollState =
+          s && s.liveState ? liveDotState(s.liveState) : null;
+        let state = pollState || 'idle';
+        if (sid && sid === watchedSessionId) {
+          const barState = $('h1-status') && $('h1-status').dataset.state;
+          if (barState === 'paused') {
+            state = 'paused';
+          } else if (
+            pollState === 'wait' ||
+            pollState === 'run' ||
+            pollState === 'bg'
+          ) {
+            dropSessionErrorQuiet(sid);
+            state = pollState;
+          } else if (sessionErrors.has(sid) || barState === 'off') {
+            state = 'off';
+          } else if (pollState === 'idle') {
+            state = 'idle';
+          } else if (
+            barState === 'wait' ||
+            barState === 'run' ||
+            barState === 'bg'
+          ) {
+            dropSessionErrorQuiet(sid);
+            state = barState;
+          } else if (turnOpen || daemonTurnActive) {
+            state = 'run';
+          } else {
+            state = 'idle';
+          }
+        } else {
+          const slot =
+            sid && typeof warmSessions === 'object' && warmSessions
+              ? warmSessions.get(sid)
+              : null;
+          if (slot && s && s.liveState) {
+            if (
+              s.liveState.hasActivePrompt === false &&
+              (s.liveState.activeWorkState !== 'active' ||
+                s.liveState.hasRunningBackgroundTasks === true)
+            ) {
+              slot.turnOpen = false;
+              slot.daemonTurnActive = false;
+            }
+            if (
+              s.liveState.isWaitingForPermission === false &&
+              s.liveState.isWaitingForUserQuestion === false
+            ) {
+              slot.hasPendingPermission = false;
+            }
+            if (typeof s.liveState.hasRunningBackgroundTasks === 'boolean') {
+              slot.bgHasBgTasks = s.liveState.hasRunningBackgroundTasks;
+            } else if (s.liveState.activeWorkState === 'idle') {
+              slot.bgHasBgTasks = false;
+            }
+          }
+          if (slot && slot.everConnected) {
+            const ls = s && s.liveState ? s.liveState : null;
+            const isWaiting =
+              slot.hasPendingPermission ||
+              (ls &&
+                (ls.isWaitingForPermission === true ||
+                  ls.isWaitingForUserQuestion === true));
+            const isWorking =
+              slot.turnOpen ||
+              slot.daemonTurnActive ||
+              (ls &&
+                (ls.hasActivePrompt === true ||
+                  (ls.activeWorkState === 'active' &&
+                    ls.hasRunningBackgroundTasks !== true)));
+            const isBg =
+              slot.bgHasBgTasks ||
+              (ls && ls.hasRunningBackgroundTasks === true);
+            if (
+              isWaiting ||
+              isWorking ||
+              isBg ||
+              (sid && daemonSessionDead.has(sid))
+            ) {
+              dropSessionErrorQuiet(sid);
+            }
+            state = isWaiting
+              ? 'wait'
+              : isWorking
+                ? 'run'
+                : isBg
+                  ? 'bg'
+                  : sid && sessionErrors.has(sid)
+                    ? 'off'
+                    : 'idle';
+          } else {
+            const lsState = pollState || 'idle';
+            if (
+              sid &&
+              (lsState === 'wait' ||
+                lsState === 'run' ||
+                lsState === 'bg' ||
+                daemonSessionDead.has(sid))
+            ) {
+              dropSessionErrorQuiet(sid);
+            }
+            state =
+              sid && lsState === 'idle' && sessionErrors.has(sid)
+                ? 'off'
+                : lsState;
+          }
         }
-        const state =
-          s &&
-          s.sessionId &&
-          lsState === 'idle' &&
-          sessionErrors.has(s.sessionId)
-            ? 'off'
-            : lsState;
         if (dot.dataset.state === state) return;
         dot.dataset.state = state;
-        const label = state === 'off' ? 'error' : LIVE_DOT_WORDS[state];
+        const label = state === 'off' ? 'error' : LIVE_DOT_WORDS[state] || 'open';
         dot.setAttribute('aria-label', label);
         dot.title = label;
       }
@@ -33810,7 +34309,7 @@
                 headers: { Authorization: 'Bearer ' + token() },
               },
             ),
-            spawn || liveStateNoSpawn() ? readLiveStates(cwd, spawn) : null,
+            spawn || liveStateNoSpawn() ? readLiveStates(cwd, spawn, spawn) : null,
           ]);
           if (!res.ok) {
             const failBody = await res.json().catch(() => null);
@@ -33930,15 +34429,26 @@
       // otherwise only their marks are painted (paintRowMarks).
       const LIVE_TICK_MS = 1000;
       let liveTickId = null;
+      function liveStripVisible() {
+        const box = $('live-strip');
+        const chip = $('live-strip-chip');
+        return Boolean((box && !box.hidden) || (chip && !chip.hidden));
+      }
       function liveTickWanted() {
         return (
-          !document.hidden && listShown() && liveStateNoSpawn() && !!token()
+          !document.hidden &&
+          (listShown() || liveStripVisible()) &&
+          liveStateNoSpawn() &&
+          !!token()
         );
       }
       function startLiveTick() {
-        if (liveTickId !== null || !liveTickWanted()) return;
-        liveTickId = setInterval(liveTick, LIVE_TICK_MS);
-        startListRosterTick();
+        if (!liveTickWanted()) return;
+        if (liveTickId === null) {
+          liveTickId = setInterval(liveTick, LIVE_TICK_MS);
+        }
+        if (listShown()) startListRosterTick();
+        else stopListRosterTick();
       }
       function stopLiveTick() {
         if (liveTickId === null) return;
@@ -33951,12 +34461,16 @@
           stopLiveTick();
           return;
         }
-        for (const cwd of viewFolders()) {
+        // When the live strip is visible, poll every folder we already track
+        // (not only a single filtered folder in viewFolders()) so chips for
+        // other folders keep fresh status dots too.
+        const foldersToPoll = liveStripVisible() ? listFolders() : viewFolders();
+        for (const cwd of foldersToPoll) {
           // A folder whose listing was never read has no rows to mark.
           if (!folderRows.has(cwd) || liveReadsInFlight.has(cwd)) continue;
           if (liveStateRefused.has(cwd)) continue; // #255 R8: until the 30 s read
           const seq = ++liveSeqNext;
-          void readLiveStates(cwd, false).then((live) =>
+          void readLiveStates(cwd, false, cwd === curDirPath).then((live) =>
             liveTickLanded(cwd, seq, live),
           );
         }
@@ -34085,7 +34599,7 @@
         else startLiveTick();
       });
       PANE_QUERY.addEventListener('change', () => {
-        if (listShown()) startLiveTick();
+        if (liveTickWanted()) startLiveTick();
         else stopLiveTick();
       });
 
@@ -38218,6 +38732,19 @@
           }
           pendingAttachmentsBySession.delete(id);
           evictWarmSession(id);
+          // #294/#305: always strip the ended session from every folder's
+          // live-state map immediately (both watched and unwatched) so both
+          // #live-strip and #past-list drop its live dot right away.
+          for (const got of folderRows.values()) {
+            if (got && got.live && typeof got.live.delete === 'function') {
+              got.live.delete(id);
+              if (typeof liveSeqNext === 'number') {
+                got.liveSeq = ++liveSeqNext;
+              }
+            }
+          }
+          const folders = listFolders();
+          pastConvos = withCatalog(mergeFolderRows(folders), folders);
           if (wasWatched) {
             // The session is gone: drop the watch (and any self-heal retry
             // the stream-end may have scheduled) instead of re-attaching to
@@ -38225,14 +38752,6 @@
             // a switch this Unwatch would drop the conversation gone to.
             if (gen === switchGen) $('stop').onclick();
           } else {
-            // #294: a row ended from the list loses its live dot now, not at
-            // the next live-state read.
-            for (const got of folderRows.values()) {
-              if (got && got.live && typeof got.live.delete === 'function')
-                got.live.delete(id);
-            }
-            const folders = listFolders();
-            pastConvos = withCatalog(mergeFolderRows(folders), folders);
             renderList();
             renderLiveStrip();
           }

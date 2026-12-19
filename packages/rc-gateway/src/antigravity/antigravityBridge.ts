@@ -73,17 +73,24 @@ import {
   type SessionDaemon,
 } from '../daemonPool.js';
 import {
+  antigravityConversationsDir,
   archiveAntigravitySessionOnDisk,
   defaultAntigravityAppDataDir,
   deleteAntigravitySessionOnDisk,
   findAntigravitySession,
   getAntigravitySessionStepSignature,
+  hasPendingAntigravityAskQuestionOnDisk,
+  isAntigravityDiskStatusActive,
   isAntigravitySessionOnDisk,
   listAntigravitySessions,
+  listExternallyActiveAntigravitySessions,
   readAntigravityAskQuestionAnswers,
+  readAntigravitySessionStatuses,
   renameAntigravitySessionOnDisk,
   unarchiveAntigravitySessionOnDisk,
+  type AntigravitySessionDiskStatus,
 } from './antigravitySessions.js';
+import { isValidSessionId } from '../sessions/chatsPath.js';
 
 export interface AcpProcessLike {
   stdin: Writable;
@@ -112,9 +119,28 @@ export interface AntigravityBridgeOptions {
    * loaded is not loaded by a read; only `resumeSession` loads it.
    */
   endedSessions?: { has(sessionId: string): boolean };
+  /**
+   * Optional host tab registry (`hostTabs.ts`) so Antigravity sessions running
+   * in a live WSL terminal tab (`qwen-rc attach`) remain visible in live-state
+   * even across gateway restarts or `agy acp` exits.
+   */
+  hostTabs?: {
+    list(): Promise<
+      ReadonlyArray<{
+        sessionId: string;
+        cwd: string;
+        state: string;
+        endedAt?: number;
+      }>
+    >;
+  };
 }
 
 export const AGY_SYNC_DIRNAME = 'agy-sync';
+export const AGY_OPEN_SESSIONS_FILENAME = 'agy-open-sessions.json';
+const AGY_OPEN_SESSIONS_MAX = 32;
+const AGY_HOST_TABS_SYNC_TTL_MS = 2_000;
+const AGY_EXTERNAL_RUNNING_GRACE_MS = 2_000;
 
 export interface AntigravitySyncState {
   sessionId: string;
@@ -122,6 +148,8 @@ export interface AntigravitySyncState {
   updatedAt: number;
   hasActivePrompt: boolean;
   turnId?: string;
+  /** True when explicitly ended via `POST /session/:id/end` so `qwen-rc attach` exits cleanly. */
+  ended?: boolean;
 }
 
 export function antigravitySyncFilePath(
@@ -339,7 +367,19 @@ export interface AntigravityPendingQuestion {
 interface AntigravitySessionRecord {
   sessionId: string;
   workspaceCwd: string;
+  workspaceCwds: string[];
   title?: string;
+  /**
+   * Logically open/live in the gateway (e.g. created, resumed, or attached).
+   * Survives ephemeral `agy acp` exits and restarts; cleared only by explicit
+   * `closeSession`, `evictSession`, or archive/delete on disk.
+   */
+  open: boolean;
+  /** Timestamp when `open` was last set true (used to detect subsequent WSL tab quits). */
+  openedAt?: number;
+  /** Whether the last disk-watch reload saw an externally active run (`RUNNING`/`BUSY`/`CANCELING`). */
+  lastExternalActive: boolean;
+  /** Currently hydrated inside the active `agy acp` child process. */
   loaded: boolean;
   loadingPromise?: Promise<void>;
   replayingLoad: boolean;
@@ -349,6 +389,7 @@ interface AntigravitySessionRecord {
   subscribers: Set<(ev: DaemonEvent) => void>;
   turnFrameListeners: Set<(frameType: string) => void>;
   hasActivePrompt: boolean;
+  lastPromptEndedAt: number;
   currentTurnId?: string;
   currentTurn: DaemonSessionTurnStatus;
   updatedAt: string;
@@ -633,6 +674,19 @@ export class AntigravityBridge {
    */
   private readonly closedOnPurpose = new Set<string>();
   private readonly endedSessions?: { has(sessionId: string): boolean };
+  private readonly hostTabs?: {
+    list(): Promise<
+      ReadonlyArray<{
+        sessionId: string;
+        cwd: string;
+        state: string;
+        endedAt?: number;
+      }>
+    >;
+  };
+  private readonly liveHostTabSessions = new Set<string>();
+  private lastHostTabsSyncAt = 0;
+  private hostTabsSyncPromise: Promise<void> | null = null;
   private diskWatchTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(opts: AntigravityBridgeOptions = {}) {
@@ -641,6 +695,7 @@ export class AntigravityBridge {
     this.rcDir = opts.rcDir ?? join(homedir(), '.qwen', 'rc');
     this.diskWatchPollMs = opts.diskWatchPollMs ?? 1_500;
     this.endedSessions = opts.endedSessions;
+    this.hostTabs = opts.hostTabs;
     this.defaultWorkspaceCwd = resolve(
       opts.defaultWorkspaceCwd ?? process.cwd(),
     );
@@ -651,6 +706,223 @@ export class AntigravityBridge {
           stdio: ['pipe', 'pipe', 'pipe'],
           env: { ...process.env },
         }) as ChildProcessWithoutNullStreams);
+    this.loadPersistedOpenSessions();
+  }
+
+  private openSessionsFilePath(): string {
+    return join(this.rcDir, AGY_OPEN_SESSIONS_FILENAME);
+  }
+
+  private loadPersistedOpenSessions(): void {
+    try {
+      const raw = readFileSync(this.openSessionsFilePath(), 'utf8');
+      const parsed = JSON.parse(raw) as {
+        sessions?: Array<{
+          sessionId?: unknown;
+          workspaceCwd?: unknown;
+          openedAt?: unknown;
+        }>;
+      };
+      if (!parsed || !Array.isArray(parsed.sessions)) return;
+      const convDir = antigravityConversationsDir(this.appDataDir);
+      let pruned = false;
+      for (const item of parsed.sessions) {
+        if (!item || typeof item !== 'object') continue;
+        const sid = item.sessionId;
+        if (typeof sid !== 'string' || !isValidSessionId(sid)) continue;
+        if (this.endedSessions?.has(sid)) {
+          pruned = true;
+          continue;
+        }
+        if (!existsSync(join(convDir, `${sid}.db`))) {
+          pruned = true;
+          continue;
+        }
+        const cwd =
+          typeof item.workspaceCwd === 'string' && item.workspaceCwd.trim()
+            ? item.workspaceCwd.trim()
+            : undefined;
+        const rec = this.getOrCreateRecord(sid, cwd);
+        rec.open = true;
+        if (
+          typeof item.openedAt === 'number' &&
+          Number.isFinite(item.openedAt)
+        ) {
+          rec.openedAt = item.openedAt;
+        }
+      }
+      if (pruned) this.savePersistedOpenSessions();
+    } catch {
+      // missing or unreadable - start clean
+    }
+  }
+
+  private savePersistedOpenSessions(): void {
+    try {
+      const openList: Array<{
+        sessionId: string;
+        workspaceCwd: string;
+        openedAt?: number;
+      }> = [];
+      for (const [, rec] of this.sessions) {
+        if (!rec.open) continue;
+        if (this.closedOnPurpose.has(rec.sessionId)) continue;
+        openList.push({
+          sessionId: rec.sessionId,
+          workspaceCwd: rec.workspaceCwd,
+          ...(typeof rec.openedAt === 'number'
+            ? { openedAt: rec.openedAt }
+            : {}),
+        });
+      }
+      const trimmed = openList.slice(-AGY_OPEN_SESSIONS_MAX);
+      mkdirSync(this.rcDir, { recursive: true, mode: 0o700 });
+      const file = this.openSessionsFilePath();
+      const tmp = `${file}.tmp.${process.pid}.${Date.now()}`;
+      writeFileSync(tmp, `${JSON.stringify({ v: 1, sessions: trimmed })}\n`, {
+        mode: 0o600,
+      });
+      renameSync(tmp, file);
+    } catch {
+      // best-effort persistence
+    }
+  }
+
+  private markSessionOpen(rec: AntigravitySessionRecord): void {
+    const wasOpen = rec.open;
+    rec.open = true;
+    rec.openedAt = Date.now();
+    // Move to the end of the map for LRU ordering when capping persisted open sessions.
+    this.sessions.delete(rec.sessionId);
+    this.sessions.set(rec.sessionId, rec);
+    if (!wasOpen) {
+      this.savePersistedOpenSessions();
+    }
+  }
+
+  /**
+   * Clear any prior `ended: true` sync marker when a conversation is explicitly
+   * opened or attached so a newly started WSL tab does not immediately exit.
+   */
+  clearEndedSyncMarker(sessionId: string): void {
+    const existing = readAntigravitySyncState(this.rcDir, sessionId);
+    if (!existing || existing.ended !== true) return;
+    const rec = this.sessions.get(sessionId);
+    const nextEpoch = Math.max(existing.epoch, rec?.syncEpoch ?? 0) + 1;
+    if (rec) {
+      rec.syncEpoch = nextEpoch;
+      rec.lastSyncWriteAt = Date.now();
+    }
+    writeAntigravitySyncState(this.rcDir, {
+      sessionId,
+      epoch: nextEpoch,
+      updatedAt: Date.now(),
+      hasActivePrompt: rec?.hasActivePrompt ?? false,
+      ...(rec?.currentTurnId ? { turnId: rec.currentTurnId } : {}),
+    });
+  }
+
+  /**
+   * Refresh the set of Antigravity sessions with a live WSL host tab
+   * (`qwen-rc attach`), throttled so 1 s live-state polls never spam `/proc`.
+   * Also closes `rec.open` when a tracked WSL tab exits cleanly (`quit` /
+   * `closed`) and no web/phone subscriber is watching the conversation.
+   * Never spawns `agy acp`.
+   */
+  async syncFromHostTabs(force = false): Promise<void> {
+    if (!this.hostTabs) return;
+    const now = Date.now();
+    if (!force && now - this.lastHostTabsSyncAt < AGY_HOST_TABS_SYNC_TTL_MS) {
+      return;
+    }
+    if (this.hostTabsSyncPromise) {
+      return this.hostTabsSyncPromise;
+    }
+    const run = (async () => {
+      try {
+        const tabs = await this.hostTabs!.list();
+        const prevLiveTabs = new Set(this.liveHostTabSessions);
+        this.liveHostTabSessions.clear();
+        const convDir = antigravityConversationsDir(this.appDataDir);
+        const latestEndedBySession = new Map<
+          string,
+          { state: string; endedAt?: number }
+        >();
+        for (const tab of tabs) {
+          if (!tab) continue;
+          const sid = tab.sessionId;
+          if (!isValidSessionId(sid)) continue;
+          if (tab.state === 'live') {
+            if (
+              this.closedOnPurpose.has(sid) ||
+              this.endedSessions?.has(sid) === true
+            ) {
+              continue;
+            }
+            if (!existsSync(join(convDir, `${sid}.db`))) continue;
+            this.liveHostTabSessions.add(sid);
+            this.getOrCreateRecord(sid, tab.cwd);
+          } else if (tab.state === 'quit' || tab.state === 'closed') {
+            const prev = latestEndedBySession.get(sid);
+            const endedAt =
+              typeof tab.endedAt === 'number' ? tab.endedAt : undefined;
+            if (
+              !prev ||
+              (endedAt !== undefined &&
+                (prev.endedAt === undefined || endedAt > prev.endedAt))
+            ) {
+              latestEndedBySession.set(sid, { state: tab.state, endedAt });
+            }
+          }
+        }
+        // When a tracked WSL `agy` tab exits cleanly and no browser/phone
+        // client is watching the session, clear `rec.open` so its live chip
+        // and dropdown dot clear automatically (matching Qwen's `/quit`).
+        let closedAny = false;
+        for (const [sid, rec] of this.sessions) {
+          if (!rec.open) continue;
+          if (this.liveHostTabSessions.has(sid)) continue;
+          if (rec.subscribers.size > 0 || rec.hasActivePrompt) continue;
+          const endedTab = latestEndedBySession.get(sid);
+          if (!endedTab) continue;
+          const transitionedNow = prevLiveTabs.has(sid);
+          const endedAfterOpen =
+            endedTab.endedAt !== undefined &&
+            rec.openedAt !== undefined &&
+            endedTab.endedAt >= rec.openedAt;
+          if (transitionedNow || endedAfterOpen) {
+            const wasLoaded = rec.loaded;
+            rec.open = false;
+            rec.loaded = false;
+            rec.lastExternalActive = false;
+            rec.pendingPermissions.clear();
+            rec.pendingQuestions.clear();
+            rec.runningToolCallIds.clear();
+            if (wasLoaded && this.proc) {
+              void this.rpc('session/close', { sessionId: sid }).catch(
+                () => {},
+              );
+            }
+            closedAny = true;
+          }
+        }
+        if (closedAny) {
+          this.savePersistedOpenSessions();
+        }
+      } catch {
+        // best-effort host tab sync
+      } finally {
+        this.lastHostTabsSyncAt = Date.now();
+      }
+    })();
+    this.hostTabsSyncPromise = run;
+    try {
+      await run;
+    } finally {
+      if (this.hostTabsSyncPromise === run) {
+        this.hostTabsSyncPromise = null;
+      }
+    }
   }
 
   private getSessionDiskSignature(sessionId: string): string {
@@ -714,6 +986,21 @@ export class AntigravityBridge {
       const sig = this.getSessionDiskSignature(rec.sessionId);
       if (sig === rec.lastDiskSignature) {
         rec.pendingDiskSignature = undefined;
+        // If an external WSL turn finished without writing further steps after
+        // the last incremental delta, emit the real `turn_complete` now.
+        if (rec.lastExternalActive) {
+          const disk = readAntigravitySessionStatuses(
+            [rec.sessionId],
+            this.appDataDir,
+          ).get(rec.sessionId);
+          if (!isAntigravityDiskStatusActive(disk?.status)) {
+            rec.lastExternalActive = false;
+            this.appendEvent(rec, 'turn_complete', {
+              sessionId: rec.sessionId,
+              stopReason: 'end_turn',
+            });
+          }
+        }
         continue;
       }
       if (rec.pendingDiskSignature !== sig) {
@@ -781,7 +1068,13 @@ export class AntigravityBridge {
   ): AntigravitySessionRecord {
     const existing = this.sessions.get(sessionId);
     if (existing) {
-      if (workspaceCwd) existing.workspaceCwd = resolve(workspaceCwd);
+      if (workspaceCwd) {
+        const resolved = resolve(workspaceCwd);
+        existing.workspaceCwd = resolved;
+        if (!existing.workspaceCwds.includes(resolved)) {
+          existing.workspaceCwds.push(resolved);
+        }
+      }
       return existing;
     }
     const disk = findAntigravitySession(
@@ -792,11 +1085,20 @@ export class AntigravityBridge {
     const resolvedCwd = resolve(
       workspaceCwd ?? disk?.cwd ?? this.defaultWorkspaceCwd,
     );
+    const workspaceCwds = disk?.workspaceCwds
+      ? [...disk.workspaceCwds]
+      : [resolvedCwd];
+    if (!workspaceCwds.includes(resolvedCwd)) {
+      workspaceCwds.unshift(resolvedCwd);
+    }
     const existingSync = readAntigravitySyncState(this.rcDir, sessionId);
     const rec: AntigravitySessionRecord = {
       sessionId,
       workspaceCwd: resolvedCwd,
+      workspaceCwds,
       ...(disk?.title ? { title: disk.title } : {}),
+      open: false,
+      lastExternalActive: false,
       loaded: false,
       replayingLoad: false,
       events: [],
@@ -805,6 +1107,7 @@ export class AntigravityBridge {
       subscribers: new Set(),
       turnFrameListeners: new Set(),
       hasActivePrompt: false,
+      lastPromptEndedAt: 0,
       currentTurn: {
         sessionId,
         state: 'idle',
@@ -979,13 +1282,20 @@ export class AntigravityBridge {
         typeof update['toolCallId'] === 'string' && update['toolCallId']
           ? update['toolCallId']
           : undefined;
+      if (su === 'user_message_chunk') {
+        // Any subsequent user turn supersedes earlier pending ask_question prompts.
+        rec.pendingQuestions.clear();
+      }
       if (
         (su === 'tool_call' || su === 'tool_call_update') &&
         toolCallId &&
         update['name'] !== 'ask_question'
       ) {
         const status = update['status'];
-        if (status === 'in_progress' || status === 'pending') {
+        if (
+          !rec.replayingLoad &&
+          (status === 'in_progress' || status === 'pending')
+        ) {
           rec.runningToolCallIds.add(toolCallId);
         } else if (
           status === 'completed' ||
@@ -993,6 +1303,17 @@ export class AntigravityBridge {
           status === 'cancelled'
         ) {
           rec.runningToolCallIds.delete(toolCallId);
+          rec.pendingPermissions.delete(toolCallId);
+          rec.pendingQuestions.delete(toolCallId);
+        }
+      } else if (su === 'tool_call_update' && toolCallId) {
+        const status = update['status'];
+        if (
+          status === 'completed' ||
+          status === 'failed' ||
+          status === 'cancelled'
+        ) {
+          rec.pendingQuestions.delete(toolCallId);
         }
       }
 
@@ -1014,6 +1335,11 @@ export class AntigravityBridge {
         const userAnswer = toolCallId
           ? rec.askQuestionAnswers?.get(toolCallId)
           : undefined;
+        const askStatus = update['status'];
+        const askAlreadyTerminal =
+          askStatus === 'completed' ||
+          askStatus === 'failed' ||
+          askStatus === 'cancelled';
         if (rec.replayingLoad && userAnswer) {
           this.appendEvent(rec, 'session_update', {
             sessionId,
@@ -1025,7 +1351,7 @@ export class AntigravityBridge {
               },
             },
           });
-        } else if (!userAnswer) {
+        } else if (!userAnswer && !askAlreadyTerminal) {
           const args =
             (update['args'] as { questions?: unknown } | undefined) ??
             (update['rawInput'] as { questions?: unknown } | undefined);
@@ -1222,6 +1548,10 @@ export class AntigravityBridge {
       for (const [, rec] of this.sessions) {
         rec.loaded = false;
         rec.hasActivePrompt = false;
+        rec.lastPromptEndedAt = Date.now();
+        rec.pendingPermissions.clear();
+        rec.pendingQuestions.clear();
+        rec.runningToolCallIds.clear();
       }
     };
 
@@ -1255,7 +1585,8 @@ export class AntigravityBridge {
 
   /** #294: ended on purpose and not loaded since: a read leaves it ended. */
   private endedAndUnloaded(sessionId: string): boolean {
-    if (this.sessions.get(sessionId)?.loaded) return false;
+    const rec = this.sessions.get(sessionId);
+    if (rec?.loaded || rec?.open) return false;
     return (
       this.closedOnPurpose.has(sessionId) ||
       this.endedSessions?.has(sessionId) === true
@@ -1293,6 +1624,17 @@ export class AntigravityBridge {
       }
       this.proc = null;
       this.initPromise = null;
+      // The fresh `agy acp` process starts with no loaded sessions; mark them
+      // unloaded so subsequent calls re-hydrate via `session/load`, while
+      // preserving `rec.open` so they stay live in live-state snapshots.
+      for (const [, rec] of this.sessions) {
+        rec.loaded = false;
+        if (!rec.hasActivePrompt) {
+          rec.pendingPermissions.clear();
+          rec.pendingQuestions.clear();
+          rec.runningToolCallIds.clear();
+        }
+      }
     }
     await this.ensureProcess();
   }
@@ -1302,6 +1644,7 @@ export class AntigravityBridge {
     opts?: {
       forceFreshProcess?: boolean;
       emitDeltaToSubscribers?: boolean;
+      markOpen?: boolean;
     },
   ): Promise<void> {
     if (rec.loadingPromise) {
@@ -1333,6 +1676,9 @@ export class AntigravityBridge {
         });
         this.applySessionStatePayload(rec, result);
         rec.loaded = true;
+        if (opts?.markOpen) {
+          this.markSessionOpen(rec);
+        }
         rec.lastDiskSignature = this.getSessionDiskSignature(rec.sessionId);
         rec.pendingDiskSignature = undefined;
       } catch (err) {
@@ -1356,7 +1702,13 @@ export class AntigravityBridge {
         for (const block of deltaBlocks) {
           this.appendEvent(rec, 'session_update', block.data);
         }
-        if (deltaBlocks.length > 0) {
+        const disk = readAntigravitySessionStatuses(
+          [rec.sessionId],
+          this.appDataDir,
+        ).get(rec.sessionId);
+        const stillRunning = isAntigravityDiskStatusActive(disk?.status);
+        rec.lastExternalActive = stillRunning;
+        if (deltaBlocks.length > 0 && !stillRunning) {
           this.appendEvent(rec, 'turn_complete', {
             sessionId: rec.sessionId,
             stopReason: 'end_turn',
@@ -1403,6 +1755,8 @@ export class AntigravityBridge {
         : randomUUID();
     const rec = this.getOrCreateRecord(sessionId, workspaceCwd);
     rec.loaded = true;
+    this.markSessionOpen(rec);
+    this.clearEndedSyncMarker(sessionId);
     rec.lastDiskSignature = this.getSessionDiskSignature(sessionId);
     this.applySessionStatePayload(rec, result);
     return {
@@ -1430,6 +1784,7 @@ export class AntigravityBridge {
       disk?.cwd ?? req.workspaceCwd ?? this.defaultWorkspaceCwd,
     );
     const rec = this.getOrCreateRecord(sessionId, effectiveCwd);
+    this.clearEndedSyncMarker(sessionId);
 
     // Reload from ACP unless a turn is currently streaming in memory.
     // If the SQLite file on disk changed externally (e.g., from a WSL terminal tab),
@@ -1440,7 +1795,10 @@ export class AntigravityBridge {
         rec.loaded && currentSig !== rec.lastDiskSignature;
       await this.reloadSessionFromAcp(rec, {
         forceFreshProcess: diskChangedExternally,
+        markOpen: true,
       });
+    } else {
+      this.markSessionOpen(rec);
     }
 
     const lastEventId = rec.nextEventId - 1;
@@ -1625,6 +1983,7 @@ export class AntigravityBridge {
           ? result['stopReason']
           : 'end_turn';
       rec.hasActivePrompt = false;
+      rec.lastPromptEndedAt = Date.now();
       rec.runningToolCallIds.clear();
       rec.currentTurn = {
         sessionId,
@@ -1644,6 +2003,7 @@ export class AntigravityBridge {
       return { stopReason } as PromptResult;
     } catch (err) {
       rec.hasActivePrompt = false;
+      rec.lastPromptEndedAt = Date.now();
       rec.runningToolCallIds.clear();
       const message = err instanceof Error ? err.message : String(err);
       rec.currentTurn = {
@@ -1675,6 +2035,7 @@ export class AntigravityBridge {
     if (!this.ownsSession(sessionId)) {
       throw new UnknownSessionError(sessionId);
     }
+    this.sessions.get(sessionId)?.runningToolCallIds.clear();
     await this.rpc('session/cancel', { sessionId });
   }
 
@@ -1683,23 +2044,61 @@ export class AntigravityBridge {
       throw new UnknownSessionError(sessionId);
     }
     this.closedOnPurpose.add(sessionId); // #294
+    this.liveHostTabSessions.delete(sessionId);
     const rec = this.sessions.get(sessionId);
-    if (rec?.loaded) {
-      try {
-        await this.rpc('session/close', { sessionId });
-      } catch {
-        // best-effort close
+    if (rec) {
+      const wasLoaded = rec.loaded;
+      const hadSubscribers = rec.subscribers.size > 0;
+      if (wasLoaded && this.proc) {
+        if (rec.hasActivePrompt) {
+          try {
+            await this.rpc('session/cancel', { sessionId });
+          } catch {
+            // best-effort cancel before close
+          }
+        }
+        try {
+          await this.rpc('session/close', { sessionId });
+        } catch {
+          // best-effort close
+        }
       }
+      const wasOpen = rec.open;
+      rec.open = false;
       rec.loaded = false;
       rec.hasActivePrompt = false;
+      rec.lastExternalActive = false;
       rec.pendingPermissions.clear();
       rec.pendingQuestions.clear();
       rec.runningToolCallIds.clear();
-      this.appendEvent(rec, 'session_died', {
-        sessionId,
-        reason: 'ended_by_client',
-      });
+      if (wasOpen || wasLoaded) {
+        this.savePersistedOpenSessions();
+      }
+      if (wasLoaded || hadSubscribers) {
+        this.appendEvent(rec, 'session_died', {
+          sessionId,
+          reason: 'ended_by_client',
+        });
+      }
     }
+    // Signal any attached WSL `qwen-rc attach` (`agy --resume`) host tab to
+    // exit cleanly (exit code 0 -> reason 'quit'), even if the session was not
+    // hydrated in `agy acp`.
+    const existingSync = readAntigravitySyncState(this.rcDir, sessionId);
+    const nextEpoch =
+      Math.max(existingSync?.epoch ?? 0, rec?.syncEpoch ?? 0) + 1;
+    const now = Date.now();
+    if (rec) {
+      rec.syncEpoch = nextEpoch;
+      rec.lastSyncWriteAt = now;
+    }
+    writeAntigravitySyncState(this.rcDir, {
+      sessionId,
+      epoch: nextEpoch,
+      updatedAt: now,
+      hasActivePrompt: false,
+      ended: true,
+    });
   }
 
   /**
@@ -1707,10 +2106,12 @@ export class AntigravityBridge {
    * deleted on disk so `ownsSession(id)` reflects disk truth.
    */
   async evictSession(sessionId: string): Promise<void> {
+    this.liveHostTabSessions.delete(sessionId);
     if (this.sessions.has(sessionId)) {
       await this.closeSession(sessionId).catch(() => {});
       this.closedOnPurpose.delete(sessionId);
       this.sessions.delete(sessionId);
+      this.savePersistedOpenSessions();
       this.ensureDiskWatcher();
     }
     try {
@@ -1794,35 +2195,85 @@ export class AntigravityBridge {
     return false;
   }
 
-  async sessionStatus(sessionId: string): Promise<DaemonSessionSummary> {
-    const rec = await this.ensureSessionLoaded(sessionId);
-    const pendingPermissions = [...rec.pendingPermissions.values()];
-    const pendingQuestions = [...rec.pendingQuestions.values()];
-    const pendingInteractions = [...pendingPermissions, ...pendingQuestions];
-    const isWaitingForPermission = pendingPermissions.length > 0;
-    const isWaitingForUserQuestion = pendingQuestions.length > 0;
+  private computeLiveFields(
+    rec: AntigravitySessionRecord,
+    diskStatus?: AntigravitySessionDiskStatus,
+  ): {
+    hasActivePrompt: boolean;
+    activeWorkState: 'active' | 'idle';
+    isWaitingForPermission: boolean;
+    isWaitingForUserQuestion: boolean;
+    hasPendingPermission: boolean;
+    hasRunningBackgroundTasks: boolean;
+    pendingInteractionCount: number;
+  } {
+    const rawDiskStatus = diskStatus?.status ?? '';
+    const outsideGrace =
+      Date.now() - rec.lastPromptEndedAt > AGY_EXTERNAL_RUNNING_GRACE_MS;
+    const externalRunning =
+      !rec.hasActivePrompt &&
+      outsideGrace &&
+      isAntigravityDiskStatusActive(rawDiskStatus);
+    const externalWaiting =
+      !rec.hasActivePrompt &&
+      outsideGrace &&
+      (rawDiskStatus === 'CASCADE_RUN_STATUS_WAITING_FOR_USER' ||
+        (externalRunning &&
+          hasPendingAntigravityAskQuestionOnDisk(
+            rec.sessionId,
+            this.appDataDir,
+          )));
+    const hasActivePrompt = rec.hasActivePrompt || externalRunning;
+    const isWaitingForPermission = rec.pendingPermissions.size > 0;
+    const isWaitingForUserQuestion =
+      rec.pendingQuestions.size > 0 || externalWaiting;
     const hasPendingPermission =
       isWaitingForPermission || isWaitingForUserQuestion;
     const hasRunningBackgroundTasks =
-      !rec.hasActivePrompt && rec.runningToolCallIds.size > 0;
+      !hasActivePrompt && rec.runningToolCallIds.size > 0;
+    const pendingInteractionCount =
+      rec.pendingPermissions.size +
+      rec.pendingQuestions.size +
+      (externalWaiting && rec.pendingQuestions.size === 0 ? 1 : 0);
     const activeWorkState =
-      rec.hasActivePrompt || hasPendingPermission || hasRunningBackgroundTasks
+      hasActivePrompt || hasPendingPermission || hasRunningBackgroundTasks
         ? 'active'
         : 'idle';
     return {
-      sessionId: rec.sessionId,
-      workspaceCwd: rec.workspaceCwd,
-      cwd: rec.workspaceCwd,
-      displayName: rec.title ?? null,
-      updatedAt: rec.updatedAt,
-      clientCount: Math.max(1, rec.subscribers.size),
-      hasActivePrompt: rec.hasActivePrompt,
+      hasActivePrompt,
       activeWorkState,
       isWaitingForPermission,
       isWaitingForUserQuestion,
       hasPendingPermission,
       hasRunningBackgroundTasks,
-      pendingInteractionCount: pendingInteractions.length,
+      pendingInteractionCount,
+    };
+  }
+
+  async sessionStatus(sessionId: string): Promise<DaemonSessionSummary> {
+    const rec = await this.ensureSessionLoaded(sessionId);
+    const pendingPermissions = [...rec.pendingPermissions.values()];
+    const pendingQuestions = [...rec.pendingQuestions.values()];
+    const pendingInteractions = [...pendingPermissions, ...pendingQuestions];
+    const diskStatus = readAntigravitySessionStatuses(
+      [sessionId],
+      this.appDataDir,
+    ).get(sessionId);
+    const live = this.computeLiveFields(rec, diskStatus);
+    return {
+      sessionId: rec.sessionId,
+      workspaceCwd: rec.workspaceCwd,
+      cwd: rec.workspaceCwd,
+      displayName: rec.title ?? diskStatus?.title ?? null,
+      updatedAt: diskStatus?.updatedAt ?? rec.updatedAt,
+      clientCount: Math.max(1, rec.subscribers.size),
+      hasActivePrompt: live.hasActivePrompt,
+      activeWorkState: live.activeWorkState,
+      isWaitingForPermission: live.isWaitingForPermission,
+      isWaitingForUserQuestion: live.isWaitingForUserQuestion,
+      hasPendingPermission: live.hasPendingPermission,
+      hasRunningBackgroundTasks: live.hasRunningBackgroundTasks,
+      pendingInteractionCount: live.pendingInteractionCount,
       pendingInteractions,
       pendingPermissions,
       pendingQuestions,
@@ -2188,36 +2639,112 @@ export class AntigravityBridge {
     workspaceCwd?: string,
   ): Array<Record<string, unknown>> {
     const target = workspaceCwd ? resolve(workspaceCwd) : undefined;
-    const out: Array<Record<string, unknown>> = [];
+    const candidates: AntigravitySessionRecord[] = [];
+    const candidateIds = new Set<string>();
     for (const [, rec] of this.sessions) {
-      if (!rec.loaded) continue;
-      if (target && rec.workspaceCwd !== target) continue;
-      const isWaitingForPermission = rec.pendingPermissions.size > 0;
-      const isWaitingForUserQuestion = rec.pendingQuestions.size > 0;
-      const hasPendingPermission =
-        isWaitingForPermission || isWaitingForUserQuestion;
-      const hasRunningBackgroundTasks =
-        !rec.hasActivePrompt && rec.runningToolCallIds.size > 0;
-      const pendingInteractionCount =
-        rec.pendingPermissions.size + rec.pendingQuestions.size;
-      const activeWorkState =
-        rec.hasActivePrompt || hasPendingPermission || hasRunningBackgroundTasks
-          ? 'active'
-          : 'idle';
+      const hasLiveTab = this.liveHostTabSessions.has(rec.sessionId);
+      if (!rec.open && !rec.loaded && !hasLiveTab) continue;
+      if (this.closedOnPurpose.has(rec.sessionId)) continue;
+      if (
+        !rec.loaded &&
+        !rec.open &&
+        this.endedSessions?.has(rec.sessionId) === true
+      ) {
+        continue;
+      }
+      candidates.push(rec);
+      candidateIds.add(rec.sessionId);
+    }
+
+    const externalActive = listExternallyActiveAntigravitySessions(
+      this.appDataDir,
+    );
+    const statuses = readAntigravitySessionStatuses(
+      candidates.map((r) => r.sessionId),
+      this.appDataDir,
+    );
+    const out: Array<Record<string, unknown>> = [];
+    let prunedPersisted = false;
+    for (const rec of candidates) {
+      const disk = statuses.get(rec.sessionId);
+      if (disk && !disk.activeOnDisk && !rec.loaded) {
+        // Archived or deleted on disk while unloaded: stop advertising as live.
+        if (rec.open) {
+          rec.open = false;
+          prunedPersisted = true;
+        }
+        this.liveHostTabSessions.delete(rec.sessionId);
+        continue;
+      }
+      if (disk) {
+        if (disk.title) rec.title = disk.title;
+        if (disk.updatedAt) rec.updatedAt = disk.updatedAt;
+        if (disk.workspaceCwds.length > 0) {
+          for (const w of disk.workspaceCwds) {
+            if (!rec.workspaceCwds.includes(w)) rec.workspaceCwds.push(w);
+          }
+        }
+      }
+      if (
+        target &&
+        rec.workspaceCwd !== target &&
+        !rec.workspaceCwds.includes(target)
+      ) {
+        continue;
+      }
+      const live = this.computeLiveFields(rec, disk);
       out.push({
         sessionId: rec.sessionId,
         cwd: rec.workspaceCwd,
+        ...(rec.title ? { displayName: rec.title } : {}),
         engine: 'antigravity',
         clientCount: Math.max(1, rec.subscribers.size),
-        hasActivePrompt: rec.hasActivePrompt,
-        activeWorkState,
-        isWaitingForPermission,
-        isWaitingForUserQuestion,
-        hasPendingPermission,
-        hasRunningBackgroundTasks,
-        pendingInteractionCount,
+        hasActivePrompt: live.hasActivePrompt,
+        activeWorkState: live.activeWorkState,
+        isWaitingForPermission: live.isWaitingForPermission,
+        isWaitingForUserQuestion: live.isWaitingForUserQuestion,
+        hasPendingPermission: live.hasPendingPermission,
+        hasRunningBackgroundTasks: live.hasRunningBackgroundTasks,
+        pendingInteractionCount: live.pendingInteractionCount,
         updatedAt: rec.updatedAt,
       });
+    }
+    // Include standalone CLI `agy` sessions that are actively running on disk
+    // (within the staleness cutoff) even if not opened via RC UI or `qwen-rc attach`.
+    for (const ext of externalActive) {
+      if (candidateIds.has(ext.sessionId)) continue;
+      if (
+        this.closedOnPurpose.has(ext.sessionId) ||
+        this.endedSessions?.has(ext.sessionId) === true
+      ) {
+        continue;
+      }
+      const cwd = ext.workspaceCwds[0] ?? this.defaultWorkspaceCwd;
+      if (target && cwd !== target && !ext.workspaceCwds.includes(target)) {
+        continue;
+      }
+      const isWaitingForUserQuestion = hasPendingAntigravityAskQuestionOnDisk(
+        ext.sessionId,
+        this.appDataDir,
+      );
+      out.push({
+        sessionId: ext.sessionId,
+        cwd,
+        ...(ext.title ? { displayName: ext.title } : {}),
+        engine: 'antigravity',
+        clientCount: 1,
+        hasActivePrompt: true,
+        activeWorkState: 'active',
+        isWaitingForPermission: false,
+        isWaitingForUserQuestion,
+        hasPendingPermission: isWaitingForUserQuestion,
+        hasRunningBackgroundTasks: false,
+        pendingInteractionCount: isWaitingForUserQuestion ? 1 : 0,
+        updatedAt: ext.updatedAt ?? new Date().toISOString(),
+      });
+    }
+    if (prunedPersisted) {
+      this.savePersistedOpenSessions();
     }
     return out;
   }
@@ -2624,8 +3151,11 @@ export function createCompositeSessionDaemon(
       return qwenDaemon.sessionSavedWorkflow(sessionId, name, clientId);
     },
 
-    async getSessionLiveState(workspaceCwd) {
-      const agyLive = antigravity.getLiveSessionsForWorkspace(workspaceCwd);
+    async getSessionLiveState(workspaceCwd, opts) {
+      await antigravity.syncFromHostTabs();
+      const agyLive = antigravity.getLiveSessionsForWorkspace(
+        opts?.includeAllAntigravity ? undefined : workspaceCwd,
+      );
       try {
         const base = (await qwenDaemon.getSessionLiveState(workspaceCwd)) as
           | Record<string, unknown>
@@ -2649,8 +3179,11 @@ export function createCompositeSessionDaemon(
       }
     },
 
-    async peekSessionLiveState(workspaceCwd) {
-      const agyLive = antigravity.getLiveSessionsForWorkspace(workspaceCwd);
+    async peekSessionLiveState(workspaceCwd, opts) {
+      await antigravity.syncFromHostTabs();
+      const agyLive = antigravity.getLiveSessionsForWorkspace(
+        opts?.includeAllAntigravity ? undefined : workspaceCwd,
+      );
       const base = (await qwenDaemon.peekSessionLiveState?.(workspaceCwd)) as
         | Record<string, unknown>
         | undefined;

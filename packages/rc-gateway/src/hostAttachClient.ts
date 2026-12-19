@@ -685,12 +685,18 @@ export async function runHostAttach(deps: HostAttachRunDeps): Promise<number> {
         ? (readAntigravitySyncState(deps.rcDir, activeSid)?.epoch ?? 0)
         : 0;
       let reloadedForSync = false;
+      let endedForSync = false;
       const reloadController = new AbortController();
       const pollTimer = isAgy
         ? setInterval(() => {
-            if (reloadedForSync) return;
+            if (reloadedForSync || endedForSync) return;
             const sync = readAntigravitySyncState(deps.rcDir, activeSid);
             if (!sync || sync.epoch <= lastSeenEpoch) return;
+            if (sync.ended === true) {
+              endedForSync = true;
+              reloadController.abort();
+              return;
+            }
             if (
               !sync.hasActivePrompt &&
               nowFn() - sync.updatedAt >= agySyncQuietMs
@@ -721,6 +727,12 @@ export async function runHostAttach(deps: HostAttachRunDeps): Promise<number> {
       } finally {
         if (pollTimer !== undefined) clearInterval(pollTimer);
         restore();
+      }
+      if (endedForSync) {
+        stderr(
+          `qwen-rc attach: conversation ${activeSid} was ended; closing this tab`,
+        );
+        return 0;
       }
       if (reloadedForSync && !guard.gone() && !result.error) {
         continue;

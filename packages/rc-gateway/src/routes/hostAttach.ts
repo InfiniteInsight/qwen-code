@@ -294,6 +294,7 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
         antigravity?: {
           ownsSession(id: string): boolean;
           planHostAttachArgv(id: string): { linuxArgv: string[] };
+          clearEndedSyncMarker?(id: string): void;
         };
       }
     ).antigravity;
@@ -308,6 +309,9 @@ export function createHostAttachRoutes(deps: HostAttachDeps): HostAttachRoutes {
           },
           deps.planOpts,
         );
+    if (isAntigravity && via !== 'created') {
+      agyBridge?.clearEndedSyncMarker?.(sessionId);
+    }
     try {
       await deps.attachedWorkspaces?.record(endpoint.workspaceCwd);
     } catch {

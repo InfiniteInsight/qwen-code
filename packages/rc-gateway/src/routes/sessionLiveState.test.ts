@@ -420,4 +420,34 @@ describe('workspace session live-state without spawning (#190)', () => {
     expect(body['code']).toBe('workspace_untrusted');
     expect(pool.size()).toBe(1);
   });
+
+  it('forwards includeAntigravity=all to getSessionLiveState and peekSessionLiveState', async () => {
+    const getCalls: unknown[][] = [];
+    const peekCalls: unknown[][] = [];
+    const daemon = {
+      async getSessionLiveState(...args: unknown[]) {
+        getCalls.push(args);
+        return { sessions: [] };
+      },
+      async peekSessionLiveState(...args: unknown[]) {
+        peekCalls.push(args);
+        return { sessions: [] };
+      },
+    } as unknown as SessionDaemon;
+    const base = await mountGateway(daemon);
+
+    const r1 = await getJson(
+      base,
+      '/rc/sessions/live-state?workspace=%2Fw%2Fa&includeAntigravity=all',
+    );
+    expect(r1.status).toBe(200);
+    expect(getCalls).toEqual([['/w/a', { includeAllAntigravity: true }]]);
+
+    const r2 = await getJson(
+      base,
+      '/rc/sessions/live-state?workspace=%2Fw%2Fa&spawn=0&includeAntigravity=all',
+    );
+    expect(r2.status).toBe(200);
+    expect(peekCalls).toEqual([['/w/a', { includeAllAntigravity: true }]]);
+  });
 });

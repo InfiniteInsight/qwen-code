@@ -650,22 +650,99 @@ describe('turn-end push payloads (#40)', () => {
     }
   });
 
-  it('does NOT map the daemon-prefixed turn events (pump double-push guard)', () => {
+  it('does NOT map pending_prompt_completed (pump double-push guard)', () => {
     // The pump forwards EVERY daemon event to the notifier. The daemon's
-    // own turn-end events are pending_prompt_completed / turn_error - never
-    // the bare prompt_* types the onTurnEnd hook emits - so these must
-    // produce no payload, or every turn would push twice.
-    for (const type of ['pending_prompt_completed', 'turn_error']) {
-      expect(buildPayload({ type, data: {} }, { sessionId: 's1' })).toBeNull();
+    // pending_prompt_completed event must stay unmapped so prompt_completed
+    // from onTurnEnd never pushes twice.
+    expect(
+      buildPayload(
+        { type: 'pending_prompt_completed', data: {} },
+        { sessionId: 's1' },
+      ),
+    ).toBeNull();
+  });
+
+  it('maps loop_detected turn_error and prompt_failed to session.loop_detected with metadata-only summary (#306)', () => {
+    const withCounts = buildPayload(
+      {
+        type: 'turn_error',
+        data: {
+          code: 'LOOP_DETECTED',
+          errorKind: 'loop_detected',
+          loopType: 'turn_tool_call_cap',
+          toolCallCount: 4,
+          toolCallLimit: 3,
+          message: 'secret /home/evan/private/file.ts path should never leak',
+        },
+      },
+      { sessionId: 's1', sessionName: 'My chat' },
+    );
+    expect(withCounts).toEqual({
+      v: 1,
+      kind: 'session.loop_detected',
+      sessionId: 's1',
+      sessionName: 'My chat',
+      summary: 'Loop protection stopped the turn (4/3 tool calls)',
+      url: '/ui/?session=s1',
+    });
+
+    const withType = buildPayload(
+      {
+        type: 'turn_error',
+        data: {
+          errorKind: 'loop_detected',
+          loopType: 'consecutive_identical_tool_calls',
+        },
+      },
+      { sessionId: 's1' },
+    );
+    expect(withType).toMatchObject({
+      kind: 'session.loop_detected',
+      summary: 'Loop protection stopped the turn (repeated tool calls)',
+    });
+
+    const fromPromptFailed = buildPayload(
+      {
+        type: 'prompt_failed',
+        data: { reason: 'loop_detected', loopType: 'content_chant' },
+      },
+      { sessionId: 's1' },
+    );
+    expect(fromPromptFailed).toMatchObject({
+      kind: 'session.loop_detected',
+      summary: 'Loop protection stopped the turn (repetitive output)',
+    });
+  });
+
+  it('maps non-loop turn_error to session.turn_failed and ignores cancelled turn_error (#306)', () => {
+    const err = buildPayload(
+      { type: 'turn_error', data: { message: 'raw /secret/path failure' } },
+      { sessionId: 's1' },
+    );
+    expect(err).toMatchObject({
+      kind: 'session.turn_failed',
+      summary: 'Turn failed',
+    });
+    for (const data of [
+      { code: 'CANCELLED' },
+      { errorKind: 'cancelled' },
+      { error: 'cancelled' },
+    ]) {
+      expect(
+        buildPayload({ type: 'turn_error', data }, { sessionId: 's1' }),
+      ).toBeNull();
     }
   });
 
-  it('scope-gates both kinds at session:read; neither bypasses snooze or quiet hours', () => {
+  it('scope-gates turn kinds at session:read; none bypass snooze or quiet hours', () => {
     expect(KIND_SCOPE['session.turn_complete']).toBe(SESSION_READ);
     expect(KIND_SCOPE['session.turn_failed']).toBe(SESSION_READ);
+    expect(KIND_SCOPE['session.loop_detected']).toBe(SESSION_READ);
     expect(SNOOZE_BYPASS_KINDS.has('session.turn_complete')).toBe(false);
     expect(SNOOZE_BYPASS_KINDS.has('session.turn_failed')).toBe(false);
+    expect(SNOOZE_BYPASS_KINDS.has('session.loop_detected')).toBe(false);
     expect(QUIET_HOURS_BYPASS_KINDS.has('session.turn_complete')).toBe(false);
     expect(QUIET_HOURS_BYPASS_KINDS.has('session.turn_failed')).toBe(false);
+    expect(QUIET_HOURS_BYPASS_KINDS.has('session.loop_detected')).toBe(false);
   });
 });

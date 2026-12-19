@@ -593,4 +593,43 @@ describe('prompt route: a session the pool does not hold', () => {
     // No turn ran, so there is no failed turn to tell a backgrounded client.
     expect(seen).toHaveLength(0);
   });
+
+  it('reports reason loop_detected with metadata to onTurnEnd when daemon rejects for loop protection (#306)', async () => {
+    const daemon = {
+      prompt: async () => {
+        throw Object.assign(new Error('Loop protection stopped this turn'), {
+          name: 'DaemonHttpError',
+          status: 500,
+          body: {
+            code: 'LOOP_DETECTED',
+            errorKind: 'loop_detected',
+            loopType: 'turn_tool_call_cap',
+            toolCallCount: 4,
+            toolCallLimit: 3,
+          },
+        });
+      },
+    } as unknown as DaemonClient;
+    const seen: unknown[] = [];
+    const url = await mount(daemon, fakeAudit(), {
+      queue: new PromptQueue(),
+      onTurnEnd: (sid, outcome) => void seen.push({ sid, outcome }),
+    });
+    const res = await postPrompt(url, { prompt: 'hello' });
+    expect(res.status).toBe(502);
+    expect(seen).toEqual([
+      {
+        sid: 'sess-1',
+        outcome: {
+          ok: false,
+          reason: 'loop_detected',
+          detail: {
+            loopType: 'turn_tool_call_cap',
+            toolCallCount: 4,
+            toolCallLimit: 3,
+          },
+        },
+      },
+    ]);
+  });
 });

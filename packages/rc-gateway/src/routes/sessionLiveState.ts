@@ -170,9 +170,15 @@ export function createSessionLiveStateRoute(
         .json({ error: 'spawn must be 0 or 1', code: 'invalid_spawn' });
       return;
     }
+    const includeAllAntigravity = req.query['includeAntigravity'] === 'all';
     try {
       if (mode.spawn) {
-        res.status(200).json(await daemon.getSessionLiveState(target.cwd));
+        const snapshot = includeAllAntigravity
+          ? await daemon.getSessionLiveState(target.cwd, {
+              includeAllAntigravity: true,
+            })
+          : await daemon.getSessionLiveState(target.cwd);
+        res.status(200).json(snapshot);
         return;
       }
       // A daemon with no pool behind it cannot say which workspaces have a
@@ -184,7 +190,11 @@ export function createSessionLiveStateRoute(
         });
         return;
       }
-      const snapshot = await daemon.peekSessionLiveState(target.cwd);
+      const snapshot = includeAllAntigravity
+        ? await daemon.peekSessionLiveState(target.cwd, {
+            includeAllAntigravity: true,
+          })
+        : await daemon.peekSessionLiveState(target.cwd);
       res
         .status(200)
         .json(

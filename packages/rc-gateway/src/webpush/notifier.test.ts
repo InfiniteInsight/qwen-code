@@ -2088,4 +2088,73 @@ describe('PushNotifier watched-session suppression (#40)', () => {
     await notifier.notify(TURN_END, { sessionId: 's1' });
     expect(sent).toHaveLength(1);
   });
+
+  it('delivers session.loop_detected when unwatched, suppresses when watched, and deduplicates turn_error + prompt_failed (#306)', async () => {
+    const watched = new Map([['s1', false]]);
+    const { notifier, notifierAudit } = await setup(watched);
+    const t0 = new Date('2026-12-19T12:00:00.000Z');
+    const t1 = new Date('2026-12-19T12:00:01.000Z');
+    const tLater = new Date('2026-12-19T12:00:10.000Z');
+
+    // SSE turn_error (loop_detected) fires first -> delivers session.loop_detected
+    await notifier.notify(
+      {
+        type: 'turn_error',
+        data: {
+          code: 'LOOP_DETECTED',
+          errorKind: 'loop_detected',
+          loopType: 'turn_tool_call_cap',
+          toolCallCount: 5,
+          toolCallLimit: 5,
+        },
+      },
+      { sessionId: 's1' },
+      t0,
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0].payload).toMatchObject({
+      kind: 'session.loop_detected',
+      summary: 'Loop protection stopped the turn (5/5 tool calls)',
+    });
+
+    // Complementary prompt_failed 1s later for the same session -> deduplicated
+    await notifier.notify(
+      {
+        type: 'prompt_failed',
+        data: { reason: 'loop_detected', loopType: 'turn_tool_call_cap' },
+      },
+      { sessionId: 's1' },
+      t1,
+    );
+    expect(sent).toHaveLength(1);
+    expect(notifierAudit.calls).toContainEqual(
+      expect.objectContaining({
+        action: 'push_suppressed',
+        target: 's1',
+        detail: {
+          kind: 'session.loop_detected',
+          reason: 'duplicate_turn_failure',
+        },
+      }),
+    );
+
+    // After the 5s window, a later turn failure delivers again unless watched
+    watched.set('s1', true);
+    await notifier.notify(
+      {
+        type: 'turn_error',
+        data: { errorKind: 'loop_detected' },
+      },
+      { sessionId: 's1' },
+      tLater,
+    );
+    expect(sent).toHaveLength(1);
+    expect(notifierAudit.calls).toContainEqual(
+      expect.objectContaining({
+        action: 'push_suppressed',
+        target: 's1',
+        detail: { kind: 'session.loop_detected', reason: 'session_watched' },
+      }),
+    );
+  });
 });

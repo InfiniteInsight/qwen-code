@@ -519,7 +519,10 @@ export interface SessionDaemon {
    * `DaemonWorkspaceSessionLiveState`, whose `v` token and `catalogVersion`
    * are equality tokens the caller compares, not fields to reinterpret.
    */
-  getSessionLiveState(workspaceCwd?: string): Promise<unknown>;
+  getSessionLiveState(
+    workspaceCwd?: string,
+    opts?: { includeAllAntigravity?: boolean },
+  ): Promise<unknown>;
   /**
    * The same snapshot, but only from a daemon that is already running for
    * the workspace: `undefined` when the pool holds none, and never a spawn
@@ -528,7 +531,10 @@ export interface SessionDaemon {
    * Optional, like `workspaces()`: a plain `DaemonClient` has no pool to
    * look in, and the route answers that it cannot read without spawning.
    */
-  peekSessionLiveState?(workspaceCwd?: string): Promise<unknown | undefined>;
+  peekSessionLiveState?(
+    workspaceCwd?: string,
+    opts?: { includeAllAntigravity?: boolean },
+  ): Promise<unknown | undefined>;
   /**
    * The daemon's session catalog batch (#132). Named `listSessionsCatalog`
    * exactly as `DaemonClient.listSessionsCatalog` is

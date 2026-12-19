@@ -278,11 +278,13 @@ describe('endSession (#294)', () => {
     expect(t.said.at(-1)).toBe('session ended');
   });
 
-  it('on the conversation on screen, drops the watch', async () => {
+  it('on the conversation on screen, drops the watch and immediately strips live state (#305)', async () => {
     const t = sandbox({ watched: SID, ok: true });
     await t.run(SID);
     expect(t.stopped()).toBe(1);
     expect(t.evicted).toEqual([SID]);
+    expect(t.live.has(SID)).toBe(false);
+    expect(t.sb['pastConvos']).toEqual([{ sessionId: SID, live: false }]);
   });
 
   it('on a row that is not on screen, leaves the watch and takes the row off live now', async () => {
