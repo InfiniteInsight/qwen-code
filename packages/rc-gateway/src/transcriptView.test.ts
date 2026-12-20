@@ -566,8 +566,7 @@ describe('subagent tool pruning and prepend reader anchoring (#273)', () => {
         },
       },
     });
-    vScroller.getClientRects = () =>
-      [rectOf(0, 200)] as unknown as DOMRectList;
+    vScroller.getClientRects = () => [rectOf(0, 200)] as unknown as DOMRectList;
     vScroller.getBoundingClientRect = () => rectOf(0, 200);
     vScroller.scrollTo = ((opts: unknown) => {
       if (
@@ -703,7 +702,10 @@ describe('subagent tool pruning and prepend reader anchoring (#273)', () => {
       onTurnAct: (act: string, it: Item) => actsCalled.push([act, it.id]),
     });
 
-    model.appendAssistant('Forkable reply mentioning Fork in body.', STAMP_START);
+    model.appendAssistant(
+      'Forkable reply mentioning Fork in body.',
+      STAMP_START,
+    );
     const asst = model.items[0]!;
     asst.turnEnd = true;
     model.touch(asst);
@@ -737,9 +739,9 @@ describe('subagent tool pruning and prepend reader anchoring (#273)', () => {
     asst.note = 'copied Fork note';
     model.touch(asst);
     tick();
-    expect((acts!.querySelector('.act-fork') as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (acts!.querySelector('.act-fork') as HTMLButtonElement).disabled,
+    ).toBe(true);
     expect(noteEl!.hidden).toBe(false);
     expect(noteEl!.textContent).toBe('copied Fork note');
 
@@ -822,8 +824,175 @@ describe('subagent tool pruning and prepend reader anchoring (#273)', () => {
     tick();
 
     expect(headBefore?.textContent).toContain('subagent Explore running');
-    expect(
-      scroller.querySelector('.subagent .subtool')?.textContent,
-    ).toBe('🔧 Read routes.ts  [completed] · Nov 15, 11:29 AM');
+    expect(scroller.querySelector('.subagent .subtool')?.textContent).toBe(
+      '🔧 Read routes.ts  [completed] · Nov 15, 11:29 AM',
+    );
+  });
+
+  it('compensates scrollTop during backward scroll up when unmeasured rows above a tall assistant message measure taller than estimated (#310)', async () => {
+    if (view) view.destroy();
+    view = null;
+
+    const virtualCoreMod = (await import(
+      pathToFileURL(pub(join('vendor', 'virtual-core.js'))).href
+    )) as Record<string, unknown>;
+
+    const rectOf = (top: number, height: number): DOMRect =>
+      ({
+        top,
+        bottom: top + height,
+        left: 0,
+        right: 390,
+        width: 390,
+        height,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const vScroller = dom.window.document.createElement('div');
+    dom.window.document.body.appendChild(vScroller);
+    let scrollTopVal = 0;
+    Object.defineProperties(vScroller, {
+      clientHeight: { get: () => 200 },
+      clientWidth: { get: () => 390 },
+      scrollTop: {
+        get: () => scrollTopVal,
+        set: (v: number) => {
+          const clamped = Math.max(0, Math.round(v));
+          if (clamped !== scrollTopVal) {
+            scrollTopVal = clamped;
+            vScroller.dispatchEvent(new dom.window.Event('scroll'));
+          }
+        },
+      },
+      scrollHeight: {
+        get: () => {
+          const host = vScroller.querySelector(
+            '.vsizer, .vlist',
+          ) as HTMLElement | null;
+          const parsed = host ? parseFloat(host.style.height) : NaN;
+          return Number.isFinite(parsed) && parsed > 0 ? parsed : 5000;
+        },
+      },
+    });
+    vScroller.getClientRects = () => [rectOf(0, 200)] as unknown as DOMRectList;
+    vScroller.getBoundingClientRect = () => rectOf(0, 200);
+    vScroller.scrollTo = ((opts: unknown) => {
+      if (
+        opts &&
+        typeof opts === 'object' &&
+        typeof (opts as { top?: unknown }).top === 'number'
+      ) {
+        vScroller.scrollTop = (opts as { top: number }).top;
+      }
+    }) as typeof vScroller.scrollTo;
+
+    const proto = dom.window.HTMLElement.prototype;
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(
+      proto,
+      'offsetHeight',
+    );
+    const origGetClientRects = proto.getClientRects;
+    const origGetBCR = proto.getBoundingClientRect;
+
+    const vModel = modelApi.createTranscriptModel({ now: () => clockMs });
+    // 25 short rows that actually render much taller (300px vs ~59px estimate),
+    // followed by one very tall 1800px assistant message at index 25.
+    for (let i = 0; i < 25; i++) {
+      vModel.addUser(`older-row-${i}`, STAMP_START + i * 1000);
+    }
+    vModel.appendAssistant('very long reply\n'.repeat(80), STAMP_END);
+    const tallAsst = vModel.items[25]!;
+
+    const heightFor = (el: HTMLElement) =>
+      Number(el.getAttribute('data-id')) === tallAsst.id ? 1800 : 300;
+
+    Object.defineProperty(proto, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('vrow')) return heightFor(this);
+        return 0;
+      },
+    });
+    proto.getClientRects = function (this: HTMLElement) {
+      if (this === vScroller) {
+        return [rectOf(0, 200)] as unknown as DOMRectList;
+      }
+      if (this.classList.contains('vrow')) {
+        return [rectOf(0, heightFor(this))] as unknown as DOMRectList;
+      }
+      return origGetClientRects.call(this);
+    };
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      if (this === vScroller) return rectOf(0, 200);
+      if (this.classList.contains('vrow')) {
+        const m = /translateY\(([-\d.]+)px\)/.exec(this.style.transform || '');
+        const y = m ? parseFloat(m[1]!) : 0;
+        return rectOf(y - scrollTopVal, heightFor(this));
+      }
+      return origGetBCR.call(this);
+    };
+
+    try {
+      const TranscriptView = (globalThis as { TranscriptView: never })
+        .TranscriptView as unknown as {
+        createTranscriptView: (o: Record<string, unknown>) => View;
+      };
+      const vView = TranscriptView.createTranscriptView({
+        model: vModel,
+        scroller: vScroller,
+        virtualCore: {
+          Virtualizer: virtualCoreMod['Virtualizer'],
+          observeElementRect: (
+            _inst: unknown,
+            cb: (r: { width: number; height: number }) => void,
+          ) => {
+            cb({ width: 390, height: 200 });
+            return () => {};
+          },
+          observeElementOffset: virtualCoreMod['observeElementOffset'],
+          elementScroll: virtualCoreMod['elementScroll'],
+        },
+      });
+      view = vView;
+      // Pin at bottom initially; older rows 0..16 remain unmounted (overscan=8).
+      vView.scrollToEnd();
+      tick();
+      tick();
+
+      const tallRowBefore = vScroller.querySelector(
+        `.vrow[data-id="${tallAsst.id}"]`,
+      ) as HTMLElement | null;
+      expect(tallRowBefore).not.toBeNull();
+
+      // Scroll backward (up) near the top of the tall assistant message so
+      // unmeasured older rows enter the overscan window above the viewport.
+      const parseY = (el: HTMLElement) => {
+        const m = /translateY\(([-\d.]+)px\)/.exec(el.style.transform || '');
+        return m ? parseFloat(m[1]!) : 0;
+      };
+      const tallStartBefore = parseY(tallRowBefore!);
+      const targetOffsetInsideTall = 40; // 40px below the top of tallAsst
+      vScroller.scrollTop = tallStartBefore + targetOffsetInsideTall;
+      tick();
+      tick();
+
+      const tallRowAfter = vScroller.querySelector(
+        `.vrow[data-id="${tallAsst.id}"]`,
+      ) as HTMLElement | null;
+      expect(tallRowAfter).not.toBeNull();
+      // Even though newly mounted rows above grew by hundreds of px, scrollTop
+      // compensated by the exact same delta so the reader remains 40px inside
+      // tallAsst instead of jumping far up into older-row-* messages.
+      const offsetAfter = vScroller.scrollTop - parseY(tallRowAfter!);
+      expect(offsetAfter).toBe(targetOffsetInsideTall);
+    } finally {
+      if (origOffsetHeight) {
+        Object.defineProperty(proto, 'offsetHeight', origOffsetHeight);
+      }
+      proto.getClientRects = origGetClientRects;
+      proto.getBoundingClientRect = origGetBCR;
+    }
   });
 });

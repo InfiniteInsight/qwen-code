@@ -954,7 +954,7 @@
       var mdFiles = m.mdFiles || [];
       for (var j = 0; j < mdFiles.length; j++) {
         var mf = mdFiles[j];
-        var mk = mf.key || ('ws:' + mf.workspacePath);
+        var mk = mf.key || 'ws:' + mf.workspacePath;
         if (!seen[mk]) {
           seen[mk] = 1;
           out.push(mf);
@@ -1815,18 +1815,14 @@
         // it in place. For the answer that is still streaming, with the
         // reader inside it, that carried the reader along with the text
         // appended below them. Correct only for rows wholly above the
-        // viewport (as browser scroll anchoring does), and still never
-        // while the reader scrolls backward (as the default). Staying at
-        // the end while the last row grows is decided before this rule.
+        // viewport (as browser scroll anchoring does), AND in both scroll
+        // directions (#310): browser overflowAnchor is disabled above, so
+        // refusing backward adjustments caused newly mounted overscan/older
+        // rows above a tall assistant message to jump the viewport far upward.
         virtualizer.shouldAdjustScrollPositionOnItemSizeChange = function (
           item,
-          delta,
-          instance,
         ) {
-          return (
-            item.end <= scroller.scrollTop &&
-            instance.scrollDirection !== 'backward'
-          );
+          return item.end <= scroller.scrollTop;
         };
         unmountVirtualizer = virtualizer._didMount();
         virtualizer._willUpdate();
@@ -1863,8 +1859,7 @@
     // finger (and on iOS ends its momentum), so the new room waits for the
     // gesture to end, as following the end does.
     var HEADER_GAP = 8; // between the header and the first row
-    var header =
-      opts.header && opts.header.nodeType === 1 ? opts.header : null;
+    var header = opts.header && opts.header.nodeType === 1 ? opts.header : null;
     var headerHome = null; // where the node was, to put it back on destroy
     var headerRoom = 0; // px of room applied above the first row
     var headerObserver = null;
@@ -2710,9 +2705,12 @@
       // own corrections (see dropPendingCorrection), so a caller that set
       // scrollTop itself would be corrected a second time on top.
       anchorReader: function () {
-        var place = readerPlace();
-        if (place.end) pendingEnd = true;
-        else if (place.item) pendingPlace = place;
+        // #310: prepending older history above the viewport must hold the
+        // top visible row in place rather than snapping to end if nearBottom
+        // happened to be true before the prepend.
+        var place = readerRow();
+        if (place.item) pendingPlace = place;
+        else if (nearBottom) pendingEnd = true;
       },
       // #182. Where the reader is, for a page that saves it across a reload:
       // { end: true } while following the end, else { item, top } for the
@@ -2909,7 +2907,8 @@
           if (headerHome.parent) {
             headerHome.parent.insertBefore(
               header,
-              headerHome.next && headerHome.next.parentNode === headerHome.parent
+              headerHome.next &&
+                headerHome.next.parentNode === headerHome.parent
                 ? headerHome.next
                 : null,
             );

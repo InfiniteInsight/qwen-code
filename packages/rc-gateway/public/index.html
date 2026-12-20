@@ -24992,7 +24992,8 @@
         // Same ordering: the paging control names a conversation, so it comes
         // down with it rather than staying to page a session no longer watched.
         renderLoadEarlier();
-        if (controller) controller.abort();
+        if (typeof abortForegroundWatch === 'function') abortForegroundWatch();
+        else if (controller) controller.abort();
         setStatus(message);
       }
 
@@ -25032,7 +25033,8 @@
         // Same ordering: the paging control names a conversation, so it comes
         // down with it rather than staying to page a session no longer watched.
         renderLoadEarlier();
-        if (controller) controller.abort();
+        if (typeof abortForegroundWatch === 'function') abortForegroundWatch();
+        else if (controller) controller.abort();
       };
 
       // The give-up button: mirrors the self-heal timer's retry, from the
@@ -30910,8 +30912,35 @@
       // switching between conversations (especially active daemon-attached ones)
       // renders in a single animation frame without clearing the transcript or
       // running a full POST /session/:id/resume reload.
-      const WARM_SESSION_CAP = 8;
-      const MAX_BG_STREAMS = 8;
+      const WARM_SESSION_CAP = 32;
+      const WARM_HYDRATE_PAGE_SIZE = 200;
+      function maxBgStreams() {
+        // #311: over HTTPS, http2Front multiplexes all SSE streams over one TLS
+        // socket; over cleartext HTTP/1.1, browsers enforce 6 connections/origin.
+        return typeof location !== 'undefined' &&
+          location &&
+          location.protocol === 'http:'
+          ? 3
+          : 32;
+      }
+      let foregroundUsesBgStream = null;
+      function abortForegroundWatch() {
+        if (foregroundUsesBgStream) {
+          const bg = foregroundUsesBgStream;
+          foregroundUsesBgStream = null;
+          if (bg.slot) {
+            stopBgStream(bg.slot);
+          } else {
+            bg.alive = false;
+            try {
+              bg.controller.abort();
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        if (controller) controller.abort();
+      }
       const BG_STALL_MS = 45_000;
       const BG_RETRY_DELAYS = [1000, 2000, 5000, 10000, 20000];
       const LIVE_STRIP_COLLAPSED_KEY = 'liveStripCollapsed';
@@ -31129,6 +31158,9 @@
         if (!slot.bgStream) return;
         const bg = slot.bgStream;
         slot.bgStream = null;
+        if (foregroundUsesBgStream === bg) {
+          foregroundUsesBgStream = null;
+        }
         bg.alive = false;
         if (bg.stallTimer) {
           clearTimeout(bg.stallTimer);
@@ -31197,12 +31229,35 @@
         renderLiveStrip();
       }
 
+      function evictOldestWarmVictim(excludeId) {
+        let coldVictim = null;
+        let fallbackVictim = null;
+        for (const k of warmSessions.keys()) {
+          if (!k || k === excludeId || k === watchedSessionId) continue;
+          if (!fallbackVictim) fallbackVictim = k;
+          if (!isSessionLiveInList(k)) {
+            coldVictim = k;
+            break;
+          }
+        }
+        const victim = coldVictim || fallbackVictim;
+        if (!victim) return false;
+        evictWarmSession(victim);
+        return true;
+      }
+
       function enforceBgStreamCap() {
-        const running = [];
+        const cap = maxBgStreams();
+        const idleRunning = [];
+        const activeRunning = [];
         warmSessions.forEach((slot) => {
-          if (slot.bgStream && slot.bgStream.alive) running.push(slot);
+          if (!slot.bgStream || !slot.bgStream.alive) return;
+          if (slot.bgStream === foregroundUsesBgStream) return;
+          if (slot.turnOpen || slot.daemonTurnActive) activeRunning.push(slot);
+          else idleRunning.push(slot);
         });
-        while (running.length > MAX_BG_STREAMS) {
+        const running = idleRunning.concat(activeRunning);
+        while (running.length > cap) {
           const victim = running.shift();
           if (victim) stopBgStream(victim);
         }
@@ -31567,7 +31622,7 @@
           '/session/' +
             encodeURIComponent(slot.sessionId) +
             '/transcript?limit=' +
-            String(TRANSCRIPT_PAGE_SIZE) +
+            String(WARM_HYDRATE_PAGE_SIZE) +
             '&direction=backward',
           { headers: { Authorization: 'Bearer ' + token() } },
         );
@@ -31637,6 +31692,37 @@
           );
           if (slot.sessionId === watchedSessionId) return false;
           if (st.ok && st.body) {
+            // #311: for an actively running Qwen turn, GET /transcript only has
+            // completed on-disk records (missing in-flight liveJournal chunks).
+            // Attach Last-Event-ID: 0 so SessionEventsHub replays the full WAL
+            // + live turn chunks read-only without disturbing the daemon via
+            // POST /resume. Antigravity's /transcript serves rec.events directly.
+            if (
+              st.body.hasActivePrompt === true &&
+              st.body.engine !== 'antigravity' &&
+              !slot.needsResync
+            ) {
+              slot.model = TranscriptModel.createTranscriptModel();
+              slot.userTurnsSeen = 0;
+              slot.forkTurnCount = 0;
+              slot.asstThisTurn = false;
+              slot.runningToolIds.clear();
+              slot.asstFiles.clear();
+              slot.insideReplay = true;
+              slot.lastSeenEventId = 0;
+              slot.daemonTurnActive = true;
+              slot.turnOpen = true;
+              slot.bgHasBgTasks = !!(
+                st.body.hasRunningBackgroundTasks === true
+              );
+              slot.hasPendingPermission = !!(
+                st.body.isWaitingForPermission === true ||
+                st.body.isWaitingForUserQuestion === true
+              );
+              slot.everConnected = true;
+              clearSessionError(slot.sessionId);
+              return true;
+            }
             const hydrated = await hydrateLiveWarmSlotReadOnly(slot, st.body);
             if (hydrated) return true;
           } else if (st.status >= 500) {
@@ -31738,37 +31824,53 @@
         }, delay);
       }
 
-      function startBackgroundWarmStream(slot, parkingNow) {
+      function startBackgroundWarmStream(initialSlot, parkingNow) {
         if (
-          !slot ||
+          !initialSlot ||
           !token() ||
-          (!parkingNow && slot.sessionId === watchedSessionId && watchStreamAlive)
+          (!parkingNow &&
+            initialSlot.sessionId === watchedSessionId &&
+            watchStreamAlive)
         )
           return;
-        if (slot.bgStream && slot.bgStream.alive) return;
-        stopBgStream(slot);
+        if (initialSlot.bgStream && initialSlot.bgStream.alive) return;
+        stopBgStream(initialSlot);
         const ctl = new AbortController();
-        const bg = { controller: ctl, alive: true, stallTimer: null };
-        slot.bgStream = bg;
+        const bg = {
+          controller: ctl,
+          alive: true,
+          connected: false,
+          stallTimer: null,
+          slot: initialSlot,
+        };
+        initialSlot.bgStream = bg;
         enforceBgStreamCap();
-        if (slot.bgStream !== bg) return;
+        if (initialSlot.bgStream !== bg) return;
         void (async () => {
           let shouldRetry = false;
           let needsBgResync = false;
+          let fgStalled = false;
+          const slotOf = () => bg.slot || initialSlot;
+          const isFg = () =>
+            watchedSessionId === slotOf().sessionId &&
+            foregroundUsesBgStream === bg;
           const armStall = () => {
             if (bg.stallTimer) clearTimeout(bg.stallTimer);
+            const timeoutMs = isFg() ? watchStallMs : BG_STALL_MS;
             bg.stallTimer = setTimeout(() => {
               bg.stallTimer = null;
-              if (slot.bgStream !== bg) return;
+              if (slotOf().bgStream !== bg) return;
               shouldRetry = true;
+              if (isFg()) fgStalled = true;
               try {
                 ctl.abort();
               } catch {
                 /* ignore */
               }
-            }, BG_STALL_MS);
+            }, timeoutMs);
           };
           try {
+            const slot = slotOf();
             const headers = { Authorization: 'Bearer ' + token() };
             const from = slot.lastSeenEventId;
             slot.insideReplay = from != null;
@@ -31779,53 +31881,61 @@
               '/session/' + encodeURIComponent(slot.sessionId) + '/events',
               { headers, signal: ctl.signal },
             );
-            if (!res.ok || slot.bgStream !== bg) {
-              if (res && slot.bgStream === bg) {
+            if (!res.ok || slotOf().bgStream !== bg) {
+              const cur = slotOf();
+              if (res && cur.bgStream === bg) {
                 if (res.status === 412) {
-                  slot.needsResync = true;
+                  cur.needsResync = true;
                   needsBgResync = true;
                 } else if (res.status >= 500) {
-                  markSessionError(slot.sessionId, 'daemon unavailable', true);
+                  markSessionError(cur.sessionId, 'daemon unavailable', true);
                   shouldRetry = true;
                 } else if (
                   res.status === 404 &&
-                  (slot.everConnected || slot.model.items.length > 0)
+                  (cur.everConnected || cur.model.items.length > 0)
                 ) {
-                  if (slot.turnOpen || slot.daemonTurnActive) {
-                    markSessionError(slot.sessionId, 'stopped prematurely', true);
+                  if (cur.turnOpen || cur.daemonTurnActive) {
+                    markSessionError(
+                      cur.sessionId,
+                      'stopped prematurely',
+                      true,
+                    );
                   }
-                  slot.turnOpen = false;
-                  slot.daemonTurnActive = false;
+                  cur.turnOpen = false;
+                  cur.daemonTurnActive = false;
                 }
               }
               return;
             }
-            slot.everConnected = true;
-            slot.bgRetryAttempt = 0;
-            slot.lastBgByteAt = Date.now();
-            if (daemonSessionDead.has(slot.sessionId)) {
-              clearSessionError(slot.sessionId);
+            bg.connected = true;
+            slotOf().everConnected = true;
+            slotOf().bgRetryAttempt = 0;
+            slotOf().lastBgByteAt = Date.now();
+            if (daemonSessionDead.has(slotOf().sessionId)) {
+              clearSessionError(slotOf().sessionId);
             }
-            armBgIdleVerify(slot);
+            armBgIdleVerify(slotOf());
             const reader = res.body.getReader();
             const dec = new TextDecoder();
             let buf = '';
             armStall();
             for (;;) {
               const { value, done } = await reader.read();
-              if (done || slot.bgStream !== bg) {
-                if (done && slot.bgStream === bg) shouldRetry = true;
+              if (done || slotOf().bgStream !== bg) {
+                if (done && slotOf().bgStream === bg) shouldRetry = true;
                 break;
               }
               if (value && value.length > 0) {
-                slot.lastBgByteAt = Date.now();
+                const nowMs = Date.now();
+                slotOf().lastBgByteAt = nowMs;
+                if (isFg()) lastWatchByteAt = nowMs;
                 armStall();
               }
               buf += dec.decode(value, { stream: true });
               const blocks = buf.split('\n\n');
               buf = blocks.pop() || '';
               for (const block of blocks) {
-                if (slot.bgStream !== bg) break;
+                if (slotOf().bgStream !== bg) break;
                 const lines = block.split('\n');
                 const idLine = lines.find((l) => l.startsWith('id:'));
                 let eid = null;
@@ -31844,16 +31954,54 @@
                 if (eid === null && ev && Number.isFinite(ev.id)) {
                   eid = ev.id;
                 }
+                const cur = slotOf();
+                if (isFg()) {
+                  if (Number.isFinite(eid)) {
+                    lastSeenEventId = eid;
+                    cur.lastSeenEventId = eid;
+                    persistWatch();
+                  }
+                  if (ev && ev.type === 'state_resync_required') {
+                    pendingResyncCwd = resolveWatchedSessionCwd(cur.sessionId);
+                    if (roster.sessionId === cur.sessionId) rosterGap();
+                    if (agentsState && agentsState.sessionId === cur.sessionId)
+                      agentsGap();
+                    ctl.abort();
+                    break;
+                  } else if (
+                    ev &&
+                    ev.type === 'permission_request' &&
+                    ev.data
+                  ) {
+                    renderPermissionCard(ev.data, cur.sessionId);
+                  } else if (
+                    ev &&
+                    ev.type === 'permission_resolved' &&
+                    ev.data &&
+                    ev.data.requestId
+                  ) {
+                    resolveCard(ev.data.requestId);
+                  }
+                  log(JSON.stringify(ev));
+                  frameEventId = eid;
+                  try {
+                    renderFrame(ev);
+                  } finally {
+                    frameEventId = null;
+                  }
+                  notePlaceFrame(ev && ev.type === 'replay_complete');
+                  continue;
+                }
                 if (ev && ev.type === 'state_resync_required') {
-                  slot.needsResync = true;
+                  cur.needsResync = true;
                   needsBgResync = true;
                   ctl.abort();
                   break;
                 }
-                if (!slot.insideReplay && ev && ev.type === 'session_update') {
-                  slot.bgResyncCount = 0;
+                if (!cur.insideReplay && ev && ev.type === 'session_update') {
+                  cur.bgResyncCount = 0;
                 }
-                applyBackgroundFrame(slot, ev, eid);
+                applyBackgroundFrame(cur, ev, eid);
               }
             }
           } catch {
@@ -31863,42 +32011,68 @@
               clearTimeout(bg.stallTimer);
               bg.stallTimer = null;
             }
-            if (slot.bgStream === bg) {
+            const cur = slotOf();
+            const wasFg =
+              watchedSessionId === cur.sessionId &&
+              foregroundUsesBgStream === bg;
+            if (foregroundUsesBgStream === bg) {
+              foregroundUsesBgStream = null;
+            }
+            if (cur.bgStream === bg) {
               bg.alive = false;
-              slot.bgStream = null;
-              if (needsBgResync) {
-                const resyncAttempt = (slot.bgResyncCount || 0) + 1;
-                slot.bgResyncCount = resyncAttempt;
+              bg.connected = false;
+              cur.bgStream = null;
+              if (wasFg) {
+                watchStreamAlive = false;
+                if (pendingResyncCwd) {
+                  const rcwd = pendingResyncCwd;
+                  pendingResyncCwd = null;
+                  void resumeConversation(
+                    cur.sessionId,
+                    rcwd,
+                    watchedSessionTitle,
+                  );
+                } else if (shouldRetry || fgStalled) {
+                  setStatus(fgStalled ? 'stream stalled' : 'stream ended');
+                  if (roster.sessionId === cur.sessionId) rosterGap();
+                  if (agentsState && agentsState.sessionId === cur.sessionId)
+                    agentsGap();
+                  void refreshPastConversations(curDirPath);
+                  scheduleWatchRetry(0);
+                }
+              } else if (needsBgResync) {
+                const resyncAttempt = (cur.bgResyncCount || 0) + 1;
+                cur.bgResyncCount = resyncAttempt;
                 if (resyncAttempt > 4) {
-                  scheduleBgStreamRetry(slot);
+                  scheduleBgStreamRetry(cur);
                 } else {
-                  void resyncWarmSlotInBackground(slot).then((ok) => {
-                    if (!ok || warmSessions.get(slot.sessionId) !== slot) return;
+                  void resyncWarmSlotInBackground(cur).then((ok) => {
+                    if (!ok || warmSessions.get(cur.sessionId) !== cur) return;
                     if (resyncAttempt === 1) {
-                      startBackgroundWarmStream(slot, false);
+                      startBackgroundWarmStream(cur, false);
                     } else {
-                      scheduleBgStreamRetry(slot);
+                      scheduleBgStreamRetry(cur);
                     }
                   });
                 }
               } else if (shouldRetry) {
-                if (slot.turnOpen || slot.daemonTurnActive) {
+                if (cur.turnOpen || cur.daemonTurnActive) {
                   void rcCall(
-                    '/session/' + encodeURIComponent(slot.sessionId) + '/status',
+                    '/session/' + encodeURIComponent(cur.sessionId) + '/status',
                   ).then((st) => {
                     if (!st.ok && (st.status >= 500 || st.status === 404)) {
-                      slot.turnOpen = false;
-                      slot.daemonTurnActive = false;
-                      markSessionError(slot.sessionId, 'daemon stopped', true);
+                      cur.turnOpen = false;
+                      cur.daemonTurnActive = false;
+                      markSessionError(cur.sessionId, 'daemon stopped', true);
                     }
                   });
                 }
                 if (
-                  slot.turnOpen ||
-                  slot.daemonTurnActive ||
-                  isSessionLiveInList(slot.sessionId)
+                  cur.turnOpen ||
+                  cur.daemonTurnActive ||
+                  isSessionLiveInList(cur.sessionId)
                 ) {
-                  scheduleBgStreamRetry(slot);
+                  scheduleBgStreamRetry(cur);
                 }
               }
               renderLiveStrip();
@@ -31948,7 +32122,9 @@
           if (!s || !s.live || s.parentSessionId || !s.sessionId) continue;
           if (s.sessionId === watchedSessionId) continue;
           if (warmSessions.has(s.sessionId) || prewarmedIds.has(s.sessionId)) continue;
-          if (warmSessions.size >= WARM_SESSION_CAP) break;
+          if (warmSessions.size >= WARM_SESSION_CAP) {
+            if (!evictOldestWarmVictim(s.sessionId)) break;
+          }
           prewarmedIds.add(s.sessionId);
           const ls = s.liveState;
           const slot = {
@@ -32024,7 +32200,14 @@
           activeModel.items.length > 0 || lastSeenEventId != null;
         if (!hasContent) return;
         const prevSlot = warmSessions.get(curId);
-        if (prevSlot) stopBgStream(prevSlot);
+        const reuseBg =
+          prevSlot &&
+          prevSlot.bgStream &&
+          prevSlot.bgStream.alive &&
+          prevSlot.bgStream.connected
+            ? prevSlot.bgStream
+            : null;
+        if (!reuseBg && prevSlot) stopBgStream(prevSlot);
         activeModel.hideProcessing();
         const savedPlace =
           transcriptView && typeof transcriptView.readerAnchor === 'function'
@@ -32075,27 +32258,31 @@
           resyncing: false,
           bgRetryAttempt: 0,
           bgRetryTimer: null,
-          bgStream: null,
-          lastBgByteAt: Date.now(),
+          bgStream: reuseBg,
+          lastBgByteAt: reuseBg ? prevSlot.lastBgByteAt || Date.now() : Date.now(),
         };
+        if (reuseBg) {
+          reuseBg.slot = slot;
+        }
         warmSessions.delete(curId);
         warmSessions.set(curId, slot);
         while (warmSessions.size > WARM_SESSION_CAP) {
-          const oldestKey = warmSessions.keys().next().value;
-          if (!oldestKey || oldestKey === curId) break;
-          evictWarmSession(oldestKey);
+          if (!evictOldestWarmVictim(curId)) break;
         }
         const hIdx = warmHistory.indexOf(curId);
         if (hIdx >= 0) warmHistory.splice(hIdx, 1);
         warmHistory.push(curId);
         if (warmHistory.length > 12) warmHistory.shift();
 
-        // Save place & abort the outgoing foreground stream BEFORE detaching
+        // Save place & detach the outgoing foreground stream BEFORE detaching
         // activeModel so neither savePlace() nor an in-flight SSE chunk sees
         // the empty transitional model while a cold /resume is in flight.
         savePlace();
         placeSavedBeforeClear = curId;
         clearWatchRetry();
+        if (reuseBg && foregroundUsesBgStream === reuseBg) {
+          foregroundUsesBgStream = null;
+        }
         const prevCtl = controller;
         controller = null;
         watchStreamAlive = false;
@@ -32123,7 +32310,14 @@
         if (watchedSessionId && watchedSessionId !== sessionId) {
           parkCurrentSession(sessionId);
         }
-        stopBgStream(slot);
+        const canAdoptBg = !!(
+          slot.bgStream &&
+          slot.bgStream.alive &&
+          slot.bgStream.connected
+        );
+        if (!canAdoptBg) {
+          stopBgStream(slot);
+        }
         warmSessions.delete(sessionId);
         warmSessions.set(sessionId, slot);
 
@@ -32180,12 +32374,10 @@
             : slot.model.items.length > 0 || slot.everConnected
               ? null
               : 0;
-        void startWatch(
-          sessionId,
-          watchCursor,
-          nextTitle,
-          { keepWarm: true },
-        );
+        void startWatch(sessionId, watchCursor, nextTitle, {
+          keepWarm: true,
+          adoptBgStream: canAdoptBg,
+        });
         if (opts && opts.hostTerminal) {
           void requestHostTerminal(sessionId);
         }
@@ -35420,7 +35612,26 @@
       async function startWatch(id, fromEventId, title, watchOpts) {
         const keepWarm = !!(watchOpts && watchOpts.keepWarm);
         const existingWarm = warmSessions.get(id);
-        if (existingWarm) stopBgStream(existingWarm);
+        const adoptBg = !!(
+          keepWarm &&
+          watchOpts &&
+          watchOpts.adoptBgStream &&
+          existingWarm &&
+          existingWarm.bgStream &&
+          existingWarm.bgStream.alive &&
+          existingWarm.bgStream.connected
+        );
+        if (!adoptBg && existingWarm) stopBgStream(existingWarm);
+        if (
+          foregroundUsesBgStream &&
+          (!adoptBg || foregroundUsesBgStream !== existingWarm.bgStream)
+        ) {
+          const staleBg = foregroundUsesBgStream;
+          foregroundUsesBgStream = null;
+          if (staleBg.slot && staleBg.slot.sessionId === id) {
+            stopBgStream(staleBg.slot);
+          }
+        }
         // A fresh watch makes any pending self-heal retry stale.
         clearWatchRetry();
         // Any fresh watch (manual, deep-link, resume, or the user tapping
@@ -35513,6 +35724,57 @@
         // unless it is still current (the controller-identity checks below),
         // so it cannot clobber the new watch.
         const prevController = controller;
+        if (adoptBg && existingWarm && existingWarm.bgStream) {
+          // #311: promote the already-connected background SSE stream directly
+          // to foreground with zero network reconnect and zero 2s attach stall.
+          controller = null;
+          if (prevController) prevController.abort();
+          foregroundUsesBgStream = existingWarm.bgStream;
+          existingWarm.bgStream.slot = existingWarm;
+          $('watch').disabled = true;
+          $('stop').disabled = false;
+          insideReplay = false;
+          goneResumed.delete(id);
+          if (!gatewayOk) setStatusDot(true);
+          setStatus('streaming');
+          watchStreamAlive = true;
+          lastWatchByteAt = existingWarm.lastBgByteAt || Date.now();
+          watchRetryAttempt = 0;
+          if (daemonSessionDead.has(id)) {
+            clearSessionError(id);
+          }
+          persistWatch();
+          renderStatusLine();
+          $('composer').style.display = '';
+          renderLiveStrip();
+          renderLoadEarlier();
+          void fetchContext(id);
+          void fetchContextUsage(id);
+          void loadSessionUsage(id);
+          void renderLineage(id);
+          void refreshIdleToggle();
+          void loadPermRules(false);
+          if (
+            agentsOn() &&
+            (agentsState.stale ||
+              !!agentsState.err ||
+              (agentsState.rows === null &&
+                !agentsState.reading &&
+                !agentsState.timer))
+          ) {
+            agentsSchedule(0);
+          }
+          if (
+            rosterStale ||
+            roster.failed ||
+            (!roster.listed && !rosterReading)
+          ) {
+            rosterStale = false;
+            void readRoster(id);
+          }
+          void refreshPendingCards(id);
+          return;
+        }
         const myController = (controller = new AbortController());
         if (prevController && prevController !== myController)
           prevController.abort();

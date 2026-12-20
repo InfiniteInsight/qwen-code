@@ -1329,4 +1329,95 @@ describe('AntigravityBridge & createCompositeSessionDaemon', () => {
       await b.stop();
     }
   });
+
+  it('includes lastEventId in sessionStatus and streams external laptop SQLite turns via isolated reader even while another session has an active prompt (#311)', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    let isolatedSpawns = 0;
+    const b = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      defaultWorkspaceCwd: cwd,
+      diskWatchPollMs: 40,
+      spawnProcess: () => {
+        isolatedSpawns++;
+        return new FakeAcpProcess([...extraTurnsOnDisk]);
+      },
+    });
+    const abort = new AbortController();
+    try {
+      const restored = await b.resumeSession(EXISTING_SID, {
+        workspaceCwd: cwd,
+      });
+      const status = (await b.sessionStatus(EXISTING_SID)) as unknown as Record<
+        string,
+        unknown
+      >;
+      expect(status['engine']).toBe('antigravity');
+      expect(status['lastEventId']).toBe(restored.lastEventId);
+
+      // Simulate another Antigravity session currently running an active RC prompt
+      const other = await b.createOrAttachSession({ workspaceCwd: cwd });
+      const sessionsMap = (
+        b as unknown as {
+          sessions: Map<string, { hasActivePrompt: boolean }>;
+        }
+      ).sessions;
+      sessionsMap.get(other.sessionId)!.hasActivePrompt = true;
+
+      const gen = b.subscribeEvents(EXISTING_SID, {
+        lastEventId: restored.lastEventId,
+        signal: abort.signal,
+      });
+      const replayDone = await gen.next();
+      expect(replayDone.value?.type).toBe('replay_complete');
+
+      // Laptop/WSL tab writes a new turn to EXISTING_SID while `other` has an active prompt
+      extraTurnsOnDisk.push({
+        user: 'Laptop turn while other prompt active',
+        agent: 'Streamed via isolated reader',
+      });
+      writeFileSync(
+        join(appDataDir, 'conversations', `${EXISTING_SID}.db-wal`),
+        'wal-commit-isolated-reader',
+      );
+
+      const userEv = await gen.next();
+      const agentEv = await gen.next();
+      abort.abort();
+
+      expect(isolatedSpawns).toBeGreaterThanOrEqual(2);
+      // The active prompt on `other` was NOT cleared/killed by restartProcess()
+      expect(sessionsMap.get(other.sessionId)!.hasActivePrompt).toBe(true);
+      expect(userEv.value).toMatchObject({
+        type: 'session_update',
+        data: {
+          sessionId: EXISTING_SID,
+          update: {
+            sessionUpdate: 'user_message_chunk',
+            content: {
+              type: 'text',
+              text: 'Laptop turn while other prompt active',
+            },
+          },
+        },
+      });
+      expect(agentEv.value).toMatchObject({
+        type: 'session_update',
+        data: {
+          sessionId: EXISTING_SID,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: {
+              type: 'text',
+              text: 'Streamed via isolated reader',
+            },
+          },
+        },
+      });
+    } finally {
+      abort.abort();
+      await b.stop();
+    }
+  });
 });

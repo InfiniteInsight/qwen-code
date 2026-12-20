@@ -817,3 +817,83 @@ describe('live strip chip order stability (#309)', () => {
     expect(collect().map((e) => e.sessionId)).toEqual([SID_1, SID_3]);
   });
 });
+
+describe('continuous background live streaming & protocol-aware limits (#311)', () => {
+  const SID_COLD = '44444444-4444-4444-8444-444444444444';
+  const SID_LIVE = '55555555-5555-4555-8555-555555555555';
+
+  it('uses 32 background streams over HTTPS and 3 over cleartext HTTP, and evicts cold warm slots before live strip slots', () => {
+    const sbHttps = load(['maxBgStreams'], {
+      location: { protocol: 'https:' },
+    });
+    const sbHttp = load(['maxBgStreams'], {
+      location: { protocol: 'http:' },
+    });
+    expect((sbHttps['maxBgStreams'] as () => number)()).toBe(32);
+    expect((sbHttp['maxBgStreams'] as () => number)()).toBe(3);
+
+    const evicted: string[] = [];
+    const warmSessions = new Map<string, unknown>([
+      [SID_LIVE, { title: 'Live' }],
+      [SID_COLD, { title: 'Cold' }],
+    ]);
+    const sbEvict = load(['evictOldestWarmVictim'], {
+      warmSessions,
+      watchedSessionId: SID,
+      isSessionLiveInList: (id: string) => id === SID_LIVE,
+      evictWarmSession: (id: string) => {
+        evicted.push(id);
+        warmSessions.delete(id);
+      },
+    });
+    expect(
+      (sbEvict['evictOldestWarmVictim'] as (ex: string) => boolean)(SID),
+    ).toBe(true);
+    expect(evicted).toEqual([SID_COLD]);
+  });
+
+  it('hydrates an actively running Qwen turn from Last-Event-ID: 0 instead of skipping in-flight liveJournal chunks', async () => {
+    let transcriptFetched = false;
+    const slot: Record<string, unknown> = {
+      sessionId: SID_LIVE,
+      cwd: '/w',
+      model: null,
+      runningToolIds: new Set<string>(),
+      asstFiles: new Map(),
+      needsResync: false,
+      resyncing: false,
+    };
+    const sb = load(['resyncWarmSlotInBackground'], {
+      token: () => 'tok',
+      watchedSessionId: SID,
+      endedOnPurpose: new Set<string>(),
+      TranscriptModel: {
+        createTranscriptModel: () => ({ items: [] }),
+      },
+      rcCall: async () => ({
+        ok: true,
+        status: 200,
+        body: {
+          sessionId: SID_LIVE,
+          hasActivePrompt: true,
+          lastEventId: 450,
+        },
+      }),
+      fetch: async () => {
+        transcriptFetched = true;
+        return { ok: true, json: async () => ({ events: [] }) };
+      },
+      clearSessionError: () => {},
+    });
+    const ok = await (
+      sb['resyncWarmSlotInBackground'] as (
+        s: Record<string, unknown>,
+      ) => Promise<boolean>
+    )(slot);
+    expect(ok).toBe(true);
+    expect(transcriptFetched).toBe(false);
+    expect(slot['lastSeenEventId']).toBe(0);
+    expect(slot['turnOpen']).toBe(true);
+    expect(slot['daemonTurnActive']).toBe(true);
+  });
+});
