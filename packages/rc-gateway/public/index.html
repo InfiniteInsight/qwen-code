@@ -30780,8 +30780,11 @@
       // a fork of a thread included: a fork made before the fork route
       // dropped the copied parent_session carries the thread's marks too.
       function isThread(s) {
-        if (s.parentSessionId) return false; // a fork (R6)
-        return !!s.spawnedBy || !!(s.liveState && s.liveState.parentSessionId);
+        if (!s || s.parentSessionId) return false; // a fork (R6)
+        return (
+          !!s.spawnedBy ||
+          !!(s.liveState && (s.liveState.parentSessionId || s.liveState.spawnedBy))
+        );
       }
       // Hidden by the switch: never the conversation on screen, whatever it is.
       function threadHidden(s) {
@@ -32119,7 +32122,21 @@
       function prewarmLiveStripSessions() {
         if (!watchedSessionId || !token()) return;
         for (const s of pastConvos) {
-          if (!s || !s.live || s.parentSessionId || !s.sessionId) continue;
+          if (
+            !s ||
+            !s.live ||
+            s.parentSessionId ||
+            (typeof isThread === 'function'
+              ? isThread(s)
+              : Boolean(
+                  s.spawnedBy ||
+                    (s.liveState &&
+                      (s.liveState.parentSessionId || s.liveState.spawnedBy)),
+                )) ||
+            !s.sessionId
+          ) {
+            continue;
+          }
           if (s.sessionId === watchedSessionId) continue;
           if (warmSessions.has(s.sessionId) || prewarmedIds.has(s.sessionId)) continue;
           if (warmSessions.size >= WARM_SESSION_CAP) {
@@ -32487,6 +32504,27 @@
       }
 
       function collectStripEntries() {
+        const isSubagentRow = (row) => {
+          if (!row) return false;
+          if (typeof isThread === 'function') return isThread(row);
+          if (row.parentSessionId) return false; // a fork (R6)
+          return Boolean(
+            row.spawnedBy ||
+              (row.liveState &&
+                (row.liveState.parentSessionId || row.liveState.spawnedBy)),
+          );
+        };
+        const isLiveOnlySubagent = (sid) => {
+          if (typeof liveRowMeta !== 'function') return false;
+          const m = liveRowMeta(sid);
+          if (!m) return false;
+          return Boolean(
+            m.spawnedBy ||
+              m.parentSessionId ||
+              (m.liveState &&
+                (m.liveState.parentSessionId || m.liveState.spawnedBy)),
+          );
+        };
         const map = new Map();
         const put = (sid, title, cwd, state, authoritative) => {
           if (!sid) return;
@@ -32504,7 +32542,7 @@
           map.set(sid, { sessionId: sid, title: title || '', cwd: cwd || '', state });
         };
         for (const s of pastConvos) {
-          if (!s || !s.live || s.parentSessionId) continue;
+          if (!s || !s.live || s.parentSessionId || isSubagentRow(s)) continue;
           const slot = warmSessions.get(s.sessionId);
           // Reconcile stuck warm-slot flags when a fresh liveState snapshot
           // disagrees. The poll is the daemon's own state, so it clears a
@@ -32542,6 +32580,13 @@
         warmSessions.forEach((slot, sid) => {
           if (sid === watchedSessionId) return;
           const curRow = pastConvos.find((c) => c && c.sessionId === sid);
+          if (
+            curRow
+              ? curRow.parentSessionId || isSubagentRow(curRow)
+              : isLiveOnlySubagent(sid)
+          ) {
+            return;
+          }
           // Only live/open sessions belong in #live-strip so its membership
           // matches the Conversations dropdown's live dots 1-to-1; cold warm
           // transcripts remain cached in warmSessions for instant switching.
@@ -32580,48 +32625,53 @@
         });
         if (watchedSessionId) {
           const curRow = pastConvos.find((c) => c && c.sessionId === watchedSessionId);
-          const barState = $('h1-status') && $('h1-status').dataset.state;
-          // The 1 s live-state poll is the daemon's own in-memory truth and
-          // is as fresh as the SSE frames, so when it speaks for this
-          // session it decides the activity state. Keeping barState even
-          // when the poll said otherwise froze the chip on 'run' after a
-          // turn_complete frame went missing, and on 'idle' after a
-          // prompt_start frame went missing.
-          const pollState =
-            curRow && curRow.live && curRow.liveState
-              ? liveDotState(curRow.liveState)
-              : null;
-          let curState = 'warm';
-          if (barState === 'paused') {
-            curState = 'paused'; // only the agent sheet knows this one
-          } else if (
-            pollState === 'wait' ||
-            pollState === 'run' ||
-            pollState === 'bg'
-          ) {
-            dropSessionErrorQuiet(watchedSessionId);
-            curState = pollState;
-          } else if (sessionErrors.has(watchedSessionId)) {
-            curState = 'off';
-          } else if (barState === 'off') {
-            curState = 'off';
-          } else if (pollState === 'idle') {
-            curState = 'idle';
-          } else if (
-            barState === 'wait' ||
-            barState === 'run' ||
-            barState === 'bg'
-          ) {
-            dropSessionErrorQuiet(watchedSessionId);
-            curState = barState;
-          } else if (turnOpen || daemonTurnActive) {
-            curState = 'run';
-          } else if (barState === 'idle' || watchStreamAlive) {
-            curState = 'idle';
+          const watchedIsSubagent = curRow
+            ? isSubagentRow(curRow)
+            : isLiveOnlySubagent(watchedSessionId);
+          if (!watchedIsSubagent) {
+            const barState = $('h1-status') && $('h1-status').dataset.state;
+            // The 1 s live-state poll is the daemon's own in-memory truth and
+            // is as fresh as the SSE frames, so when it speaks for this
+            // session it decides the activity state. Keeping barState even
+            // when the poll said otherwise froze the chip on 'run' after a
+            // turn_complete frame went missing, and on 'idle' after a
+            // prompt_start frame went missing.
+            const pollState =
+              curRow && curRow.live && curRow.liveState
+                ? liveDotState(curRow.liveState)
+                : null;
+            let curState = 'warm';
+            if (barState === 'paused') {
+              curState = 'paused'; // only the agent sheet knows this one
+            } else if (
+              pollState === 'wait' ||
+              pollState === 'run' ||
+              pollState === 'bg'
+            ) {
+              dropSessionErrorQuiet(watchedSessionId);
+              curState = pollState;
+            } else if (sessionErrors.has(watchedSessionId)) {
+              curState = 'off';
+            } else if (barState === 'off') {
+              curState = 'off';
+            } else if (pollState === 'idle') {
+              curState = 'idle';
+            } else if (
+              barState === 'wait' ||
+              barState === 'run' ||
+              barState === 'bg'
+            ) {
+              dropSessionErrorQuiet(watchedSessionId);
+              curState = barState;
+            } else if (turnOpen || daemonTurnActive) {
+              curState = 'run';
+            } else if (barState === 'idle' || watchStreamAlive) {
+              curState = 'idle';
+            }
+            const curTitle = watchedSessionTitle || (curRow && strOr(curRow.title, '')) || '';
+            const curCwd = watchedSessionCwd || (curRow && strOr(curRow.cwd, '')) || '';
+            put(watchedSessionId, curTitle, curCwd, curState, true);
           }
-          const curTitle = watchedSessionTitle || (curRow && strOr(curRow.title, '')) || '';
-          const curCwd = watchedSessionCwd || (curRow && strOr(curRow.cwd, '')) || '';
-          put(watchedSessionId, curTitle, curCwd, curState, true);
         }
         // #309: keep existing slot positions in liveStripOrder across transient
         // poll/folder absences so chips never jump to the end; membership is

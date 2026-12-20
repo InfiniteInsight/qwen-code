@@ -333,17 +333,11 @@ function rowToSummary(
     rawPreview && rawPreview !== title && rawPreview !== dbTitle
       ? rawPreview.replace(/\s+/g, ' ').slice(0, 140)
       : undefined;
-  const parentId =
-    typeof row.parent_conversation_id === 'string' &&
-    row.parent_conversation_id.trim().length > 0
-      ? row.parent_conversation_id.trim()
-      : undefined;
-  const agentName =
-    typeof row.agent_name === 'string' && row.agent_name.trim().length > 0
-      ? row.agent_name.trim()
-      : undefined;
-  const spawnedBy =
-    parentId ?? (agentName && !title ? `agent:${agentName}` : undefined);
+  const spawnedBy = deriveAntigravitySpawnedBy(
+    row.parent_conversation_id,
+    row.agent_name,
+    title,
+  );
 
   let fallbackMtime = Date.now();
   try {
@@ -372,6 +366,24 @@ function rowToSummary(
   };
 }
 
+function deriveAntigravitySpawnedBy(
+  parentConversationId: string | null | undefined,
+  agentName: string | null | undefined,
+  effectiveTitle: string | undefined,
+): string | undefined {
+  const parentId =
+    typeof parentConversationId === 'string' &&
+    parentConversationId.trim().length > 0
+      ? parentConversationId.trim()
+      : undefined;
+  if (parentId) return parentId;
+  const agent =
+    typeof agentName === 'string' && agentName.trim().length > 0
+      ? agentName.trim()
+      : undefined;
+  return agent && !effectiveTitle ? `agent:${agent}` : undefined;
+}
+
 export interface AntigravitySessionDiskStatus {
   sessionId: string;
   activeOnDisk: boolean;
@@ -380,6 +392,8 @@ export interface AntigravitySessionDiskStatus {
   titleSource?: 'manual' | 'auto';
   updatedAt?: string;
   workspaceCwds: string[];
+  /** Non-empty when this row is a subagent thread (parent conversation id or `agent:<name>`). */
+  spawnedBy?: string;
 }
 
 const ANTIGRAVITY_ACTIVE_DISK_STATUSES = new Set([
@@ -477,7 +491,8 @@ export function listExternallyActiveAntigravitySessions(
     db = new Database(dbPath, { readonly: true, fileMustExist: true });
     const rows = db
       .prepare(
-        `SELECT conversation_id, title, last_modified_time, workspace_uris, status
+        `SELECT conversation_id, title, last_modified_time, workspace_uris, status,
+                agent_name, parent_conversation_id
            FROM conversation_summaries
           WHERE status IN (
             'CASCADE_RUN_STATUS_RUNNING',
@@ -491,6 +506,8 @@ export function listExternallyActiveAntigravitySessions(
       last_modified_time: string | null;
       workspace_uris: string | null;
       status: string | null;
+      agent_name: string | null;
+      parent_conversation_id: string | null;
     }>;
     const out: AntigravitySessionDiskStatus[] = [];
     for (const row of rows) {
@@ -517,6 +534,11 @@ export function listExternallyActiveAntigravitySessions(
         : dbTitle
           ? 'auto'
           : undefined;
+      const spawnedBy = deriveAntigravitySpawnedBy(
+        row.parent_conversation_id,
+        row.agent_name,
+        effectiveTitle,
+      );
       out.push({
         sessionId: sid,
         activeOnDisk: true,
@@ -527,6 +549,7 @@ export function listExternallyActiveAntigravitySessions(
         ...(effectiveTitle && titleSource ? { titleSource } : {}),
         updatedAt,
         workspaceCwds: parseWorkspaceUris(row.workspace_uris),
+        ...(spawnedBy ? { spawnedBy } : {}),
       });
     }
     return out;
@@ -579,7 +602,8 @@ export function readAntigravitySessionStatuses(
     const placeholders = valid.map(() => '?').join(', ');
     const rows = db
       .prepare(
-        `SELECT conversation_id, title, last_modified_time, workspace_uris, status
+        `SELECT conversation_id, title, last_modified_time, workspace_uris, status,
+                agent_name, parent_conversation_id
            FROM conversation_summaries
           WHERE conversation_id IN (${placeholders})`,
       )
@@ -589,6 +613,8 @@ export function readAntigravitySessionStatuses(
       last_modified_time: string | null;
       workspace_uris: string | null;
       status: string | null;
+      agent_name: string | null;
+      parent_conversation_id: string | null;
     }>;
     for (const row of rows) {
       const entry = out.get(row.conversation_id);
@@ -611,6 +637,12 @@ export function readAntigravitySessionStatuses(
         entry.updatedAt = normalizeAntigravityTimestamp(row.last_modified_time);
       }
       entry.workspaceCwds = parseWorkspaceUris(row.workspace_uris);
+      const spawnedBy = deriveAntigravitySpawnedBy(
+        row.parent_conversation_id,
+        row.agent_name,
+        entry.title,
+      );
+      if (spawnedBy) entry.spawnedBy = spawnedBy;
     }
   } catch {
     // best-effort read; keep activeOnDisk checks from stat/existsSync
