@@ -262,5 +262,31 @@ describe.skipIf(!tsxImport)(
         rmSync(home, { recursive: true, force: true });
       }
     });
+
+    it('keeps heavy server modules out of top-level static imports so qwen-rc attach stays lightweight (#313)', () => {
+      const src = readFileSync(CLI, 'utf8');
+      const staticValueImports = [
+        ...src.matchAll(
+          /^import\s+(?!type\b)[\s\S]*?from\s+['"]([^'"]+)['"]/gm,
+        ),
+      ].map((m) => m[1]);
+      for (const heavy of [
+        '@qwen-code/qwen-code-core',
+        './server.js',
+        './bridges/start.js',
+        './routes/github.js',
+        './policy/enforcer.js',
+        './policy/evaluator.js',
+        './daemonSupervisor.js',
+        './daemonPool.js',
+        './antigravity/antigravityBridge.js',
+      ]) {
+        expect(staticValueImports).not.toContain(heavy);
+      }
+
+      const r = run('attach', '--unknown-option');
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('unknown option --unknown-option');
+    });
   },
 );

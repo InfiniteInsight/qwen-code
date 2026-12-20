@@ -57,11 +57,10 @@ import { browseDaemons, type BrowserFactory } from './mdns/browser.js';
 import { probeGpuStatus } from './gpu/gpuStatus.js';
 import { probeLlamaSwapStatus } from './llama-swap/llamaSwapStatus.js';
 import {
-  startDaemon,
   DEFAULT_DAEMON_HEAP_MB,
   DEFAULT_GATEWAY_HEAP_MB,
-  type DaemonHandle,
-} from './daemonSupervisor.js';
+} from './heapDefaults.js';
+import type { DaemonHandle } from './daemonSupervisor.js';
 import {
   DaemonBinError,
   detectBuildDrift,
@@ -78,10 +77,10 @@ import {
   formatLauncherDriftWarning,
   readGatewayBuildStamp,
 } from './buildStamp.js';
-import {
+import type {
   DaemonPool,
-  type DaemonPoolOptions,
-  type PooledDaemonSpawn,
+  DaemonPoolOptions,
+  PooledDaemonSpawn,
 } from './daemonPool.js';
 import { getFreePort } from './freePort.js';
 import { pruneWalDir, type WalRetentionBounds } from './wal.js';
@@ -101,7 +100,6 @@ import {
 import { PushStore } from './pushStore.js';
 import { UiPrefsStore } from './uiPrefsStore.js';
 import { HostActions } from './hostActions.js';
-import { openGitHubDeps } from './routes/github.js';
 import {
   effectiveAttachmentLimit,
   advertisedAttachmentCap,
@@ -129,14 +127,9 @@ import {
   evaluateRoutingTest,
   formatRoutingTest,
 } from './routing/test.js';
-import { createGatewayApp } from './server.js';
-import {
-  AntigravityBridge,
-  createCompositeSessionDaemon,
-} from './antigravity/antigravityBridge.js';
 import { installUnhandledRejectionGuard } from './processGuard.js';
 import { pruneStaleBridges, HEARTBEAT_INTERVAL_SEC } from './routes/bridges.js';
-import { startBridge, type StartedBridge } from './bridges/start.js';
+import type { StartedBridge } from './bridges/start.js';
 import { resolveInProcessBridges } from './bridges/inProcess.js';
 import { checkMxid } from './bridges/sidecarConfig.js';
 import { MatrixRestApi } from './bridges/matrix/restApi.js';
@@ -175,7 +168,6 @@ import {
   createRateTableReloader,
 } from './cost/rateTable.js';
 import { UsageIngester, UsageTickCoalescer } from './cost/ingester.js';
-import { resolveNamedWorkflow } from '@qwen-code/qwen-code-core';
 import { SessionAttributionMap } from './cost/sessionAttribution.js';
 import { UsageTickBroadcaster } from './cost/usageTickBroadcaster.js';
 import {
@@ -223,13 +215,11 @@ import {
   policyAdvisories,
   type Policy,
 } from './policy/loader.js';
-import { explainPolicy } from './policy/evaluator.js';
 import {
   parseExplainArgs,
   formatExplanation,
   ExplainArgsError,
 } from './policy/explain.js';
-import { PolicyEnforcer } from './policy/enforcer.js';
 import {
   QuotaStore,
   FileQuotaWal,
@@ -932,6 +922,23 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
         'attach-daemon requires the daemon token (--daemon-token / QWEN_RC_DAEMON_TOKEN)',
       );
     }
+    const [
+      { startDaemon },
+      { DaemonPool: DaemonPoolCtor },
+      { openGitHubDeps },
+      { createGatewayApp },
+      { AntigravityBridge, createCompositeSessionDaemon },
+      { resolveNamedWorkflow },
+      { PolicyEnforcer },
+    ] = await Promise.all([
+      import('./daemonSupervisor.js'),
+      import('./daemonPool.js'),
+      import('./routes/github.js'),
+      import('./server.js'),
+      import('./antigravity/antigravityBridge.js'),
+      import('@qwen-code/qwen-code-core'),
+      import('./policy/enforcer.js'),
+    ]);
     const handle = opts.attachDaemonUrl
       ? await startDaemon({
           attach: {
@@ -1138,7 +1145,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     // pool won't recognise it as the default and will spawn a REDUNDANT second
     // daemon for it - a known residual of resolving this fallback once at boot.
     const defaultWorkspaceCwd = workspaceCwd ?? process.cwd();
-    const daemonPool = new DaemonPool({
+    const daemonPool = new DaemonPoolCtor({
       defaultDaemon: handle.daemon,
       defaultWorkspaceCwd,
       // #203: attach mode never replaces the terminal's daemon with one of the
@@ -2396,6 +2403,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
             continue;
           }
         }
+        const { startBridge } = await import('./bridges/start.js');
         startedBridges.push(
           await startBridge(plan.cfg, {
             token: plan.token,
@@ -3018,7 +3026,8 @@ if (process.argv[2] === 'serve') {
       ),
     },
   )
-    .then((policy) => {
+    .then(async (policy) => {
+      const { explainPolicy } = await import('./policy/evaluator.js');
       // eslint-disable-next-line no-console
       console.log(`policy explain: tool=${tool}`);
       // eslint-disable-next-line no-console
