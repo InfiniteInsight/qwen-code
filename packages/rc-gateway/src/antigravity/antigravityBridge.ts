@@ -689,6 +689,7 @@ export class AntigravityBridge {
   private lastHostTabsSyncAt = 0;
   private hostTabsSyncPromise: Promise<void> | null = null;
   private diskWatchTimer: ReturnType<typeof setInterval> | null = null;
+  private pollingDiskUpdates = false;
 
   constructor(opts: AntigravityBridgeOptions = {}) {
     this.agyBin = opts.agyBin ?? resolveDefaultAgyBin();
@@ -974,49 +975,54 @@ export class AntigravityBridge {
   }
 
   private async pollExternalDiskUpdates(): Promise<void> {
-    if (this.hasAnyActivePrompt()) return;
-    for (const [, rec] of this.sessions) {
-      if (
-        rec.subscribers.size === 0 ||
-        rec.hasActivePrompt ||
-        rec.loadingPromise ||
-        this.endedAndUnloaded(rec.sessionId) // #294
-      ) {
-        continue;
-      }
-      const sig = this.getSessionDiskSignature(rec.sessionId);
-      if (sig === rec.lastDiskSignature) {
-        rec.pendingDiskSignature = undefined;
-        // If an external WSL turn finished without writing further steps after
-        // the last incremental delta, emit the real `turn_complete` now.
-        if (rec.lastExternalActive) {
-          const disk = readAntigravitySessionStatuses(
-            [rec.sessionId],
-            this.appDataDir,
-          ).get(rec.sessionId);
-          if (!isAntigravityDiskStatusActive(disk?.status)) {
-            rec.lastExternalActive = false;
-            this.appendEvent(rec, 'turn_complete', {
-              sessionId: rec.sessionId,
-              stopReason: 'end_turn',
-            });
-          }
+    if (this.pollingDiskUpdates) return;
+    this.pollingDiskUpdates = true;
+    try {
+      for (const [, rec] of this.sessions) {
+        if (
+          rec.subscribers.size === 0 ||
+          rec.hasActivePrompt ||
+          rec.loadingPromise ||
+          this.endedAndUnloaded(rec.sessionId) // #294
+        ) {
+          continue;
         }
-        continue;
+        const sig = this.getSessionDiskSignature(rec.sessionId);
+        if (sig === rec.lastDiskSignature) {
+          rec.pendingDiskSignature = undefined;
+          // If an external WSL turn finished without writing further steps after
+          // the last incremental delta, emit the real `turn_complete` now.
+          if (rec.lastExternalActive) {
+            const disk = readAntigravitySessionStatuses(
+              [rec.sessionId],
+              this.appDataDir,
+            ).get(rec.sessionId);
+            if (!isAntigravityDiskStatusActive(disk?.status)) {
+              rec.lastExternalActive = false;
+              this.appendEvent(rec, 'turn_complete', {
+                sessionId: rec.sessionId,
+                stopReason: 'end_turn',
+              });
+            }
+          }
+          continue;
+        }
+        if (rec.pendingDiskSignature !== sig) {
+          rec.pendingDiskSignature = sig;
+          continue;
+        }
+        rec.pendingDiskSignature = undefined;
+        try {
+          await this.reloadSessionFromAcp(rec, {
+            forceFreshProcess: true,
+            emitDeltaToSubscribers: true,
+          });
+        } catch {
+          // best-effort external disk sync
+        }
       }
-      if (rec.pendingDiskSignature !== sig) {
-        rec.pendingDiskSignature = sig;
-        continue;
-      }
-      rec.pendingDiskSignature = undefined;
-      try {
-        await this.reloadSessionFromAcp(rec, {
-          forceFreshProcess: true,
-          emitDeltaToSubscribers: true,
-        });
-      } catch {
-        // best-effort external disk sync
-      }
+    } finally {
+      this.pollingDiskUpdates = false;
     }
   }
 
@@ -1644,6 +1650,109 @@ export class AntigravityBridge {
     await this.ensureProcess();
   }
 
+  private async loadSessionInIsolatedAcp(
+    rec: AntigravitySessionRecord,
+  ): Promise<Record<string, unknown>> {
+    const child = this.spawnProcess(this.agyBin, [
+      'acp',
+      '--dangerously-skip-permissions',
+    ]);
+    let nextId = 1;
+    const pending = new Map<
+      number,
+      {
+        resolve: (v: unknown) => void;
+        reject: (e: Error) => void;
+      }
+    >();
+    const rl = createInterface({ input: child.stdout });
+    rl.on('line', (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(trimmed) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (typeof msg['id'] === 'number' && pending.has(msg['id'])) {
+        const entry = pending.get(msg['id'])!;
+        pending.delete(msg['id']);
+        const err = msg['error'] as
+          | { message?: unknown; code?: unknown }
+          | undefined;
+        if (err) {
+          const e = new Error(
+            typeof err.message === 'string'
+              ? err.message
+              : 'Antigravity ACP error',
+          );
+          (e as { acpCode?: unknown }).acpCode = err.code;
+          entry.reject(e);
+        } else {
+          entry.resolve(msg['result']);
+        }
+        return;
+      }
+      if (msg['method'] === 'session/update') {
+        const params = msg['params'] as { sessionId?: unknown } | undefined;
+        if (params?.sessionId === rec.sessionId) {
+          this.handleIncomingLine(trimmed);
+        }
+      }
+    });
+    const failAll = (reason: string) => {
+      for (const [, p] of pending) {
+        p.reject(new Error(`Isolated Antigravity ACP exited (${reason})`));
+      }
+      pending.clear();
+    };
+    child.on('exit', (code, sig) =>
+      failAll(`code=${String(code)} signal=${String(sig)}`),
+    );
+    child.on('error', (err) =>
+      failAll(err instanceof Error ? err.message : String(err)),
+    );
+    const call = (
+      method: string,
+      params: Record<string, unknown>,
+    ): Promise<unknown> => {
+      const id = nextId++;
+      return new Promise((resolvePromise, rejectPromise) => {
+        pending.set(id, { resolve: resolvePromise, reject: rejectPromise });
+        try {
+          child.stdin.write(
+            `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`,
+          );
+        } catch (err) {
+          pending.delete(id);
+          rejectPromise(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+    };
+    try {
+      await call('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: {},
+      });
+      const res = await call('session/load', {
+        sessionId: rec.sessionId,
+        cwd: rec.workspaceCwd,
+        mcpServers: [],
+      });
+      return res && typeof res === 'object'
+        ? (res as Record<string, unknown>)
+        : {};
+    } finally {
+      rl.close();
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   private async reloadSessionFromAcp(
     rec: AntigravitySessionRecord,
     opts?: {
@@ -1659,8 +1768,10 @@ export class AntigravityBridge {
       const prevEvents = rec.events.slice();
       const prevNextEventId = rec.nextEventId;
       const prevBlocks = coalesceTranscriptBlocks(prevEvents);
+      const useIsolatedReader =
+        Boolean(opts?.forceFreshProcess) && this.hasAnyActivePrompt();
 
-      if (opts?.forceFreshProcess && this.proc && !this.hasAnyActivePrompt()) {
+      if (opts?.forceFreshProcess && this.proc && !useIsolatedReader) {
         await this.restartProcess();
       }
 
@@ -1674,13 +1785,17 @@ export class AntigravityBridge {
       rec.events = [];
       rec.nextEventId = 1;
       try {
-        const result = await this.rpc('session/load', {
-          sessionId: rec.sessionId,
-          cwd: rec.workspaceCwd,
-          mcpServers: [],
-        });
+        const result = useIsolatedReader
+          ? await this.loadSessionInIsolatedAcp(rec)
+          : await this.rpc('session/load', {
+              sessionId: rec.sessionId,
+              cwd: rec.workspaceCwd,
+              mcpServers: [],
+            });
         this.applySessionStatePayload(rec, result);
-        rec.loaded = true;
+        if (!useIsolatedReader) {
+          rec.loaded = true;
+        }
         if (opts?.markOpen) {
           this.markSessionOpen(rec);
         }
@@ -1699,7 +1814,7 @@ export class AntigravityBridge {
         rec.replayingLoad = false;
       }
 
-      if (opts?.emitDeltaToSubscribers && rec.subscribers.size > 0) {
+      if (opts?.emitDeltaToSubscribers) {
         const replayedBlocks = coalesceTranscriptBlocks(rec.events);
         const deltaBlocks = replayedBlocks.slice(prevBlocks.length);
         rec.events = prevEvents;
@@ -2267,10 +2382,12 @@ export class AntigravityBridge {
     const live = this.computeLiveFields(rec, diskStatus);
     return {
       sessionId: rec.sessionId,
+      engine: 'antigravity',
       workspaceCwd: rec.workspaceCwd,
       cwd: rec.workspaceCwd,
       displayName: rec.title ?? diskStatus?.title ?? null,
       updatedAt: diskStatus?.updatedAt ?? rec.updatedAt,
+      lastEventId: Math.max(0, rec.nextEventId - 1),
       clientCount: Math.max(1, rec.subscribers.size),
       hasActivePrompt: live.hasActivePrompt,
       activeWorkState: live.activeWorkState,
