@@ -8,14 +8,12 @@ import { randomBytes } from 'node:crypto';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { DaemonClient } from '@qwen-code/sdk';
 
-/**
- * Default V8 old-space heap ceiling (in MiB) for the gateway and for spawned
- * `qwen serve` daemons (#291). Unflagged 64-bit Node defaults to ~4 GiB
- * (`heap_size_limit` ~4137 MiB), which both the gateway main process and
- * pooled `qwen serve` daemons hit under multi-session load on a 78 GiB host.
- */
-export const DEFAULT_GATEWAY_HEAP_MB = 8192;
-export const DEFAULT_DAEMON_HEAP_MB = 8192;
+import {
+  DEFAULT_DAEMON_HEAP_MB,
+  DEFAULT_GATEWAY_HEAP_MB,
+} from './heapDefaults.js';
+
+export { DEFAULT_DAEMON_HEAP_MB, DEFAULT_GATEWAY_HEAP_MB };
 
 export interface SpawnedDaemon {
   baseUrl: string;

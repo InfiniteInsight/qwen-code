@@ -21,10 +21,13 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
+import v8 from 'node:v8';
 import { join } from 'node:path';
 import {
+  ATTACH_DAEMON_MAX_OLD_SPACE_MB,
   createNonInteractivePromptId,
+  getNodeMemoryArgs,
   main,
   registerLspHotReload,
   setupUncaughtExceptionHandler,
@@ -1624,6 +1627,17 @@ describe('llm.tsx main function', () => {
         envFileValues: true,
         expected: false,
       },
+      {
+        label: 'attached-daemon TUI without env-file values (#312)',
+        argv: { attachDaemon: 'http://127.0.0.1:4180' },
+        expected: 'in-process',
+      },
+      {
+        label: 'attached-daemon TUI with env-file values (#312)',
+        argv: { attachDaemon: 'http://127.0.0.1:4180' },
+        envFileValues: true,
+        expected: true,
+      },
     ];
 
     it.each(rows)(
@@ -1699,6 +1713,40 @@ describe('llm.tsx main function', () => {
         expect(route).toBe(expected);
       },
     );
+
+    it('caps --attach-daemon V8 old-space target at 4096 MiB on high-RAM hosts (#312)', () => {
+      vi.stubEnv('QWEN_CODE_NO_RELAUNCH', '');
+      const totalMemSpy = vi
+        .spyOn(os, 'totalmem')
+        .mockReturnValue(80 * 1024 * 1024 * 1024);
+      const heapSpy = vi.spyOn(v8, 'getHeapStatistics').mockReturnValue({
+        ...v8.getHeapStatistics(),
+        heap_size_limit: 4144 * 1024 * 1024,
+      });
+      try {
+        // Default 64-bit Node heap (~4144 MiB) already satisfies the 4096 MiB
+        // attached-TUI cap, avoiding both the 40 GiB ceiling and relaunch.
+        expect(getNodeMemoryArgs(false, { isAttachDaemon: true })).toEqual([]);
+        // Standalone CLI / serve / ACP retains 50% host RAM scaling (40960 MiB).
+        expect(getNodeMemoryArgs(false)).toEqual([
+          '--max-old-space-size=40960',
+        ]);
+
+        // On runtimes whose default heap limit is below 4096 MiB, attached TUI
+        // raises only up to ATTACH_DAEMON_MAX_OLD_SPACE_MB.
+        heapSpy.mockReturnValue({
+          ...v8.getHeapStatistics(),
+          heap_size_limit: 2048 * 1024 * 1024,
+        });
+        expect(getNodeMemoryArgs(false, { isAttachDaemon: true })).toEqual([
+          `--max-old-space-size=${ATTACH_DAEMON_MAX_OLD_SPACE_MB}`,
+        ]);
+      } finally {
+        totalMemSpy.mockRestore();
+        heapSpy.mockRestore();
+        vi.unstubAllEnvs();
+      }
+    });
   });
 
   // The synchronous 'auto' baseline runs `defaults read` on macOS, which

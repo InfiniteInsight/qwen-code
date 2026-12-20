@@ -179,7 +179,19 @@ export function validateDnsResolutionOrder(
   return defaultValue;
 }
 
-function getNodeMemoryArgs(isDebugMode: boolean): string[] {
+/**
+ * Upper V8 old-space ceiling (in MiB) for `--attach-daemon` thin TUI clients
+ * (#312). Attached TUI tabs only render events streamed from an external
+ * `qwen serve` daemon; giving them 50% of host RAM (e.g. 40 GiB on an 80 GiB
+ * host) causes V8 to defer major GC and forces an extra relaunch parent when
+ * Node's ~4 GiB default heap ceiling is already sufficient.
+ */
+export const ATTACH_DAEMON_MAX_OLD_SPACE_MB = 4096;
+
+export function getNodeMemoryArgs(
+  isDebugMode: boolean,
+  options?: { isAttachDaemon?: boolean },
+): string[] {
   // Bun accepts --max-old-space-size but it is a no-op (Bun's heap limit
   // starts small and adapts dynamically instead of honouring the flag).
   // The one-process relaunch below happens unconditionally, so under Bun
@@ -195,8 +207,11 @@ function getNodeMemoryArgs(isDebugMode: boolean): string[] {
     heapStats.heap_size_limit / 1024 / 1024,
   );
 
-  // Set target to 50% of total memory
-  const targetMaxOldSpaceSizeInMB = Math.floor(totalMemoryMB * 0.5);
+  // Set target to 50% of total memory, capped for thin attached-daemon TUIs.
+  const halfHostMemoryMb = Math.floor(totalMemoryMB * 0.5);
+  const targetMaxOldSpaceSizeInMB = options?.isAttachDaemon
+    ? Math.min(halfHostMemoryMb, ATTACH_DAEMON_MAX_OLD_SPACE_MB)
+    : halfHostMemoryMb;
   if (isDebugMode) {
     writeStderrLine(
       `Current heap size ${currentMaxOldSpaceSizeMb.toFixed(2)} MB`,
@@ -681,7 +696,9 @@ export async function main() {
   // hop into sandbox if we are outside and sandboxing is enabled
   if (!process.env['SANDBOX']) {
     const memoryArgs = settings.merged.advanced?.autoConfigureMemory
-      ? getNodeMemoryArgs(isDebugMode)
+      ? getNodeMemoryArgs(isDebugMode, {
+          isAttachDaemon: Boolean(argv.attachDaemon),
+        })
       : [];
     const updateProjectRoot = process.cwd();
     const onUpdateRelaunch = async (relaunchOnFailure: boolean) => {
@@ -902,7 +919,15 @@ export async function main() {
       superviseInProcess(onUpdateRelaunch);
     } else {
       // Interactive and streaming modes keep a supervisor for in-session
-      // restarts. A one-shot prompt can replace this already-loaded process.
+      // restarts. A one-shot prompt or attached-daemon TUI client (#312) can
+      // replace this already-loaded process via execve instead of keeping a
+      // second resident CLI parent alive.
+      const replaceAttachedTui =
+        Boolean(argv.attachDaemon) &&
+        !isAcpMode &&
+        !npmBunHandoff &&
+        typeof process.execve === 'function' &&
+        !['win32', 'os400'].includes(process.platform);
       await relaunchAppInChildProcess(memoryArgs, [], {
         interpreter: npmBunHandoff?.interpreter,
         afterSpawn: clearCorruptionEnvVars,
@@ -914,13 +939,17 @@ export async function main() {
         environmentChangedSinceBoot: hasLoadedEnvironmentValues(),
         onUpdateRelaunch,
         replaceProcess:
-          !isAcpMode &&
-          argv.inputFormat !== InputFormat.STREAM_JSON &&
-          !argv.promptInteractive &&
-          !(argv.inputFile ?? settings.merged.dualOutput?.inputFile) &&
-          argv.jsonFd === undefined &&
-          Boolean(argv.prompt),
+          (!isAcpMode &&
+            argv.inputFormat !== InputFormat.STREAM_JSON &&
+            !argv.promptInteractive &&
+            !(argv.inputFile ?? settings.merged.dualOutput?.inputFile) &&
+            argv.jsonFd === undefined &&
+            Boolean(argv.prompt)) ||
+          replaceAttachedTui,
       });
+      if (replaceAttachedTui && typeof process.send !== 'function') {
+        superviseInProcess(onUpdateRelaunch);
+      }
     }
   }
 
