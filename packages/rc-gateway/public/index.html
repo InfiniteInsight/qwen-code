@@ -30915,14 +30915,38 @@
       const BG_STALL_MS = 45_000;
       const BG_RETRY_DELAYS = [1000, 2000, 5000, 10000, 20000];
       const LIVE_STRIP_COLLAPSED_KEY = 'liveStripCollapsed';
+      const LIVE_STRIP_ORDER_KEY = 'liveStripOrder';
+      const LIVE_STRIP_ORDER_CAP = 120;
       const warmSessions = new Map(); // sessionId -> slot (insertion order = LRU)
       const warmHistory = []; // stack of previously visited sessionIds for Back
-      const liveStripOrder = []; // stable display order of sessionIds in #live-strip
+      // #309: persisted stable display order of sessionIds in #live-strip.
+      const liveStripOrder = (() => {
+        const saved = uiRead(LIVE_STRIP_ORDER_KEY, (v) => Array.isArray(v));
+        if (!Array.isArray(saved)) return [];
+        const seen = new Set();
+        const out = [];
+        for (const id of saved) {
+          if (typeof id !== 'string' || !id || seen.has(id)) continue;
+          seen.add(id);
+          out.push(id);
+          if (out.length >= LIVE_STRIP_ORDER_CAP) break;
+        }
+        return out;
+      })();
+      function persistLiveStripOrder() {
+        uiWrite(
+          LIVE_STRIP_ORDER_KEY,
+          liveStripOrder.length > 0
+            ? liveStripOrder.slice(0, LIVE_STRIP_ORDER_CAP)
+            : undefined,
+        );
+      }
       const sessionErrors = new Map(); // sessionId -> short error label (paints red 'off' dot)
       const daemonSessionDead = new Set(); // sessionIds whose daemon/session died or disconnected
       const prewarmedIds = new Set(); // live sessionIds already queued for background warm streaming
       let liveStripSig = '';
       let liveStripLastWatched = null;
+      let liveStripSkipScrollOnce = false;
       let liveStripCollapsed =
         uiRead(LIVE_STRIP_COLLAPSED_KEY, (v) => typeof v === 'boolean') === true;
       // Transient, not persisted: while the inspector sheet is open on the
@@ -31121,8 +31145,9 @@
         sessionErrors.delete(sid);
         daemonSessionDead.delete(sid);
         prewarmedIds.delete(sid);
-        const stripIdx = liveStripOrder.indexOf(sid);
-        if (stripIdx >= 0) liveStripOrder.splice(stripIdx, 1);
+        // #309: do NOT splice liveStripOrder on warm-cache LRU eviction or
+        // transient stream disconnect; a session that is still live on the
+        // daemon must keep its chip slot instead of jumping to the end.
         const slot = warmSessions.get(sid);
         if (slot) {
           stopBgStream(slot);
@@ -31148,6 +31173,13 @@
         }
         catalogState.rows.delete(sid);
         rosterCounts.delete(sid);
+        const stripIdx = liveStripOrder.indexOf(sid);
+        if (stripIdx >= 0) {
+          liveStripOrder.splice(stripIdx, 1);
+          if (typeof persistLiveStripOrder === 'function') {
+            persistLiveStripOrder();
+          }
+        }
         evictWarmSession(sid);
       }
 
@@ -31156,6 +31188,9 @@
         warmSessions.clear();
         warmHistory.length = 0;
         liveStripOrder.length = 0;
+        if (typeof persistLiveStripOrder === 'function') {
+          persistLiveStripOrder();
+        }
         sessionErrors.clear();
         daemonSessionDead.clear();
         prewarmedIds.clear();
@@ -32396,12 +32431,34 @@
           const curCwd = watchedSessionCwd || (curRow && strOr(curRow.cwd, '')) || '';
           put(watchedSessionId, curTitle, curCwd, curState, true);
         }
-        for (let i = liveStripOrder.length - 1; i >= 0; i--) {
-          if (!map.has(liveStripOrder[i])) liveStripOrder.splice(i, 1);
-        }
+        // #309: keep existing slot positions in liveStripOrder across transient
+        // poll/folder absences so chips never jump to the end; membership is
+        // determined by `map` below. Only prune inactive entries past the cap.
+        let orderChanged = false;
         map.forEach((_, sid) => {
-          if (!liveStripOrder.includes(sid)) liveStripOrder.push(sid);
+          if (!liveStripOrder.includes(sid)) {
+            liveStripOrder.push(sid);
+            orderChanged = true;
+          }
         });
+        const orderCap =
+          typeof LIVE_STRIP_ORDER_CAP === 'number' ? LIVE_STRIP_ORDER_CAP : 120;
+        if (liveStripOrder.length > orderCap) {
+          for (
+            let i = 0;
+            i < liveStripOrder.length && liveStripOrder.length > orderCap;
+          ) {
+            if (!map.has(liveStripOrder[i])) {
+              liveStripOrder.splice(i, 1);
+              orderChanged = true;
+            } else {
+              i++;
+            }
+          }
+        }
+        if (orderChanged && typeof persistLiveStripOrder === 'function') {
+          persistLiveStripOrder();
+        }
         return liveStripOrder.map((sid) => map.get(sid)).filter(Boolean);
       }
 
@@ -32520,6 +32577,9 @@
           btn.append(dot, ttl);
           btn.addEventListener('click', () => {
             closeStripMenu(false);
+            // #309: keep the strip scrolled right where the user tapped
+            // instead of jumping horizontally when the active chip changes.
+            liveStripSkipScrollOnce = true;
             switchToConversation(e.sessionId, e.cwd, e.title, {
               hostTerminal: true,
               live: e.state !== 'warm',
@@ -32570,7 +32630,14 @@
         }
         box.appendChild(pills);
         if (prevScrollLeft > 0) pills.scrollLeft = prevScrollLeft;
-        if (watchedChanged && activeNode && typeof activeNode.scrollIntoView === 'function') {
+        const skipScroll = liveStripSkipScrollOnce;
+        if (watchedChanged) liveStripSkipScrollOnce = false;
+        if (
+          watchedChanged &&
+          !skipScroll &&
+          activeNode &&
+          typeof activeNode.scrollIntoView === 'function'
+        ) {
           const pr = pills.getBoundingClientRect();
           const ar = activeNode.getBoundingClientRect();
           if (pr.width > 0 && (ar.left < pr.left || ar.right > pr.right)) {
