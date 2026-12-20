@@ -369,6 +369,7 @@ interface AntigravitySessionRecord {
   workspaceCwd: string;
   workspaceCwds: string[];
   title?: string;
+  titleSource?: 'manual' | 'auto';
   /**
    * Logically open/live in the gateway (e.g. created, resumed, or attached).
    * Survives ephemeral `agy acp` exits and restarts; cleared only by explicit
@@ -1097,6 +1098,7 @@ export class AntigravityBridge {
       workspaceCwd: resolvedCwd,
       workspaceCwds,
       ...(disk?.title ? { title: disk.title } : {}),
+      ...(disk?.titleSource ? { titleSource: disk.titleSource } : {}),
       open: false,
       lastExternalActive: false,
       loaded: false,
@@ -1226,7 +1228,10 @@ export class AntigravityBridge {
         typeof update['title'] === 'string' &&
         update['title'].trim()
       ) {
-        rec.title = update['title'].trim();
+        if (rec.titleSource !== 'manual') {
+          rec.title = update['title'].trim();
+          rec.titleSource = 'auto';
+        }
       }
 
       if (update['sessionUpdate'] === 'usage_update') {
@@ -2434,9 +2439,19 @@ export class AntigravityBridge {
     }
     const rec = this.getOrCreateRecord(sessionId);
     const nextTitle = (metadata.displayName ?? '').trim();
-    renameAntigravitySessionOnDisk(sessionId, nextTitle, this.appDataDir);
+    renameAntigravitySessionOnDisk(sessionId, nextTitle, this.appDataDir, {
+      persistIfMissingOnDisk: true,
+    });
     rec.title = nextTitle || undefined;
+    rec.titleSource = nextTitle ? 'manual' : undefined;
     this.bumpSyncState(rec, true);
+    if (nextTitle) {
+      this.appendEvent(rec, 'session_metadata_updated' as DaemonEvent['type'], {
+        sessionId,
+        displayName: nextTitle,
+        titleSource: 'manual',
+      });
+    }
     return {
       sessionId,
       displayName: nextTitle || null,
@@ -2677,7 +2692,13 @@ export class AntigravityBridge {
         continue;
       }
       if (disk) {
-        if (disk.title) rec.title = disk.title;
+        if (
+          disk.title &&
+          (disk.titleSource === 'manual' || rec.titleSource !== 'manual')
+        ) {
+          rec.title = disk.title;
+          if (disk.titleSource) rec.titleSource = disk.titleSource;
+        }
         if (disk.updatedAt) rec.updatedAt = disk.updatedAt;
         if (disk.workspaceCwds.length > 0) {
           for (const w of disk.workspaceCwds) {

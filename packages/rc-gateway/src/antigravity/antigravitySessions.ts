@@ -4,7 +4,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +23,7 @@ import type { SessionListItem } from '../sessions/sessionList.js';
 export interface AntigravitySessionSummary {
   sessionId: string;
   title?: string;
+  titleSource?: 'manual' | 'auto';
   preview?: string;
   stepCount: number;
   updatedAt: string;
@@ -65,6 +74,149 @@ export function antigravitySummariesDbPath(
   appDataDir = defaultAntigravityAppDataDir(),
 ): string {
   return join(appDataDir, 'conversation_summaries.db');
+}
+
+export function antigravityAnnotationsDir(
+  appDataDir = defaultAntigravityAppDataDir(),
+): string {
+  return join(appDataDir, 'annotations');
+}
+
+export function antigravityCustomTitlesPath(
+  appDataDir = defaultAntigravityAppDataDir(),
+): string {
+  return join(appDataDir, 'rc-custom-titles.json');
+}
+
+/**
+ * Read gateway-persisted manual titles for Antigravity conversations.
+ * `conversation_summaries.db` is a derived cache that `agy`'s language server
+ * regenerates from its in-memory state/annotations, so durable user renames
+ * are also persisted here and take precedence over auto-generated summaries.
+ */
+export function readAntigravityCustomTitles(
+  appDataDir = defaultAntigravityAppDataDir(),
+): Record<string, string> {
+  const filePath = antigravityCustomTitlesPath(appDataDir);
+  if (!existsSync(filePath)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isValidSessionId(k) && typeof v === 'string' && v.trim().length > 0) {
+        out[k] = v.trim();
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeAntigravityCustomTitlesMap(
+  map: Record<string, string>,
+  appDataDir: string,
+): boolean {
+  const filePath = antigravityCustomTitlesPath(appDataDir);
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    mkdirSync(appDataDir, { recursive: true });
+    writeFileSync(tmpPath, JSON.stringify(map, null, 2) + '\n', 'utf8');
+    renameSync(tmpPath, filePath);
+    return true;
+  } catch {
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+}
+
+function writeAntigravityCustomTitle(
+  sessionId: string,
+  displayName: string,
+  appDataDir: string,
+): boolean {
+  if (!isValidSessionId(sessionId)) return false;
+  const trimmed = displayName.trim();
+  const map = readAntigravityCustomTitles(appDataDir);
+  if (trimmed) {
+    map[sessionId] = trimmed;
+  } else {
+    delete map[sessionId];
+  }
+  return writeAntigravityCustomTitlesMap(map, appDataDir);
+}
+
+function removeAntigravityCustomTitle(
+  sessionId: string,
+  appDataDir: string,
+): void {
+  if (!isValidSessionId(sessionId)) return;
+  const map = readAntigravityCustomTitles(appDataDir);
+  if (!(sessionId in map)) return;
+  delete map[sessionId];
+  writeAntigravityCustomTitlesMap(map, appDataDir);
+}
+
+function escapePbtxtString(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\t/g, '\\t');
+}
+
+function writeAntigravityAnnotationTitle(
+  sessionId: string,
+  displayName: string,
+  appDataDir: string,
+): boolean {
+  if (!isValidSessionId(sessionId)) return false;
+  const trimmed = displayName.trim();
+  if (!trimmed) return false;
+  const dir = antigravityAnnotationsDir(appDataDir);
+  const filePath = join(dir, `${sessionId}.pbtxt`);
+  const hasFile = existsSync(filePath);
+  if (!hasFile && !existsSync(dir)) return false;
+
+  const titleField = `title:"${escapePbtxtString(trimmed)}"`;
+  let nextContent = titleField;
+  if (hasFile) {
+    try {
+      const existing = readFileSync(filePath, 'utf8');
+      if (/\btitle\s*:\s*"(?:\\.|[^"\\])*"/.test(existing)) {
+        nextContent = existing.replace(
+          /\btitle\s*:\s*"(?:\\.|[^"\\])*"/,
+          () => titleField,
+        );
+      } else if (existing.trim().length > 0) {
+        nextContent = `${titleField} ${existing}`;
+      }
+    } catch {
+      nextContent = titleField;
+    }
+  }
+
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    writeFileSync(tmpPath, nextContent, 'utf8');
+    renameSync(tmpPath, filePath);
+    return true;
+  } catch {
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore
+    }
+    return false;
+  }
 }
 
 /**
@@ -143,6 +295,7 @@ function rowToSummary(
   row: SummaryRow,
   appDataDir: string,
   fallbackCwd?: string,
+  customTitles?: Record<string, string>,
 ): AntigravitySessionSummary | undefined {
   const sessionId = row.conversation_id;
   if (!isValidSessionId(sessionId)) return undefined;
@@ -161,16 +314,23 @@ function rowToSummary(
   const workspaceCwds = parseWorkspaceUris(row.workspace_uris);
   const cwd =
     workspaceCwds[0] ?? (fallbackCwd ? resolve(fallbackCwd) : undefined);
-  const title =
+  const manualTitle = customTitles?.[sessionId];
+  const dbTitle =
     typeof row.title === 'string' && row.title.trim().length > 0
       ? row.title.trim()
+      : undefined;
+  const title = manualTitle || dbTitle;
+  const titleSource: 'manual' | 'auto' | undefined = manualTitle
+    ? 'manual'
+    : dbTitle
+      ? 'auto'
       : undefined;
   const rawPreview =
     typeof row.preview === 'string' && row.preview.trim().length > 0
       ? row.preview.trim()
       : undefined;
   const preview =
-    rawPreview && rawPreview !== title
+    rawPreview && rawPreview !== title && rawPreview !== dbTitle
       ? rawPreview.replace(/\s+/g, ' ').slice(0, 140)
       : undefined;
   const parentId =
@@ -195,6 +355,7 @@ function rowToSummary(
   return {
     sessionId,
     ...(title ? { title } : {}),
+    ...(title && titleSource ? { titleSource } : {}),
     ...(preview ? { preview } : {}),
     stepCount: typeof row.step_count === 'number' ? row.step_count : 0,
     updatedAt: normalizeAntigravityTimestamp(
@@ -216,6 +377,7 @@ export interface AntigravitySessionDiskStatus {
   activeOnDisk: boolean;
   status?: string;
   title?: string;
+  titleSource?: 'manual' | 'auto';
   updatedAt?: string;
   workspaceCwds: string[];
 }
@@ -309,6 +471,7 @@ export function listExternallyActiveAntigravitySessions(
   const dbPath = antigravitySummariesDbPath(appDataDir);
   if (!existsSync(dbPath)) return [];
   const convDir = antigravityConversationsDir(appDataDir);
+  const customTitles = readAntigravityCustomTitles(appDataDir);
   let db: Database.Database | undefined;
   try {
     db = new Database(dbPath, { readonly: true, fileMustExist: true });
@@ -343,15 +506,25 @@ export function listExternallyActiveAntigravitySessions(
       ) {
         continue;
       }
+      const manualTitle = customTitles[sid];
+      const dbTitle =
+        typeof row.title === 'string' && row.title.trim()
+          ? row.title.trim()
+          : undefined;
+      const effectiveTitle = manualTitle || dbTitle;
+      const titleSource: 'manual' | 'auto' | undefined = manualTitle
+        ? 'manual'
+        : dbTitle
+          ? 'auto'
+          : undefined;
       out.push({
         sessionId: sid,
         activeOnDisk: true,
         ...(typeof row.status === 'string' && row.status.trim()
           ? { status: row.status.trim() }
           : {}),
-        ...(typeof row.title === 'string' && row.title.trim()
-          ? { title: row.title.trim() }
-          : {}),
+        ...(effectiveTitle ? { title: effectiveTitle } : {}),
+        ...(effectiveTitle && titleSource ? { titleSource } : {}),
         updatedAt,
         workspaceCwds: parseWorkspaceUris(row.workspace_uris),
       });
@@ -384,10 +557,15 @@ export function readAntigravitySessionStatuses(
   if (valid.length === 0) return out;
 
   const convDir = antigravityConversationsDir(appDataDir);
+  const customTitles = readAntigravityCustomTitles(appDataDir);
   for (const id of valid) {
+    const manualTitle = customTitles[id];
     out.set(id, {
       sessionId: id,
       activeOnDisk: existsSync(join(convDir, `${id}.db`)),
+      ...(manualTitle
+        ? { title: manualTitle, titleSource: 'manual' as const }
+        : {}),
       workspaceCwds: [],
     });
   }
@@ -418,8 +596,13 @@ export function readAntigravitySessionStatuses(
       if (typeof row.status === 'string' && row.status.trim().length > 0) {
         entry.status = row.status.trim();
       }
-      if (typeof row.title === 'string' && row.title.trim().length > 0) {
+      if (
+        entry.titleSource !== 'manual' &&
+        typeof row.title === 'string' &&
+        row.title.trim().length > 0
+      ) {
         entry.title = row.title.trim();
+        entry.titleSource = 'auto';
       }
       if (
         typeof row.last_modified_time === 'string' &&
@@ -450,6 +633,7 @@ export function findAntigravitySession(
   fallbackCwd?: string,
 ): AntigravitySessionSummary | undefined {
   if (!isValidSessionId(sessionId)) return undefined;
+  const customTitles = readAntigravityCustomTitles(appDataDir);
   const dbPath = antigravitySummariesDbPath(appDataDir);
   if (existsSync(dbPath)) {
     let db: Database.Database | undefined;
@@ -464,7 +648,12 @@ export function findAntigravitySession(
         )
         .get(sessionId) as SummaryRow | undefined;
       if (row) {
-        const summary = rowToSummary(row, appDataDir, fallbackCwd);
+        const summary = rowToSummary(
+          row,
+          appDataDir,
+          fallbackCwd,
+          customTitles,
+        );
         if (summary) return summary;
       }
     } catch {
@@ -496,8 +685,12 @@ export function findAntigravitySession(
     // ignore
   }
   const resolvedFallback = fallbackCwd ? resolve(fallbackCwd) : undefined;
+  const manualTitle = customTitles[sessionId];
   return {
     sessionId,
+    ...(manualTitle
+      ? { title: manualTitle, titleSource: 'manual' as const }
+      : {}),
     stepCount: 0,
     updatedAt: new Date(mtimeMs).toISOString(),
     ...(resolvedFallback ? { cwd: resolvedFallback } : {}),
@@ -557,9 +750,15 @@ export async function listAntigravitySessions(
     }
   }
 
+  const customTitles = readAntigravityCustomTitles(appDataDir);
   const out: SessionListItem[] = [];
   for (const row of rows) {
-    const summary = rowToSummary(row, appDataDir, opts.fallbackCwd);
+    const summary = rowToSummary(
+      row,
+      appDataDir,
+      opts.fallbackCwd,
+      customTitles,
+    );
     if (!summary) continue;
     if (Boolean(summary.archived) !== wantArchived) continue;
 
@@ -586,7 +785,10 @@ export async function listAntigravitySessions(
       engine: 'antigravity',
       ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
       ...(summary.title
-        ? { title: summary.title, titleSource: 'auto' as const }
+        ? {
+            title: summary.title,
+            titleSource: summary.titleSource ?? ('auto' as const),
+          }
         : {}),
       ...(summary.preview ? { preview: summary.preview } : {}),
       ...(summary.spawnedBy ? { spawnedBy: summary.spawnedBy } : {}),
@@ -600,36 +802,61 @@ export async function listAntigravitySessions(
 }
 
 /**
- * Rename an Antigravity conversation in `conversation_summaries.db`.
+ * Rename an Antigravity conversation durably:
+ * 1. Updates `conversation_summaries.db` (best-effort immediate cache sync).
+ * 2. Updates `annotations/<sessionId>.pbtxt` when Antigravity annotations exist.
+ * 3. Persists the manual title in `rc-custom-titles.json` so a running `agy`
+ *    language server regenerating `conversation_summaries.db` cannot revert it.
  */
 export function renameAntigravitySessionOnDisk(
   sessionId: string,
   displayName: string,
   appDataDir = defaultAntigravityAppDataDir(),
+  opts?: { persistIfMissingOnDisk?: boolean },
 ): boolean {
   if (!isValidSessionId(sessionId)) return false;
+  const trimmed = displayName.trim();
+  if (!trimmed) return false;
+
+  let dbUpdated = false;
   const dbPath = antigravitySummariesDbPath(appDataDir);
-  if (!existsSync(dbPath)) return false;
-  let db: Database.Database | undefined;
-  try {
-    db = new Database(dbPath, { fileMustExist: true });
-    const info = db
-      .prepare(
-        `UPDATE conversation_summaries
-            SET title = ?
-          WHERE conversation_id = ?`,
-      )
-      .run(displayName.trim(), sessionId);
-    return info.changes > 0;
-  } catch {
-    return false;
-  } finally {
+  if (existsSync(dbPath)) {
+    let db: Database.Database | undefined;
     try {
-      db?.close();
+      db = new Database(dbPath, { fileMustExist: true });
+      const info = db
+        .prepare(
+          `UPDATE conversation_summaries
+              SET title = ?
+            WHERE conversation_id = ?`,
+        )
+        .run(trimmed, sessionId);
+      dbUpdated = info.changes > 0;
     } catch {
-      // ignore
+      // fall through to durable override persistence
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // ignore
+      }
     }
   }
+
+  const knownOnDisk =
+    dbUpdated ||
+    isAntigravitySessionOnDisk(sessionId, appDataDir) ||
+    existsSync(
+      join(antigravityAnnotationsDir(appDataDir), `${sessionId}.pbtxt`),
+    );
+
+  if (!knownOnDisk && !opts?.persistIfMissingOnDisk) {
+    return false;
+  }
+
+  writeAntigravityAnnotationTitle(sessionId, trimmed, appDataDir);
+  const persisted = writeAntigravityCustomTitle(sessionId, trimmed, appDataDir);
+  return dbUpdated || persisted;
 }
 
 export function archiveAntigravitySessionOnDisk(
@@ -712,6 +939,7 @@ export function deleteAntigravitySessionOnDisk(
       }
     }
   }
+  removeAntigravityCustomTitle(sessionId, appDataDir);
   return removed;
 }
 

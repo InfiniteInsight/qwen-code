@@ -5,18 +5,29 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import {
+  antigravityAnnotationsDir,
+  antigravityCustomTitlesPath,
   archiveAntigravitySessionOnDisk,
   deleteAntigravitySessionOnDisk,
   findAntigravitySession,
   isAntigravitySessionOnDisk,
   listAntigravitySessions,
+  listExternallyActiveAntigravitySessions,
   normalizeAntigravityTimestamp,
   parseWorkspaceUris,
+  readAntigravityCustomTitles,
+  readAntigravitySessionStatuses,
   renameAntigravitySessionOnDisk,
   unarchiveAntigravitySessionOnDisk,
 } from './antigravitySessions.js';
@@ -183,5 +194,67 @@ describe('antigravitySessions', () => {
     );
     expect(deleteAntigravitySessionOnDisk(SID_A, appDataDir)).toBe(true);
     expect(isAntigravitySessionOnDisk(SID_A, appDataDir)).toBe(false);
+    expect(readAntigravityCustomTitles(appDataDir)[SID_A]).toBeUndefined();
+  });
+
+  it('keeps manual renames durable in annotations and rc-custom-titles.json even if conversation_summaries.db reverts (#307)', async () => {
+    const annDir = antigravityAnnotationsDir(appDataDir);
+    mkdirSync(annDir, { recursive: true });
+    const pbtxtPath = join(annDir, `${SID_A}.pbtxt`);
+    writeFileSync(
+      pbtxtPath,
+      'title:"Troubleshooting CRR Web UI" last_user_view_time:{seconds:12345} marked_as_unread:false',
+      'utf8',
+    );
+
+    expect(
+      renameAntigravitySessionOnDisk(SID_A, 'My "Pinned" Audit', appDataDir),
+    ).toBe(true);
+
+    // Annotation pbtxt preserves existing fields while escaping the new title
+    expect(readFileSync(pbtxtPath, 'utf8')).toBe(
+      'title:"My \\"Pinned\\" Audit" last_user_view_time:{seconds:12345} marked_as_unread:false',
+    );
+    expect(readAntigravityCustomTitles(appDataDir)[SID_A]).toBe(
+      'My "Pinned" Audit',
+    );
+    expect(antigravityCustomTitlesPath(appDataDir)).toContain(
+      'rc-custom-titles.json',
+    );
+
+    // Simulate Antigravity language server regenerating conversation_summaries.db
+    const db = new Database(join(appDataDir, 'conversation_summaries.db'));
+    db.prepare(
+      `UPDATE conversation_summaries
+          SET title = ?, status = 'CASCADE_RUN_STATUS_RUNNING',
+              last_modified_time = ?
+        WHERE conversation_id = ?`,
+    ).run('Auto Summary Reverted', new Date().toISOString(), SID_A);
+    db.close();
+
+    // Every read path must still honor the manual title
+    expect(findAntigravitySession(SID_A, appDataDir)).toMatchObject({
+      title: 'My "Pinned" Audit',
+      titleSource: 'manual',
+    });
+    const listed = await listAntigravitySessions({
+      appDataDir,
+      includeAllWorkspaces: true,
+    });
+    expect(listed.find((s) => s.sessionId === SID_A)).toMatchObject({
+      title: 'My "Pinned" Audit',
+      titleSource: 'manual',
+    });
+    expect(
+      readAntigravitySessionStatuses([SID_A], appDataDir).get(SID_A),
+    ).toMatchObject({
+      title: 'My "Pinned" Audit',
+      titleSource: 'manual',
+    });
+    const external = listExternallyActiveAntigravitySessions(appDataDir);
+    expect(external.find((s) => s.sessionId === SID_A)).toMatchObject({
+      title: 'My "Pinned" Audit',
+      titleSource: 'manual',
+    });
   });
 });
