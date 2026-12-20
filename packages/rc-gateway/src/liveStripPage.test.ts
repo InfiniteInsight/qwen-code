@@ -546,3 +546,111 @@ describe('live strip and dropdown stay in sync (#304)', () => {
     expect(paintCalls).toBe(1);
   });
 });
+
+describe('live chip rename persistence in UI state (#307)', () => {
+  it('mergeLiveSessions prefers liveState.displayName over stale on-disk title from /rc/sessions', () => {
+    const sb = load(['mergeLiveSessions'], {});
+    const mergeLiveSessions = sb['mergeLiveSessions'] as (
+      sessions: Array<Record<string, unknown>>,
+      live: Map<string, Record<string, unknown>>,
+      allLive: Map<string, Record<string, unknown>>,
+    ) => Array<Record<string, unknown>>;
+
+    const liveMap = new Map<string, Record<string, unknown>>([
+      [
+        SID,
+        {
+          sessionId: SID,
+          displayName: 'Fresh Rename',
+          activeWorkState: 'idle',
+        },
+      ],
+    ]);
+    const merged = mergeLiveSessions(
+      [{ sessionId: SID, title: 'Stale Disk Title', cwd: '/w' }],
+      liveMap,
+      liveMap,
+    );
+    expect(merged[0]?.['title']).toBe('Fresh Rename');
+  });
+
+  it('applyRenamedTitle updates live.displayName, catalogState, bumps liveSeq, and persists watchedSessionTitle', () => {
+    const liveEntry: Record<string, unknown> = {
+      sessionId: SID,
+      displayName: 'Old Name',
+    };
+    const folderEntry = {
+      raw: [{ sessionId: SID, title: 'Old Name', cwd: '/w' }],
+      live: new Map([[SID, liveEntry]]),
+      liveSeq: 5,
+    };
+    const folderRows = new Map([['/w', folderEntry]]);
+    const catalogRows = new Map([
+      [SID, { sessionId: SID, displayName: 'Old Name', titleSource: 'auto' }],
+    ]);
+    const warmSessions = new Map([[SID, { title: 'Old Name' }]]);
+    const pastConvos = [
+      { sessionId: SID, title: 'Old Name', live: true, liveState: liveEntry },
+    ];
+    let persistCalls = 0;
+    let shownTitle: string | null = null;
+    let stripRenders = 0;
+
+    const sb = load(['applyRenamedTitle'], {
+      warmSessions,
+      pastConvos,
+      folderRows,
+      catalogState: { rows: catalogRows },
+      liveSeqNext: 10,
+      watchedSessionId: SID,
+      watchedSessionTitle: 'Old Name',
+      persistWatch: () => void persistCalls++,
+      showSessionTitle: (t: string) => {
+        shownTitle = t;
+      },
+      renderList: () => {},
+      renderLiveStrip: () => void stripRenders++,
+    });
+
+    (sb['applyRenamedTitle'] as (id: string, stored: string) => void)(
+      SID,
+      'New Chip Title',
+    );
+
+    expect(liveEntry['displayName']).toBe('New Chip Title');
+    expect(folderEntry.liveSeq).toBe(11);
+    expect(catalogRows.get(SID)).toMatchObject({
+      displayName: 'New Chip Title',
+      titleSource: 'manual',
+    });
+    expect(warmSessions.get(SID)?.title).toBe('New Chip Title');
+    expect(sb['watchedSessionTitle']).toBe('New Chip Title');
+    expect(persistCalls).toBe(1);
+    expect(shownTitle).toBe('New Chip Title');
+    expect(stripRenders).toBe(1);
+  });
+
+  it('handles session_metadata_updated in applyBackgroundFrame and updates live strip title', () => {
+    const renamed: Array<[string, string]> = [];
+    const sb = load(['applyBackgroundFrame'], {
+      TranscriptModel: { frameStamp: () => 0 },
+      applyRenamedTitle: (id: string, name: string) => {
+        renamed.push([id, name]);
+      },
+    });
+    const applyBackgroundFrame = sb['applyBackgroundFrame'] as (
+      slot: Record<string, unknown>,
+      ev: Record<string, unknown>,
+      eventId: number,
+    ) => void;
+    applyBackgroundFrame(
+      { sessionId: SID },
+      {
+        type: 'session_metadata_updated',
+        data: { sessionId: SID, displayName: 'Remote Rename' },
+      },
+      42,
+    );
+    expect(renamed).toEqual([[SID, 'Remote Rename']]);
+  });
+});

@@ -1251,4 +1251,82 @@ describe('AntigravityBridge & createCompositeSessionDaemon', () => {
       await b.stop();
     }
   });
+
+  it('preserves manual renames against disk summary overwrites and session_info_update (#307)', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    const b = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      defaultWorkspaceCwd: cwd,
+      spawnProcess: () => new FakeAcpProcess(),
+    });
+    const ac = new AbortController();
+    try {
+      await b.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+      const res = await b.updateSessionMetadata(EXISTING_SID, {
+        displayName: 'Durable Chip Name',
+      });
+      expect(res).toMatchObject({
+        sessionId: EXISTING_SID,
+        displayName: 'Durable Chip Name',
+        titleSource: 'manual',
+      });
+
+      const events: Array<{ type: string; data: unknown }> = [];
+      const gen = b.subscribeEvents(EXISTING_SID, {
+        lastEventId: 0,
+        signal: ac.signal,
+      });
+      for await (const ev of gen) {
+        events.push({ type: ev.type, data: ev.data });
+        if (ev.type === 'session_metadata_updated') {
+          ac.abort();
+          break;
+        }
+      }
+      expect(
+        events.some(
+          (e) =>
+            e.type === 'session_metadata_updated' &&
+            (e.data as { displayName?: string })?.displayName ===
+              'Durable Chip Name',
+        ),
+      ).toBe(true);
+
+      // Simulate agy language server overwriting conversation_summaries.db back to auto title
+      const db = new Database(join(appDataDir, 'conversation_summaries.db'));
+      db.prepare(
+        `UPDATE conversation_summaries SET title = ? WHERE conversation_id = ?`,
+      ).run('Reverted Auto Title', EXISTING_SID);
+      db.close();
+
+      // Simulate an incoming ACP session_info_update carrying an auto title
+      (
+        b as unknown as {
+          handleIncomingLine: (line: string) => void;
+        }
+      ).handleIncomingLine(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: EXISTING_SID,
+            update: {
+              sessionUpdate: 'session_info_update',
+              title: 'ACP Auto Title',
+            },
+          },
+        }),
+      );
+
+      const live = b.getLiveSessionsForWorkspace(cwd);
+      expect(live.find((s) => s['sessionId'] === EXISTING_SID)).toMatchObject({
+        displayName: 'Durable Chip Name',
+      });
+    } finally {
+      ac.abort();
+      await b.stop();
+    }
+  });
 });

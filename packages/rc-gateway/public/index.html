@@ -18528,6 +18528,20 @@
       function renderFrame(ev) {
         if (!ev || typeof ev !== 'object') return;
         switch (ev.type) {
+          case 'session_metadata_updated': {
+            const d = ev.data && typeof ev.data === 'object' ? ev.data : null;
+            const sid =
+              (d && typeof d.sessionId === 'string' && d.sessionId) ||
+              watchedSessionId;
+            const name =
+              d && typeof d.displayName === 'string'
+                ? d.displayName.trim()
+                : '';
+            if (sid && name && typeof applyRenamedTitle === 'function') {
+              applyRenamedTitle(sid, name);
+            }
+            return;
+          }
           case 'session_update': {
             const d = ev.data;
             const u =
@@ -31159,6 +31173,18 @@
           renderLiveStrip();
           return;
         }
+        if (ev.type === 'session_metadata_updated') {
+          const d = ev.data && typeof ev.data === 'object' ? ev.data : null;
+          const sid =
+            (d && typeof d.sessionId === 'string' && d.sessionId) ||
+            slot.sessionId;
+          const name =
+            d && typeof d.displayName === 'string' ? d.displayName.trim() : '';
+          if (sid && name && typeof applyRenamedTitle === 'function') {
+            applyRenamedTitle(sid, name);
+          }
+          return;
+        }
         if (ev.type === 'session_update') {
           const d = ev.data;
           const u =
@@ -32249,6 +32275,12 @@
               slot.bgHasBgTasks = s.liveState.hasRunningBackgroundTasks;
             } else if (s.liveState.activeWorkState === 'idle') {
               slot.bgHasBgTasks = false;
+            }
+            if (
+              typeof s.liveState.displayName === 'string' &&
+              s.liveState.displayName.trim()
+            ) {
+              slot.title = s.liveState.displayName.trim();
             }
           }
           put(s.sessionId, strOr(s.title, ''), rowFolder(s), rowStripDotState(s), false);
@@ -33995,8 +34027,20 @@
         const marked = list.map((s) => {
           if (s && lookup && lookup.has(s.sessionId)) {
             seen.add(s.sessionId);
+            const st = lookup.get(s.sessionId);
+            const liveTitle =
+              st && typeof st.displayName === 'string' && st.displayName.trim()
+                ? st.displayName.trim()
+                : '';
             // #255: and the snapshot entry itself, which the dot is read from.
-            return { ...s, live: true, liveState: lookup.get(s.sessionId) };
+            // #307: prefer the daemon's live displayName over a possibly stale
+            // on-disk title from /rc/sessions (Qwen persists custom_title async).
+            return {
+              ...s,
+              ...(liveTitle ? { title: liveTitle } : {}),
+              live: true,
+              liveState: st,
+            };
           }
           return s;
         });
@@ -34118,6 +34162,12 @@
               slot.bgHasBgTasks = s.liveState.hasRunningBackgroundTasks;
             } else if (s.liveState.activeWorkState === 'idle') {
               slot.bgHasBgTasks = false;
+            }
+            if (
+              typeof s.liveState.displayName === 'string' &&
+              s.liveState.displayName.trim()
+            ) {
+              slot.title = s.liveState.displayName.trim();
             }
           }
           if (slot && slot.everConnected) {
@@ -34478,7 +34528,7 @@
       function liveSessionIds() {
         return pastConvos
           .filter((s) => s && s.live)
-          .map((s) => String(s.sessionId))
+          .map((s) => String(s.sessionId) + '\t' + strOr(s.title, ''))
           .sort()
           .join('\n');
       }
@@ -39697,6 +39747,9 @@
           if (c && c.sessionId === id) {
             c.title = stored;
             c.titleSource = 'manual';
+            if (c.liveState && typeof c.liveState === 'object') {
+              c.liveState.displayName = stored;
+            }
           }
         }
         if (typeof folderRows === 'object' && folderRows) {
@@ -39712,12 +39765,36 @@
             }
             if (got.live && got.live.has && got.live.has(id)) {
               const l = got.live.get(id);
-              if (l) l.title = stored;
+              if (l) {
+                l.displayName = stored;
+                l.title = stored;
+              }
+              // #307: bump liveSeq so an in-flight pre-rename live-state poll
+              // cannot overwrite the freshly applied displayName.
+              if (typeof liveSeqNext === 'number') {
+                got.liveSeq = ++liveSeqNext;
+              }
             }
+          }
+        }
+        if (
+          typeof catalogState === 'object' &&
+          catalogState &&
+          catalogState.rows &&
+          catalogState.rows.has(id)
+        ) {
+          const cr = catalogState.rows.get(id);
+          if (cr) {
+            catalogState.rows.set(id, {
+              ...cr,
+              displayName: stored,
+              titleSource: 'manual',
+            });
           }
         }
         if (id === watchedSessionId) {
           watchedSessionTitle = stored;
+          persistWatch();
           showSessionTitle(stored);
         } else {
           renderList();
