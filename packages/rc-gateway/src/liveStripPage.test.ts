@@ -701,3 +701,119 @@ describe('subagents sheet model rendering (#308)', () => {
     ).toBeNull();
   });
 });
+
+describe('live strip chip order stability (#309)', () => {
+  const SID_1 = '11111111-1111-4111-8111-111111111111';
+  const SID_2 = '22222222-2222-4222-8222-222222222222';
+  const SID_3 = '33333333-3333-4333-8333-333333333333';
+
+  it('keeps chip order intact across warm-cache eviction, transient poll gaps, and watched switches', () => {
+    const liveStripOrder: string[] = [];
+    const persisted: string[][] = [];
+    const warmSessions = new Map<string, Record<string, unknown>>([
+      [
+        SID_1,
+        {
+          turnOpen: false,
+          daemonTurnActive: false,
+          title: 'First',
+          cwd: '/w',
+          everConnected: true,
+        },
+      ],
+    ]);
+    const initialConvos = [
+      {
+        sessionId: SID_1,
+        title: 'First',
+        cwd: '/w',
+        live: true,
+        liveState: liveState(),
+      },
+      {
+        sessionId: SID_2,
+        title: 'Second',
+        cwd: '/w',
+        live: true,
+        liveState: liveState(),
+      },
+      {
+        sessionId: SID_3,
+        title: 'Third',
+        cwd: '/w',
+        live: true,
+        liveState: liveState(),
+      },
+    ];
+    const sb = load(
+      [
+        'collectStripEntries',
+        'liveDotState',
+        'rowStripDotState',
+        'dropSessionErrorQuiet',
+        'evictWarmSession',
+        'purgeRemovedSessionFromClientState',
+      ],
+      {
+        pastConvos: initialConvos,
+        warmSessions,
+        warmHistory: [SID_1],
+        liveStripOrder,
+        LIVE_STRIP_ORDER_CAP: 120,
+        persistLiveStripOrder: () => persisted.push([...liveStripOrder]),
+        watchedSessionId: SID_1,
+        sessionErrors: new Set<string>(),
+        daemonSessionDead: new Set<string>(),
+        prewarmedIds: new Set<string>(),
+        folderRows: new Map(),
+        catalogState: { rows: new Map() },
+        rosterCounts: new Map(),
+        liveSeqNext: 1,
+        turnOpen: false,
+        daemonTurnActive: false,
+        watchStreamAlive: true,
+        watchedSessionTitle: 'First',
+        watchedSessionCwd: '/w',
+        STRIP_STATE_RANK: RANK,
+        $: () => null,
+        strOr: (v: unknown, d: string) => (typeof v === 'string' && v ? v : d),
+        rowFolder: (s: { cwd?: string }) => s.cwd ?? '',
+        isSessionLiveInList: (id: string) =>
+          (
+            sb['pastConvos'] as Array<{ sessionId: string; live?: boolean }>
+          ).some((c) => c.sessionId === id && c.live),
+        stopBgStream: () => {},
+        renderLiveStrip: () => {},
+      },
+    );
+    const collect = sb['collectStripEntries'] as () => Array<{
+      sessionId: string;
+    }>;
+    const evict = sb['evictWarmSession'] as (sid: string) => void;
+    const purge = sb['purgeRemovedSessionFromClientState'] as (
+      sid: string,
+    ) => void;
+
+    // Initial order established
+    expect(collect().map((e) => e.sessionId)).toEqual([SID_1, SID_2, SID_3]);
+    expect(persisted.at(-1)).toEqual([SID_1, SID_2, SID_3]);
+
+    // Switching watched session to SID_3 and LRU-evicting SID_1 from warmSessions
+    // must NOT move SID_1 to the end.
+    sb['watchedSessionId'] = SID_3;
+    sb['watchedSessionTitle'] = 'Third';
+    evict(SID_1);
+    expect(collect().map((e) => e.sessionId)).toEqual([SID_1, SID_2, SID_3]);
+
+    // Transient poll absence of SID_2 followed by reappearance keeps SID_2 in slot 2.
+    sb['pastConvos'] = initialConvos.filter((c) => c.sessionId !== SID_2);
+    expect(collect().map((e) => e.sessionId)).toEqual([SID_1, SID_3]);
+    sb['pastConvos'] = [initialConvos[2], initialConvos[1], initialConvos[0]];
+    expect(collect().map((e) => e.sessionId)).toEqual([SID_1, SID_2, SID_3]);
+
+    // Explicit purge (End/Archive/Delete) removes SID_2 from liveStripOrder.
+    purge(SID_2);
+    expect(liveStripOrder).toEqual([SID_1, SID_3]);
+    expect(collect().map((e) => e.sessionId)).toEqual([SID_1, SID_3]);
+  });
+});
