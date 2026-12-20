@@ -4552,11 +4552,7 @@ class AgentToolInvocation extends BaseToolInvocation<AgentParams, ToolResult> {
                       `Agent terminated with mode: ${terminateMode}`) +
                     wtSuffix +
                     externalSuffix;
-                  registry.fail(
-                    hookOpts.agentId,
-                    failureText,
-                    completionStats,
-                  );
+                  registry.fail(hookOpts.agentId, failureText, completionStats);
                   patchAgentMeta(metaPath, {
                     status: 'failed',
                     lastUpdatedAt: new Date().toISOString(),
@@ -5087,10 +5083,17 @@ class AgentToolInvocation extends BaseToolInvocation<AgentParams, ToolResult> {
         // a failure there leaves the registry entry without a sidecar —
         // a benign degradation (post-mortem readers miss this run) rather
         // than a stuck meta file the cleanup path can't reach.
+        const fgModelId =
+          subagentConfig.executor !== undefined
+            ? undefined
+            : ((typeof subagent.getCore === 'function'
+                ? subagent.getCore().modelConfig.model
+                : undefined) ?? subagentModelId);
         registry.register({
           agentId: hookOpts.agentId,
           description: this.params.description,
           subagentType: hookOpts.agentType,
+          model: fgModelId,
           isBackgrounded: false,
           status: 'running',
           startTime: Date.now(),
@@ -5156,6 +5159,7 @@ class AgentToolInvocation extends BaseToolInvocation<AgentParams, ToolResult> {
                   subagent.getCore().modelConfig.model,
                 ),
           subagentName: subagentConfig.name,
+          ...(fgModelId ? { model: fgModelId } : {}),
           agentColor: subagentConfig.color,
           resumeCount: 0,
           // Persisted so resume restores the original nesting level; see

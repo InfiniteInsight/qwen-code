@@ -155,10 +155,7 @@ function computePauseBlockedReason(entry: AgentTask): string | undefined {
   if (entry.isolation === 'worktree') {
     return WORKTREE_ISOLATION_BLOCKED_REASON;
   }
-  if (
-    entry.isolation === 'container' ||
-    entry.executionBackend !== undefined
-  ) {
+  if (entry.isolation === 'container' || entry.executionBackend !== undefined) {
     return CONTAINER_EXECUTION_BLOCKED_REASON;
   }
   if (entry.executor !== undefined) {
@@ -651,7 +648,10 @@ export async function buildSessionAgentsStatus(
             'model',
             typeof meta.model === 'string' && meta.model.length > 0
               ? meta.model
-              : undefined,
+              : typeof meta.persistedCliFlags?.model === 'string' &&
+                  meta.persistedCliFlags.model.length > 0
+                ? meta.persistedCliFlags.model
+                : undefined,
           ),
           isBackgrounded: meta.isBackgrounded === true,
           ...optionalField('error', meta.lastError),

@@ -601,6 +601,11 @@ const AgentRow: React.FC<{
             </>
           )}
           <Text color={theme.text.secondary}>{label}</Text>
+          {entry.model && (
+            <Text color={theme.text.secondary}>
+              {` [${escapeAnsiCtrlCodes(entry.model)}]`}
+            </Text>
+          )}
           {activity && (
             <Text color={theme.text.secondary}>{` (${activity})`}</Text>
           )}
