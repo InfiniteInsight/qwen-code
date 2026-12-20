@@ -897,3 +897,227 @@ describe('continuous background live streaming & protocol-aware limits (#311)', 
     expect(slot['daemonTurnActive']).toBe(true);
   });
 });
+
+describe('subagent threads never appear in the live chip strip or prewarm cache', () => {
+  const ROOT_A = '11111111-1111-4111-8111-111111111111';
+  const ROOT_B = '22222222-2222-4222-8222-222222222222';
+  const SUB_SPAWNED = '33333333-3333-4333-8333-333333333333';
+  const SUB_LIVE_ONLY = '44444444-4444-4444-8444-444444444444';
+  const SUB_WARM_ONLY = '55555555-5555-4555-8555-555555555555';
+  const FORK_OF_SUB = '66666666-6666-4666-8666-666666666666';
+
+  it('excludes subagents (by spawnedBy, liveState.parentSessionId, warmSessions, and watched) from collectStripEntries', () => {
+    const folderRows = new Map<string, unknown>([
+      [
+        '/w',
+        {
+          raw: [],
+          live: new Map<string, unknown>([
+            [
+              SUB_WARM_ONLY,
+              {
+                sessionId: SUB_WARM_ONLY,
+                cwd: '/w',
+                parentSessionId: ROOT_A,
+                hasActivePrompt: true,
+                activeWorkState: 'active',
+              },
+            ],
+          ]),
+        },
+      ],
+    ]);
+    const warmSessions = new Map<string, unknown>([
+      [
+        SUB_SPAWNED,
+        {
+          turnOpen: true,
+          daemonTurnActive: true,
+          title: 'Subagent disk',
+          cwd: '/w',
+          everConnected: true,
+        },
+      ],
+      [
+        SUB_WARM_ONLY,
+        {
+          turnOpen: true,
+          daemonTurnActive: true,
+          title: 'Subagent live-only',
+          cwd: '/w',
+          everConnected: true,
+        },
+      ],
+    ]);
+    const pastConvos = [
+      {
+        sessionId: ROOT_A,
+        title: 'Root A',
+        cwd: '/w',
+        live: true,
+        liveState: liveState({
+          hasActivePrompt: true,
+          activeWorkState: 'active',
+        }),
+      },
+      {
+        sessionId: ROOT_B,
+        title: 'Root B',
+        cwd: '/w',
+        live: true,
+        liveState: liveState(),
+      },
+      {
+        sessionId: SUB_SPAWNED,
+        title: 'Subagent disk',
+        cwd: '/w',
+        spawnedBy: ROOT_A,
+        live: true,
+        liveState: liveState({
+          hasActivePrompt: true,
+          activeWorkState: 'active',
+        }),
+      },
+      {
+        sessionId: SUB_LIVE_ONLY,
+        title: 'Subagent liveState',
+        cwd: '/w',
+        live: true,
+        liveOnly: true,
+        liveState: liveState({
+          parentSessionId: ROOT_A,
+          hasActivePrompt: true,
+          activeWorkState: 'active',
+        }),
+      },
+    ];
+
+    const sb = load(
+      [
+        'isThread',
+        'liveRowMeta',
+        'collectStripEntries',
+        'liveDotState',
+        'rowStripDotState',
+        'dropSessionErrorQuiet',
+      ],
+      {
+        pastConvos,
+        folderRows,
+        warmSessions,
+        watchedSessionId: SUB_SPAWNED,
+        sessionErrors: new Set<string>(),
+        daemonSessionDead: new Set<string>(),
+        liveStripOrder: [SUB_SPAWNED, ROOT_A, SUB_LIVE_ONLY, ROOT_B],
+        turnOpen: true,
+        daemonTurnActive: true,
+        watchStreamAlive: true,
+        watchedSessionTitle: 'Subagent disk',
+        watchedSessionCwd: '/w',
+        STRIP_STATE_RANK: RANK,
+        $: () => null,
+        strOr: (v: unknown, d: string) => (typeof v === 'string' && v ? v : d),
+        rowFolder: (s: { cwd?: string }) => s.cwd ?? '',
+        isSessionLiveInList: () => true,
+      },
+    );
+
+    const entries = (
+      sb['collectStripEntries'] as () => Array<{ sessionId: string }>
+    )();
+    expect(entries.map((e) => e.sessionId)).toEqual([ROOT_A, ROOT_B]);
+  });
+
+  it('still shows a watched fork (even a fork of a subagent carrying spawnedBy)', () => {
+    const sb = load(
+      [
+        'isThread',
+        'liveRowMeta',
+        'collectStripEntries',
+        'liveDotState',
+        'rowStripDotState',
+        'dropSessionErrorQuiet',
+      ],
+      {
+        pastConvos: [
+          {
+            sessionId: ROOT_A,
+            title: 'Root A',
+            cwd: '/w',
+            live: true,
+            liveState: liveState(),
+          },
+          {
+            sessionId: FORK_OF_SUB,
+            title: 'Fork of subagent',
+            cwd: '/w',
+            parentSessionId: SUB_SPAWNED,
+            spawnedBy: ROOT_A,
+            live: true,
+            liveState: liveState(),
+          },
+        ],
+        folderRows: new Map(),
+        warmSessions: new Map(),
+        watchedSessionId: FORK_OF_SUB,
+        sessionErrors: new Set<string>(),
+        daemonSessionDead: new Set<string>(),
+        liveStripOrder: [],
+        turnOpen: false,
+        daemonTurnActive: false,
+        watchStreamAlive: true,
+        watchedSessionTitle: 'Fork of subagent',
+        watchedSessionCwd: '/w',
+        STRIP_STATE_RANK: RANK,
+        $: () => null,
+        strOr: (v: unknown, d: string) => (typeof v === 'string' && v ? v : d),
+        rowFolder: (s: { cwd?: string }) => s.cwd ?? '',
+        isSessionLiveInList: () => true,
+      },
+    );
+    const entries = (
+      sb['collectStripEntries'] as () => Array<{ sessionId: string }>
+    )();
+    expect(entries.map((e) => e.sessionId)).toEqual([ROOT_A, FORK_OF_SUB]);
+  });
+
+  it('skips subagent threads in prewarmLiveStripSessions', () => {
+    const warmSessions = new Map<string, unknown>();
+    const prewarmedIds = new Set<string>();
+    const sb = load(['isThread', 'prewarmLiveStripSessions'], {
+      watchedSessionId: ROOT_A,
+      token: () => 'tok',
+      pastConvos: [
+        { sessionId: ROOT_A, title: 'Root A', cwd: '/w', live: true },
+        { sessionId: ROOT_B, title: 'Root B', cwd: '/w', live: true },
+        {
+          sessionId: SUB_SPAWNED,
+          title: 'Sub disk',
+          cwd: '/w',
+          spawnedBy: ROOT_A,
+          live: true,
+        },
+        {
+          sessionId: SUB_LIVE_ONLY,
+          title: 'Sub live',
+          cwd: '/w',
+          live: true,
+          liveState: liveState({ parentSessionId: ROOT_A }),
+        },
+      ],
+      warmSessions,
+      prewarmedIds,
+      WARM_SESSION_CAP: 8,
+      evictOldestWarmVictim: () => false,
+      TranscriptModel: { createTranscriptModel: () => ({ items: [] }) },
+      strOr: (v: unknown, d: string) => (typeof v === 'string' && v ? v : d),
+      rowFolder: (s: { cwd?: string }) => s.cwd ?? '',
+      startBackgroundWarmStream: () => {},
+      resyncWarmSlotInBackground: () => Promise.resolve(true),
+    });
+
+    (sb['prewarmLiveStripSessions'] as () => void)();
+    expect([...warmSessions.keys()]).toEqual([ROOT_B]);
+    expect([...prewarmedIds]).toEqual([ROOT_B]);
+  });
+});

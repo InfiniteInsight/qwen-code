@@ -1420,4 +1420,80 @@ describe('AntigravityBridge & createCompositeSessionDaemon', () => {
       await b.stop();
     }
   });
+
+  it('emits parentSessionId on live-state entries for tracked and externally active Antigravity subagents', () => {
+    const SUB_EXT = 'aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb';
+    const SUB_TRACKED = 'cccccccc-1111-4222-8333-dddddddddddd';
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    writeFileSync(join(appDataDir, 'conversations', `${SUB_EXT}.db`), 'sqlite');
+    writeFileSync(
+      join(appDataDir, 'conversations', `${SUB_TRACKED}.db`),
+      'sqlite',
+    );
+    const nowIso = new Date().toISOString();
+    const db = new Database(join(appDataDir, 'conversation_summaries.db'));
+    db.prepare(
+      `INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time,
+        workspace_uris, status, agent_name, parent_conversation_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      SUB_EXT,
+      '',
+      '',
+      1,
+      nowIso,
+      JSON.stringify([`file://${cwd}`]),
+      'CASCADE_RUN_STATUS_RUNNING',
+      'self',
+      EXISTING_SID,
+    );
+    db.prepare(
+      `INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time,
+        workspace_uris, status, agent_name, parent_conversation_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      SUB_TRACKED,
+      '',
+      '',
+      1,
+      nowIso,
+      JSON.stringify([`file://${cwd}`]),
+      'CASCADE_RUN_STATUS_IDLE',
+      'research',
+      '',
+    );
+    db.close();
+
+    // Mark SUB_TRACKED as tracked/open in the bridge's in-memory session table
+    const sessionsMap = (
+      bridge as unknown as {
+        sessions: Map<string, Record<string, unknown>>;
+      }
+    ).sessions;
+    sessionsMap.set(SUB_TRACKED, {
+      sessionId: SUB_TRACKED,
+      workspaceCwd: cwd,
+      workspaceCwds: [cwd],
+      open: true,
+      loaded: false,
+      subscribers: new Set(),
+      pendingPermissions: new Map(),
+      pendingQuestions: new Map(),
+      runningToolCallIds: new Set(),
+      hasActivePrompt: false,
+      updatedAt: nowIso,
+    });
+
+    const live = bridge.getLiveSessionsForWorkspace(cwd);
+    expect(live.find((s) => s['sessionId'] === SUB_EXT)).toMatchObject({
+      sessionId: SUB_EXT,
+      parentSessionId: EXISTING_SID,
+    });
+    expect(live.find((s) => s['sessionId'] === SUB_TRACKED)).toMatchObject({
+      sessionId: SUB_TRACKED,
+      parentSessionId: 'agent:research',
+    });
+  });
 });

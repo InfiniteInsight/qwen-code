@@ -257,4 +257,68 @@ describe('antigravitySessions', () => {
       titleSource: 'manual',
     });
   });
+
+  it('propagates spawnedBy in readAntigravitySessionStatuses and listExternallyActiveAntigravitySessions for running subagents', () => {
+    const SUB_WITH_PARENT = '33333333-3333-4333-8333-333333333333';
+    const SUB_AGENT_ONLY = '44444444-4444-4444-8444-444444444444';
+    writeFileSync(
+      join(appDataDir, 'conversations', `${SUB_WITH_PARENT}.db`),
+      'sqlite',
+    );
+    writeFileSync(
+      join(appDataDir, 'conversations', `${SUB_AGENT_ONLY}.db`),
+      'sqlite',
+    );
+    const nowIso = new Date().toISOString();
+    const db = new Database(join(appDataDir, 'conversation_summaries.db'));
+    db.prepare(
+      `INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time,
+        workspace_uris, status, agent_name, parent_conversation_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      SUB_WITH_PARENT,
+      '',
+      '',
+      2,
+      nowIso,
+      JSON.stringify(['file:///home/evan/projects']),
+      'CASCADE_RUN_STATUS_RUNNING',
+      'self',
+      SID_A,
+    );
+    db.prepare(
+      `INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time,
+        workspace_uris, status, agent_name, parent_conversation_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      SUB_AGENT_ONLY,
+      '',
+      '',
+      2,
+      nowIso,
+      JSON.stringify(['file:///home/evan/projects']),
+      'CASCADE_RUN_STATUS_RUNNING',
+      'research',
+      '',
+    );
+    db.close();
+
+    const statuses = readAntigravitySessionStatuses(
+      [SID_A, SUB_WITH_PARENT, SUB_AGENT_ONLY],
+      appDataDir,
+    );
+    expect(statuses.get(SID_A)?.spawnedBy).toBeUndefined();
+    expect(statuses.get(SUB_WITH_PARENT)?.spawnedBy).toBe(SID_A);
+    expect(statuses.get(SUB_AGENT_ONLY)?.spawnedBy).toBe('agent:research');
+
+    const external = listExternallyActiveAntigravitySessions(appDataDir);
+    expect(
+      external.find((s) => s.sessionId === SUB_WITH_PARENT)?.spawnedBy,
+    ).toBe(SID_A);
+    expect(
+      external.find((s) => s.sessionId === SUB_AGENT_ONLY)?.spawnedBy,
+    ).toBe('agent:research');
+  });
 });
