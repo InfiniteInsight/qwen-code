@@ -4048,15 +4048,23 @@
         text-overflow: ellipsis;
         font-weight: 600;
       }
-      /* #208. The model the agent runs with, muted, after its type. It gives
-         way to the name first (a far higher shrink factor, so the name keeps its width), then ellipsizes. */
+      /* #208 / #308. The model the agent runs with, muted, on its own line
+         under the name/status/clock row so Pause/Stop buttons or narrow mobile
+         widths can never crush it to 0px. Ellipsizes in the list; wraps in the
+         detail header so the full model ID is always readable. */
       #agents-sheet .ag-model {
-        flex: 0 100000 auto;
+        display: block;
+        max-width: 100%;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
+        white-space: nowrap;
         color: var(--g1-ink-mid);
-        font-size: 13px;
+        font-size: 12px;
+      }
+      #agents-sheet .ag-sum .ag-model {
+        white-space: normal;
+        overflow-wrap: anywhere;
       }
       #agents-sheet .ag-st,
       #agents-sheet .ag-clock {
@@ -20045,12 +20053,16 @@
         dot.dataset.state = v.state;
         l1.appendChild(dot);
         l1.appendChild(agentEl('span', 'ag-name', v.name));
-        // #208. Absent on a daemon that predates the field: no empty span.
-        const model = v.row && strOr(v.row.model, '');
-        if (model) l1.appendChild(agentEl('span', 'ag-model', model));
         l1.appendChild(agentEl('span', 'ag-st', agentStateWord(v)));
         l1.appendChild(agentClock(v));
         return l1;
+      }
+      // #208 / #308. Absent on a daemon that predates the field: no empty span.
+      // Rendered on its own line below .ag-l1 so inline actions never squeeze
+      // it to 0px on narrow screens.
+      function agentModelEl(v) {
+        const model = v && v.row && strOr(v.row.model, '');
+        return model ? agentEl('span', 'ag-model', model) : null;
       }
       function agentListBody(body) {
         if (agentsState.rows === null && !agentsState.err) {
@@ -20097,6 +20109,8 @@
             open.dataset.key = v.key;
             open.setAttribute('aria-label', v.name + ', ' + agentStateWord(v) + ': open its trace');
             open.appendChild(agentLine1(v));
+            const modelEl = agentModelEl(v);
+            if (modelEl) open.appendChild(modelEl);
             open.appendChild(agentEl('span', 'ag-l2', v.desc));
             const preview = agentLatestPreview(v);
             if (preview) {
@@ -20463,6 +20477,8 @@
       function agentTraceBody(body, v) {
         const sum = agentEl('div', 'ag-sum');
         sum.appendChild(agentLine1(v));
+        const modelEl = agentModelEl(v);
+        if (modelEl) sum.appendChild(modelEl);
         if (v.desc) sum.appendChild(agentEl('div', null, v.desc));
         const facts = agentFacts(v);
         if (facts) sum.appendChild(agentEl('div', 'ag-l3', facts));
@@ -20542,6 +20558,17 @@
               l1.appendChild(agentEl('span', 'ag-name', strOr(k.agentType, 'agent')));
               l1.appendChild(agentEl('span', 'ag-st', strOr(k.status, '')));
               open.appendChild(l1);
+              const kidRow = (agentsState.rows || []).find(
+                (r) =>
+                  r &&
+                  ((k.agentId && r.id === k.agentId) ||
+                    (k.toolUseId && r.toolUseId === k.toolUseId)),
+              );
+              const kidModel =
+                strOr(k.model, '') || (kidRow && strOr(kidRow.model, '')) || '';
+              if (kidModel) {
+                open.appendChild(agentEl('span', 'ag-model', kidModel));
+              }
               open.appendChild(agentEl('span', 'ag-l2', strOr(k.description, '')));
               row.appendChild(open);
               body.appendChild(row);

@@ -362,18 +362,21 @@ function rowLabel(entry: DialogEntry, userBlocking: boolean): string {
     case 'agent': {
       const label = buildBackgroundEntryLabel(entry, { includePrefix: false });
       // `[blocking]` warns that cancelling ends the USER's turn. That is
-      // only true when the whole ancestor chain is foreground — a nested
+      // only true when the whole ancestor chain is foreground - a nested
       // foreground child awaited by a background parent blocks that
       // parent, not the user. The caller resolves the verdict via
       // computeUserBlockingIds.
       const base = userBlocking ? `${FOREGROUND_ROW_PREFIX} ${label}` : label;
+      const modelTag = entry.model ? ` [${entry.model}]` : '';
       // Flag agents with a parked approval so the user can spot which row to
       // open from the list without entering each detail view.
       if (entry.pendingApprovals?.length) {
-        return `${base} ⚠ ${t('needs approval')}`;
+        return `${base}${modelTag} ⚠ ${t('needs approval')}`;
       }
       const liveSummary = formatAgentActivitySummary(entry);
-      return liveSummary ? `${base} (${liveSummary})` : base;
+      return liveSummary
+        ? `${base}${modelTag} (${liveSummary})`
+        : `${base}${modelTag}`;
     }
     case 'shell':
       // Shell / monitor prefixes mirror the dialog's "section" visual hint
@@ -843,6 +846,9 @@ const AgentDetailBody: React.FC<{
 
   const presentation = statusPresentation(entry.status);
   const dimSubtitleParts: string[] = [elapsedFor(entry)];
+  if (entry.model) {
+    dimSubtitleParts.push(escapeAnsiCtrlCodes(entry.model));
+  }
   if (entry.status === 'running' && entry.activityPhase) {
     if (entry.activityPhase === 'waiting_approval') {
       dimSubtitleParts.push(t('Waiting for approval'));
@@ -1044,7 +1050,7 @@ const AgentDetailBody: React.FC<{
               <Text color={theme.text.secondary} wrap="truncate-end">
                 {`  ${statusGlyph(child.status)} ${escapeAnsiCtrlCodes(
                   `${child.subagentType ?? 'agent'} \u2014 ${child.description}`,
-                )} \u00B7 ${elapsedFor(child)}`}
+                )}${child.model ? ` \u00B7 ${escapeAnsiCtrlCodes(child.model)}` : ''} \u00B7 ${elapsedFor(child)}`}
               </Text>
             </Box>
           ))}

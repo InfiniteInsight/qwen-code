@@ -2451,5 +2451,22 @@ describe('BackgroundTasksDialog', () => {
         h.probe.current!.actions.sendMessageToSelected('resume 2'),
       ).resolves.toEqual({ ok: true });
     });
+
+    it('renders agent model in the list row and detail subtitle (#308)', () => {
+      const h = setup([
+        entry({
+          agentId: 'a-model',
+          subagentType: 'Explore',
+          description: 'Audit endpoints',
+          model: 'qwen3.8-flash-next-auto-fast',
+          status: 'running',
+        }),
+      ]);
+      h.call(() => h.probe.current!.actions.openDialog());
+      expect(h.lastFrame() ?? '').toContain('[qwen3.8-flash-next-auto-fast]');
+
+      h.call(() => h.probe.current!.actions.enterDetail());
+      expect(h.lastFrame() ?? '').toContain('qwen3.8-flash-next-auto-fast');
+    });
   });
 });

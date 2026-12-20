@@ -916,5 +916,17 @@ describe('<LiveAgentPanel />', () => {
       const frame = lastFrame() ?? '';
       expect(frame).toContain('Waiting approval: Shell npm run migrate');
     });
+
+    it('renders the subagent model when present (#308)', () => {
+      const modeled = agentEntry({
+        agentId: 'model-1',
+        subagentType: 'Explore',
+        description: 'Explore: scan routes',
+        model: 'qwen3.8-flash-next-auto-fast',
+      });
+      const { lastFrame } = renderPanel({ entries: [modeled] });
+      const frame = lastFrame() ?? '';
+      expect(frame).toContain('[qwen3.8-flash-next-auto-fast]');
+    });
   });
 });

@@ -654,3 +654,50 @@ describe('live chip rename persistence in UI state (#307)', () => {
     expect(renamed).toEqual([[SID, 'Remote Rename']]);
   });
 });
+
+describe('subagents sheet model rendering (#308)', () => {
+  it('renders .ag-model via agentModelEl separately from agentLine1 so inline actions cannot crush it to 0px', () => {
+    const mkEl = (tag: string, cls: string | null, text?: string) => {
+      const children: Array<Record<string, unknown>> = [];
+      return {
+        tag,
+        className: cls ?? '',
+        textContent: text ?? '',
+        dataset: {} as Record<string, string>,
+        children,
+        appendChild(c: Record<string, unknown>) {
+          children.push(c);
+          return c;
+        },
+      };
+    };
+    const sb = load(['agentLine1', 'agentModelEl'], {
+      agentEl: mkEl,
+      agentStateWord: () => 'running',
+      agentClock: () => mkEl('span', 'ag-clock', '12s'),
+      strOr: (v: unknown, d: string) => (typeof v === 'string' && v ? v : d),
+    });
+    const agentLine1 = sb['agentLine1'] as (v: Record<string, unknown>) => {
+      children: Array<{ className: string; textContent: string }>;
+    };
+    const agentModelEl = sb['agentModelEl'] as (
+      v: Record<string, unknown>,
+    ) => { className: string; textContent: string } | null;
+
+    const view = {
+      name: 'general-purpose',
+      state: 'running',
+      row: { model: 'qwen3.8-flash-next-auto-fast' },
+    };
+    const l1 = agentLine1(view);
+    expect(l1.children.some((c) => c.className === 'ag-model')).toBe(false);
+    const m = agentModelEl(view);
+    expect(m).toMatchObject({
+      className: 'ag-model',
+      textContent: 'qwen3.8-flash-next-auto-fast',
+    });
+    expect(
+      agentModelEl({ name: 'general-purpose', state: 'running', row: {} }),
+    ).toBeNull();
+  });
+});

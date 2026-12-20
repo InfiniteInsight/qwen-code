@@ -1216,11 +1216,7 @@ describe('buildSessionTasksStatus agent canPause and pauseBlockedReason (#267)',
       { executor: 'codex' },
       'External executor "codex" background runs cannot be paused and resumed.',
     ],
-    [
-      'missing metaPath',
-      { metaPath: undefined },
-      'no metadata sidecar path',
-    ],
+    ['missing metaPath', { metaPath: undefined }, 'no metadata sidecar path'],
     [
       'explicit resumeBlockedReason',
       { resumeBlockedReason: 'Fork context is unavailable.' },
@@ -1240,4 +1236,42 @@ describe('buildSessionTasksStatus agent canPause and pauseBlockedReason (#267)',
       expect(task.pauseBlockedReason).toContain(expectedSubstring);
     },
   );
+
+  it('falls back to persistedCliFlags.model for sidecars without a top-level model (#308)', async () => {
+    const projectDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'agents-model-fallback-'),
+    );
+    try {
+      const sessionDir = path.join(projectDir, 'subagents', 'session-fg');
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'agent-fg-1.meta.json'),
+        JSON.stringify({
+          agentId: 'fg-1',
+          agentType: 'general-purpose',
+          description: 'Foreground review',
+          parentSessionId: 'session-fg',
+          toolUseId: 'tu-fg-1',
+          parentAgentId: null,
+          createdAt: '2026-12-19T00:00:00.000Z',
+          lastUpdatedAt: '2026-12-19T00:01:00.000Z',
+          status: 'completed',
+          isBackgrounded: false,
+          persistedCliFlags: {
+            model: 'qwen3.8-flash-next-trtllm',
+          },
+        }),
+      );
+
+      const snapshot = await buildSessionAgentsStatus(
+        'session-fg',
+        configWith([], [], projectDir),
+        2_000,
+      );
+      expect(snapshot.tasks).toHaveLength(1);
+      expect(snapshot.tasks[0]?.model).toBe('qwen3.8-flash-next-trtllm');
+    } finally {
+      fs.rmSync(projectDir, { recursive: true, force: true });
+    }
+  });
 });
