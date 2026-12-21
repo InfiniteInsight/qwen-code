@@ -23,6 +23,7 @@ import {
   findAntigravitySession,
   isAntigravitySessionOnDisk,
   listAntigravitySessions,
+  listAntigravitySubagentsForParents,
   listExternallyActiveAntigravitySessions,
   normalizeAntigravityTimestamp,
   parseWorkspaceUris,
@@ -320,5 +321,12 @@ describe('antigravitySessions', () => {
     expect(
       external.find((s) => s.sessionId === SUB_AGENT_ONLY)?.spawnedBy,
     ).toBe('agent:research');
+
+    const forParent = listAntigravitySubagentsForParents([SID_A], appDataDir);
+    expect(forParent.map((s) => s.sessionId)).toEqual([SUB_WITH_PARENT]);
+    expect(forParent[0]).toMatchObject({
+      spawnedBy: SID_A,
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+    });
   });
 });

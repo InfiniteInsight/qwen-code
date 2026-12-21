@@ -254,6 +254,7 @@ import {
 } from './routes/sessionQueue.js';
 /** #111: which sessions in a workspace are actually open right now. */
 import { createSessionLiveStateRoute } from './routes/sessionLiveState.js';
+import { createSubagentsSummaryRoute } from './routes/subagentsSummary.js';
 import { createSessionActiveRoute } from './routes/sessionActive.js';
 import { createSessionCatalogRoute } from './routes/sessionCatalog.js';
 import { createSessionCreateRoute } from './routes/sessionCreate.js';
@@ -2126,6 +2127,19 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     '/rc/sessions/live-state',
     requireScope(OWNER, audit),
     createSessionLiveStateRoute(deps.daemon),
+  );
+  // GET /rc/subagents/summary (#315) - global subagent count and status
+  // summary (active, paused, completed, failed, cancelled) across currently
+  // pooled workspaces, Antigravity subagents, and gateway-managed agents.
+  // OWNER-scoped like /rc/sessions/live-state; never spawns daemons.
+  app.get(
+    '/rc/subagents/summary',
+    requireScope(OWNER, audit),
+    createSubagentsSummaryRoute({
+      daemon: deps.daemon,
+      agentRegistry: deps.agents?.registry,
+      antigravityAppDataDir: deps.antigravity?.appDataDir,
+    }),
   );
   // GET /rc/sessions/active (#113) - OWNER-scoped pointer to the conversation
   // currently live on a host terminal tab or watched over SSE on another device.

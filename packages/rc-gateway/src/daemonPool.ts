@@ -536,6 +536,13 @@ export interface SessionDaemon {
     opts?: { includeAllAntigravity?: boolean },
   ): Promise<unknown | undefined>;
   /**
+   * Return the workspace cwds of every live (non-dead) daemon currently held
+   * in the pool, without spawning, touching, or holding any entry (#315).
+   * Used by `GET /rc/subagents/summary` to aggregate global subagent counts
+   * across active workspaces without waking dormant daemons.
+   */
+  peekAllPooledWorkspaces?(): string[];
+  /**
    * The daemon's session catalog batch (#132). Named `listSessionsCatalog`
    * exactly as `DaemonClient.listSessionsCatalog` is
    * (packages/sdk-typescript/src/daemon/DaemonClient.ts:3477), for the reason
@@ -3931,6 +3938,19 @@ export class DaemonPool implements SessionDaemon {
     return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
       client.getWorkspaceSessionLiveState(key),
     );
+  }
+
+  peekAllPooledWorkspaces(): string[] {
+    const out: string[] = [];
+    if (!this.defaultEntry.dead) {
+      out.push(this.defaultWorkspaceCwd);
+    }
+    for (const [key, entry] of this.byWorkspace) {
+      if (!entry.dead && entry !== this.defaultEntry && !out.includes(key)) {
+        out.push(key);
+      }
+    }
+    return out;
   }
 
   async peekSessionLiveState(workspaceCwd?: string): Promise<unknown> {

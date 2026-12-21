@@ -304,6 +304,9 @@ export function createCapabilityRoute(deps: {
       // advertises `session_agents`, so an old gateway shows nothing new and
       // an old daemon is never asked.
       sessionAgents: true,
+      // #315: GET /rc/subagents/summary is mounted (OWNER) to serve global
+      // subagent counts and status summaries across active workspaces.
+      subagentsSummary: true,
       // #267: true when the connected daemon advertises session_subagent_controls
       // (/pause, /resume, /abandon, and structured resume_failed details).
       subagentControls: false,
