@@ -8810,8 +8810,10 @@ describe('sandbox image resolution precedence', () => {
 describe('loadCliConfig runtimeOutputDir', () => {
   const originalArgv = process.argv;
   const originalRuntimeEnv = process.env['QWEN_RUNTIME_DIR'];
+  let tempRoot: string;
 
   beforeEach(() => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qwen-config-runtime-'));
     process.argv = ['node', 'script.js'];
     Storage.setRuntimeBaseDir(null);
     delete process.env['QWEN_RUNTIME_DIR'];
@@ -8827,10 +8829,11 @@ describe('loadCliConfig runtimeOutputDir', () => {
     }
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
   it('should set runtime base dir from settings with absolute path', async () => {
-    const runtimeDir = path.resolve('custom', 'runtime');
+    const runtimeDir = path.join(tempRoot, 'custom', 'runtime');
     const argv = await parseArguments();
     const settings: Settings = {
       advanced: { runtimeOutputDir: runtimeDir },
@@ -8844,7 +8847,7 @@ describe('loadCliConfig runtimeOutputDir', () => {
     const settings: Settings = {
       advanced: { runtimeOutputDir: '.qwen' },
     };
-    const cwd = path.resolve('workspace', 'my-project');
+    const cwd = path.join(tempRoot, 'workspace', 'my-project');
     await loadCliConfig(settings, argv, cwd);
     expect(Storage.getRuntimeBaseDir()).toBe(path.join(cwd, '.qwen'));
   });
@@ -8857,8 +8860,8 @@ describe('loadCliConfig runtimeOutputDir', () => {
   });
 
   it('should let QWEN_RUNTIME_DIR env var take priority over settings', async () => {
-    const envDir = path.resolve('from-env');
-    const settingsDir = path.resolve('from-settings');
+    const envDir = path.join(tempRoot, 'from-env');
+    const settingsDir = path.join(tempRoot, 'from-settings');
     process.env['QWEN_RUNTIME_DIR'] = envDir;
     const argv = await parseArguments();
     const settings: Settings = {
@@ -8871,7 +8874,7 @@ describe('loadCliConfig runtimeOutputDir', () => {
 
   it('should reset runtime base dir on subsequent load when runtimeOutputDir is absent', async () => {
     const argv = await parseArguments();
-    const firstRuntimeDir = path.resolve('first', 'runtime');
+    const firstRuntimeDir = path.join(tempRoot, 'first', 'runtime');
     await loadCliConfig(
       { advanced: { runtimeOutputDir: firstRuntimeDir } },
       argv,
@@ -8885,19 +8888,22 @@ describe('loadCliConfig runtimeOutputDir', () => {
 
 describe('loadCliConfig plansDirectory', () => {
   const originalArgv = process.argv;
+  let tempRoot: string;
 
   beforeEach(() => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qwen-config-plans-'));
     process.argv = ['node', 'script.js'];
   });
 
   afterEach(() => {
     process.argv = originalArgv;
     vi.restoreAllMocks();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
   it('should resolve relative plansDirectory against cwd', async () => {
     const argv = await parseArguments();
-    const cwd = path.resolve('workspace', 'my-project');
+    const cwd = path.join(tempRoot, 'workspace', 'my-project');
     const settings: Settings = {
       plansDirectory: './project-plans',
     };
@@ -8910,7 +8916,7 @@ describe('loadCliConfig plansDirectory', () => {
 
   it('should reject plansDirectory values outside cwd', async () => {
     const argv = await parseArguments();
-    const cwd = path.resolve('workspace', 'my-project');
+    const cwd = path.join(tempRoot, 'workspace', 'my-project');
     const settings: Settings = {
       plansDirectory: '../plans',
     };
@@ -8923,8 +8929,10 @@ describe('loadCliConfig plansDirectory', () => {
 
 describe('loadCliConfig hostPolicy.initialWorkingDir', () => {
   const originalArgv = process.argv;
+  let tempRoot: string;
 
   beforeEach(() => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qwen-config-host-'));
     process.argv = ['node', 'script.js'];
     sshWorkspaceProbe.mockReturnValue(undefined);
     vi.mocked(loadOutputStyleCatalog).mockClear();
@@ -8934,11 +8942,12 @@ describe('loadCliConfig hostPolicy.initialWorkingDir', () => {
     process.argv = originalArgv;
     sshWorkspaceProbe.mockReturnValue(undefined);
     vi.restoreAllMocks();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
   it('points targetDir/cwd at initialWorkingDir while keeping storage, plansDir, extensions, and output styles anchored on cwd', async () => {
     const argv = await parseArguments();
-    const workspaceDir = path.resolve('workspace', 'repo-main');
+    const workspaceDir = path.join(tempRoot, 'workspace', 'repo-main');
     const worktreeDir = path.join(workspaceDir, '.qwen', 'worktrees', 'task-1');
     const absPlansDir = path.join(workspaceDir, 'plans');
 
@@ -8983,33 +8992,33 @@ describe('loadCliConfig hostPolicy.initialWorkingDir', () => {
   it.each([
     {
       label: 'provisionalWorkspace',
-      hostPolicy: {
+      makeHostPolicy: (root: string) => ({
         provisionalWorkspace: true as const,
-        initialWorkingDir: path.resolve('workspace', 'wt'),
-      },
+        initialWorkingDir: path.join(root, 'workspace', 'wt'),
+      }),
       ssh: undefined,
     },
     {
       label: 'agentHostReadOnly',
-      hostPolicy: {
+      makeHostPolicy: (root: string) => ({
         agentHostReadOnly: true as const,
-        initialWorkingDir: path.resolve('workspace', 'wt'),
-      },
+        initialWorkingDir: path.join(root, 'workspace', 'wt'),
+      }),
       ssh: undefined,
     },
     {
       label: 'sshWorkspace',
-      hostPolicy: {
-        initialWorkingDir: path.resolve('workspace', 'wt'),
-      },
+      makeHostPolicy: (root: string) => ({
+        initialWorkingDir: path.join(root, 'workspace', 'wt'),
+      }),
       ssh: { host: 'dev.example.com', directory: '/remote/repo' },
     },
   ])(
     'falls back workingDir to admission cwd when $label is active',
-    async ({ label, hostPolicy, ssh }) => {
+    async ({ label, makeHostPolicy, ssh }) => {
       sshWorkspaceProbe.mockReturnValue(ssh);
       const argv = await parseArguments();
-      const workspaceDir = path.resolve('workspace', 'repo-main');
+      const workspaceDir = path.join(tempRoot, 'workspace', 'repo-main');
 
       const config = await loadCliConfig(
         {},
@@ -9021,7 +9030,7 @@ describe('loadCliConfig hostPolicy.initialWorkingDir', () => {
         undefined,
         undefined,
         false,
-        hostPolicy,
+        makeHostPolicy(tempRoot),
       );
 
       expect(config.getTargetDir()).toBe(workspaceDir);

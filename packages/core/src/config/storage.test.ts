@@ -62,6 +62,8 @@ function mockRealpath(
 const itPosix = it.skipIf(process.platform === 'win32');
 const underHome = (...segments: string[]) =>
   path.join(os.homedir(), ...segments);
+const underTemp = (...segments: string[]) =>
+  path.join(os.tmpdir(), 'qwen-storage-test', ...segments);
 
 function restoreEnv(name: string, value: string | undefined): void {
   if (value === undefined) delete process.env[name];
@@ -133,14 +135,14 @@ describe('Storage – getRuntimeBaseDir / setRuntimeBaseDir', () => {
   });
 
   it('uses setRuntimeBaseDir value when set with absolute path', () => {
-    const runtimeDir = path.resolve('custom', 'runtime');
+    const runtimeDir = underTemp('custom', 'runtime');
     Storage.setRuntimeBaseDir(runtimeDir);
     expect(Storage.getRuntimeBaseDir()).toBe(runtimeDir);
   });
 
   it('env var QWEN_RUNTIME_DIR takes priority over setRuntimeBaseDir', () => {
-    const envDir = path.resolve('from-env');
-    Storage.setRuntimeBaseDir(path.resolve('from-settings'));
+    const envDir = underTemp('from-env');
+    Storage.setRuntimeBaseDir(underTemp('from-settings'));
     process.env['QWEN_RUNTIME_DIR'] = envDir;
     expect(Storage.getRuntimeBaseDir()).toBe(envDir);
   });
@@ -166,25 +168,19 @@ describe('Storage – getRuntimeBaseDir / setRuntimeBaseDir', () => {
   });
 
   it('resolves relative paths in setRuntimeBaseDir using explicit cwd', () => {
-    const cwd = path.resolve('workspace', 'projectA');
+    const cwd = underTemp('workspace', 'projectA');
     Storage.setRuntimeBaseDir('.qwen', cwd);
     expect(Storage.getRuntimeBaseDir()).toBe(path.join(cwd, '.qwen'));
   });
 
   it('ignores cwd when path is absolute', () => {
-    const absolutePath = path.resolve('absolute', 'path');
-    Storage.setRuntimeBaseDir(
-      absolutePath,
-      path.resolve('workspace', 'projectA'),
-    );
+    const absolutePath = underTemp('absolute', 'path');
+    Storage.setRuntimeBaseDir(absolutePath, underTemp('workspace', 'projectA'));
     expect(Storage.getRuntimeBaseDir()).toBe(absolutePath);
   });
 
   it('ignores cwd when path starts with tilde', () => {
-    Storage.setRuntimeBaseDir(
-      '~/runtime',
-      path.resolve('workspace', 'projectA'),
-    );
+    Storage.setRuntimeBaseDir('~/runtime', underTemp('workspace', 'projectA'));
     expect(Storage.getRuntimeBaseDir()).toBe(underHome('runtime'));
   });
 
@@ -194,7 +190,7 @@ describe('Storage – getRuntimeBaseDir / setRuntimeBaseDir', () => {
   });
 
   it('resets to default when setRuntimeBaseDir is called with null', () => {
-    const customDir = path.resolve('custom');
+    const customDir = underTemp('custom');
     Storage.setRuntimeBaseDir(customDir);
     expect(Storage.getRuntimeBaseDir()).toBe(customDir);
 
@@ -203,13 +199,13 @@ describe('Storage – getRuntimeBaseDir / setRuntimeBaseDir', () => {
   });
 
   it('resets to default when setRuntimeBaseDir is called with undefined', () => {
-    Storage.setRuntimeBaseDir(path.resolve('custom'));
+    Storage.setRuntimeBaseDir(underTemp('custom'));
     Storage.setRuntimeBaseDir(undefined);
     expect(Storage.getRuntimeBaseDir()).toBe(Storage.getGlobalQwenDir());
   });
 
   it('resets to default when setRuntimeBaseDir is called with empty string', () => {
-    Storage.setRuntimeBaseDir(path.resolve('custom'));
+    Storage.setRuntimeBaseDir(underTemp('custom'));
     Storage.setRuntimeBaseDir('');
     expect(Storage.getRuntimeBaseDir()).toBe(Storage.getGlobalQwenDir());
   });
@@ -221,9 +217,9 @@ describe('Storage – getRuntimeBaseDir / setRuntimeBaseDir', () => {
 });
 
 describe('Storage – getPlansDir', () => {
-  const projectRoot = path.resolve('workspace', 'project');
+  const projectRoot = underTemp('workspace', 'project');
   const ESCAPES = 'plansDirectory must resolve within the project root';
-  const project = path.resolve('tmp', 'project');
+  const project = underTemp('tmp', 'project');
 
   beforeEach(() => {
     mockRealpathSync.mockImplementation((pathToResolve) =>
@@ -358,7 +354,7 @@ describe('Storage – getPlansDir', () => {
 });
 
 describe('Storage – runtime path methods use getRuntimeBaseDir', () => {
-  const customDir = path.resolve('custom');
+  const customDir = underTemp('custom');
   // Every case runs against the custom runtime base dir.
   isolateRuntimeDir(() => {
     resetRuntimeDir();
@@ -526,8 +522,8 @@ describe('Storage – runtime base dir async context isolation', () => {
   isolateRuntimeDir();
 
   it('uses contextual runtime dir inside runWithRuntimeBaseDir', async () => {
-    Storage.setRuntimeBaseDir(path.resolve('global-runtime'));
-    const cwd = path.resolve('workspace', 'project-a');
+    Storage.setRuntimeBaseDir(underTemp('global-runtime'));
+    const cwd = underTemp('workspace', 'project-a');
 
     await Storage.runWithRuntimeBaseDir('.qwen', cwd, async () => {
       expect(Storage.getRuntimeBaseDir()).toBe(path.join(cwd, '.qwen'));
@@ -535,8 +531,8 @@ describe('Storage – runtime base dir async context isolation', () => {
   });
 
   it('keeps concurrent contexts isolated', async () => {
-    const cwdA = path.resolve('workspace', 'a');
-    const cwdB = path.resolve('workspace', 'b');
+    const cwdA = underTemp('workspace', 'a');
+    const cwdB = underTemp('workspace', 'b');
 
     const runA = Storage.runWithRuntimeBaseDir('.qwen-a', cwdA, async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -554,11 +550,8 @@ describe('Storage – runtime base dir async context isolation', () => {
   });
 
   it('lets a resolved runtime pin override later process env changes', async () => {
-    const pinned = path.resolve('workspace', 'pinned-runtime');
-    process.env['QWEN_RUNTIME_DIR'] = path.resolve(
-      'workspace',
-      'ambient-runtime',
-    );
+    const pinned = underTemp('workspace', 'pinned-runtime');
+    process.env['QWEN_RUNTIME_DIR'] = underTemp('workspace', 'ambient-runtime');
 
     await Storage.runWithResolvedRuntimeBaseDir(pinned, async () => {
       expect(Storage.getRuntimeBaseDir()).toBe(pinned);
@@ -568,11 +561,11 @@ describe('Storage – runtime base dir async context isolation', () => {
   });
 
   it('keeps a resolved runtime pin across nested configurable contexts', () => {
-    const pinned = path.resolve('workspace', 'pinned-runtime');
+    const pinned = underTemp('workspace', 'pinned-runtime');
 
     Storage.runWithResolvedRuntimeBaseDir(pinned, () => {
       Storage.runWithRuntimeBaseDir(
-        path.resolve('workspace', 'nested-runtime'),
+        underTemp('workspace', 'nested-runtime'),
         undefined,
         () => {
           expect(Storage.getRuntimeBaseDir()).toBe(pinned);
@@ -583,7 +576,7 @@ describe('Storage – runtime base dir async context isolation', () => {
   });
 
   it('pins an instance to the runtime dir where it was created', () => {
-    const cwd = path.resolve('workspace', 'pinned');
+    const cwd = underTemp('workspace', 'pinned');
     const runtimeDir = path.join(cwd, '.qwen-a');
     const storage = Storage.runWithRuntimeBaseDir(
       '.qwen-a',

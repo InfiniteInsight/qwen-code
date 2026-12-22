@@ -22,6 +22,7 @@ import {
 } from '../hooks/types.js';
 import * as fs from 'fs/promises';
 import * as fsSync from 'fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Config } from '../config/config.js';
 import { ApprovalMode } from '../config/approval-mode.js';
@@ -1250,7 +1251,12 @@ describe('TodoWriteTool – runtime output directory', () => {
   });
 
   it('should write todos to custom runtime dir when setRuntimeBaseDir is set', async () => {
-    const customRuntimeDir = path.resolve('custom', 'runtime');
+    const customRuntimeDir = path.join(
+      os.tmpdir(),
+      'qwen-todowrite-test',
+      'custom',
+      'runtime',
+    );
     Storage.setRuntimeBaseDir(customRuntimeDir);
 
     // Verify the file path starts with the custom runtime dir
@@ -1260,7 +1266,12 @@ describe('TodoWriteTool – runtime output directory', () => {
   });
 
   it('should write todos to env var dir when QWEN_RUNTIME_DIR is set', async () => {
-    const envRuntimeDir = path.resolve('env', 'runtime');
+    const envRuntimeDir = path.join(
+      os.tmpdir(),
+      'qwen-todowrite-test',
+      'env',
+      'runtime',
+    );
     process.env['QWEN_RUNTIME_DIR'] = envRuntimeDir;
 
     expect(await writePath()).toContain(path.join(envRuntimeDir, 'todos'));
@@ -1271,7 +1282,12 @@ describe('TodoWriteTool – runtime output directory', () => {
   });
 
   it('should check file existence in custom runtime dir for getDescription', () => {
-    const customRuntimeDir = path.resolve('custom', 'runtime');
+    const customRuntimeDir = path.join(
+      os.tmpdir(),
+      'qwen-todowrite-test',
+      'custom',
+      'runtime',
+    );
     Storage.setRuntimeBaseDir(customRuntimeDir);
     mockFsSync.existsSync.mockReturnValue(false);
 
@@ -1284,7 +1300,12 @@ describe('TodoWriteTool – runtime output directory', () => {
   });
 
   it('should list todo sessions from custom runtime dir', async () => {
-    const customRuntimeDir = path.resolve('custom', 'runtime');
+    const customRuntimeDir = path.join(
+      os.tmpdir(),
+      'qwen-todowrite-test',
+      'custom',
+      'runtime',
+    );
     Storage.setRuntimeBaseDir(customRuntimeDir);
     mockFs.readdir.mockResolvedValue([
       'a.json',
