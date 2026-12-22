@@ -7809,6 +7809,84 @@ Other open files:
       },
     });
 
+    it('wraps raw managed memory as a single system reminder without double-wrapping', async () => {
+      mockMemoryManager.recall.mockImplementation((_root, _query, options) => {
+        options.onFastResult?.({
+          treeSnapshot: fastTreeSnapshot('wrap-revision'),
+          focusedPrompt: '## Memory focus for this turn\n\nCurrent focus',
+          prompt: '## Memory focus for this turn\n\nCurrent focus',
+          selectedDocs: [fastDoc('/m/focus.md', '- focus')],
+          strategy: 'heuristic',
+        });
+        return new Promise(() => {});
+      });
+      mockTurnRunFn.mockImplementation(() =>
+        (async function* () {
+          yield { type: 'content', value: 'Hello' };
+        })(),
+      );
+      client['chat'] = {
+        addHistory: vi.fn(),
+        getHistory: vi.fn().mockReturnValue([]),
+      } as unknown as LlmChat;
+
+      await collect(
+        client.sendMessageStream(
+          [{ text: 'hello' }],
+          new AbortController().signal,
+          'prompt-wrap-memory',
+        ),
+      );
+
+      const requestParts = mockTurnRunFn.mock.calls.at(-1)?.[1] as Array<
+        string | { text?: string }
+      >;
+      const memoryPart = requestParts.find((part) =>
+        typeof part === 'string'
+          ? part.includes('## Memory focus for this turn')
+          : part.text?.includes('## Memory focus for this turn'),
+      );
+      const memoryText =
+        typeof memoryPart === 'string' ? memoryPart : memoryPart?.text;
+      expect(memoryText).toMatch(
+        /^<system-reminder>[\s\S]*<\/system-reminder>$/,
+      );
+      expect(memoryText).toContain('## Complete memory tree');
+      expect(memoryText).toContain('## Memory focus for this turn');
+      expect(memoryText?.match(/<system-reminder>/g)).toHaveLength(1);
+
+      // Already-wrapped memory must not be double-wrapped.
+      mockMemoryManager.recall.mockImplementation((_root, _query, options) => {
+        options.onFastResult?.({
+          focusedPrompt:
+            '<system-reminder>\n## Memory focus for this turn\n\nAlready wrapped\n</system-reminder>',
+          prompt:
+            '<system-reminder>\n## Memory focus for this turn\n\nAlready wrapped\n</system-reminder>',
+          selectedDocs: [fastDoc('/m/focus.md', '- focus')],
+          strategy: 'heuristic',
+        });
+        return new Promise(() => {});
+      });
+      await collect(
+        client.sendMessageStream(
+          [{ text: 'second' }],
+          new AbortController().signal,
+          'prompt-wrap-memory-already',
+        ),
+      );
+      const secondParts = mockTurnRunFn.mock.calls.at(-1)?.[1] as Array<
+        string | { text?: string }
+      >;
+      const secondPart = secondParts.find((part) =>
+        typeof part === 'string'
+          ? part.includes('Already wrapped')
+          : part.text?.includes('Already wrapped'),
+      );
+      const secondText =
+        typeof secondPart === 'string' ? secondPart : secondPart?.text;
+      expect(secondText?.match(/<system-reminder>/g)).toHaveLength(1);
+    });
+
     it('delivers the complete tree once and again only after its revision changes', async () => {
       let revision = 'revision-1';
       mockMemoryManager.recall.mockImplementation((_root, _query, options) => {
@@ -9004,7 +9082,9 @@ Other open files:
 
       expect(mockTurnRunFn).toHaveBeenCalledWith(
         ...requestWith(
-          memoryRecallPart('## Relevant memory\n\nBounded memory result.'),
+          memoryRecallPart(
+            '<system-reminder>\n## Relevant memory\n\nBounded memory result.\n</system-reminder>',
+          ),
         ),
       );
     });
@@ -9020,7 +9100,9 @@ Other open files:
 
       expect(mockTurnRunFn).toHaveBeenCalledWith(
         ...requestWith(
-          memoryRecallPart('## Relevant memory\n\nFast memory result.'),
+          memoryRecallPart(
+            '<system-reminder>\n## Relevant memory\n\nFast memory result.\n</system-reminder>',
+          ),
         ),
       );
     });
@@ -9168,7 +9250,7 @@ Other open files:
           typeof p === 'object' &&
           p !== null &&
           (p as { text?: unknown }).text ===
-            '## Relevant memory\n\nDeferred memory result.' &&
+            '<system-reminder>\n## Relevant memory\n\nDeferred memory result.\n</system-reminder>' &&
           (p as { partMetadata?: Record<string, unknown> }).partMetadata?.[
             AUTO_MEMORY_RECALL_METADATA
           ] === true,
