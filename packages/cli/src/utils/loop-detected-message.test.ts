@@ -59,6 +59,23 @@ describe('formatLoopDetectedMessage', () => {
     );
   });
 
+  it('names content and thought chanting breakers', () => {
+    expect(
+      formatLoopDetectedMessage({
+        loopType: LoopType.CHANTING_IDENTICAL_SENTENCES,
+      }),
+    ).toBe(
+      'Loop detection halted the run (chanting_identical_sentences: the model repeated identical text in a chanting loop).',
+    );
+    expect(
+      formatLoopDetectedMessage({
+        loopType: LoopType.THOUGHT_CHANTING,
+      }),
+    ).toBe(
+      'Loop detection halted the run (thought_chanting: the model repeated identical reasoning text in a chanting loop).',
+    );
+  });
+
   it('gives no cause for a stop of unknown type', () => {
     expect(formatLoopDetectedMessage(undefined)).toBe(
       'Loop detection halted the run.',

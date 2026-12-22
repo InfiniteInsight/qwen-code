@@ -572,6 +572,10 @@ export enum LoopType {
   STALLED_TOOL_CALLS = 'stalled_tool_calls',
   /** Repeated identical `task_list` calls returning an empty task list. */
   EMPTY_TASK_LIST_LOOP = 'empty_task_list_loop',
+  /** Repeated identical streamed assistant content chunks (chanting loop). */
+  CHANTING_IDENTICAL_SENTENCES = 'chanting_identical_sentences',
+  /** Repeated identical streamed reasoning/thought chunks (chanting loop). */
+  THOUGHT_CHANTING = 'thought_chanting',
 }
 
 /**

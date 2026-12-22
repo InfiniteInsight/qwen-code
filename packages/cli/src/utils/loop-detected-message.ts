@@ -35,6 +35,10 @@ export function describeLoopStop(
       return 'repeated tools made no progress and the model could not finish from the available results';
     case LoopType.EMPTY_TASK_LIST_LOOP:
       return 'task_list repeatedly returned an empty task list with no other progress';
+    case LoopType.CHANTING_IDENTICAL_SENTENCES:
+      return 'the model repeated identical text in a chanting loop';
+    case LoopType.THOUGHT_CHANTING:
+      return 'the model repeated identical reasoning text in a chanting loop';
     default:
       return undefined;
   }

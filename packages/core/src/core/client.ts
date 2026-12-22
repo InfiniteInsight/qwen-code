@@ -145,6 +145,7 @@ import {
 
 // Services
 import { TurnToolCallCap } from '../services/turn-tool-call-cap.js';
+import { StreamChantingDetector } from '../services/stream-chanting-detector.js';
 import { resolveRestoredAttributionSnapshot } from '../services/session-attribution-sidecar.js';
 import type {
   NotificationRecordPayload,
@@ -5947,6 +5948,7 @@ export class LlmClient {
       // provider-duplicate emission runs once, so it counts once. Id-less
       // requests are never deduped. Cleared on retry/fallback.
       const capCountedCallIds = new Set<string>();
+      const chantingDetector = new StreamChantingDetector();
       try {
         for await (const event of resultStream) {
           const acceptsModelInput =
@@ -5981,6 +5983,7 @@ export class LlmClient {
             modelRequestAccepted = false;
             hasToolCalls = false;
             capCountedCallIds.clear();
+            chantingDetector.resetAttempt();
             agentOutput.restartAttempt(
               event.type === LlmEventType.Retry &&
                 event.isContinuation === true,
@@ -6008,18 +6011,26 @@ export class LlmClient {
               capCountedCallIds.add(callId);
             }
           }
+          const chantingHit = chantingDetector.check(event);
           if (
             event.type === LlmEventType.LoopDetected ||
+            chantingHit ||
             (!duplicateCapRequest && this.toolCallCap.check(event))
           ) {
             const stop =
               event.type === LlmEventType.LoopDetected
                 ? (event.value ?? { loopType: LoopType.STALLED_TOOL_CALLS })
-                : {
-                    loopType: LoopType.TURN_TOOL_CALL_CAP,
-                    ...this.toolCallCap.getStop(),
-                  };
-            if (event.type === LlmEventType.LoopDetected) {
+                : chantingHit
+                  ? {
+                      loopType:
+                        chantingDetector.getDetectedLoopType() ??
+                        LoopType.CHANTING_IDENTICAL_SENTENCES,
+                    }
+                  : {
+                      loopType: LoopType.TURN_TOOL_CALL_CAP,
+                      ...this.toolCallCap.getStop(),
+                    };
+            if (event.type === LlmEventType.LoopDetected || chantingHit) {
               logLoopDetected(
                 this.config,
                 new LoopDetectedEvent(stop.loopType, prompt_id),
