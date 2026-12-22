@@ -306,7 +306,9 @@ export function gateJsonBody(json: RequestHandler): RequestHandler {
       (req.method === 'POST' &&
         /^\/rc\/workspace\/file\/(write|edit|upload)$/.test(cleanPath)) ||
       // #123: the workspace memory write reads its own body the same way.
-      (req.method === 'POST' && cleanPath === '/rc/workspace/memory')
+      (req.method === 'POST' && cleanPath === '/rc/workspace/memory') ||
+      // #321: resumable session ZIP import reads raw binary zip bytes via express.raw.
+      (req.method === 'POST' && cleanPath === '/rc/sessions/import')
       ? next()
       : json(req, res, next);
   };

@@ -89,9 +89,9 @@ describe('DaemonClient autofix PR fleet', () => {
     ).resolves.toEqual(fleetSnapshot);
     expect(fetch.mock.calls[0]?.[0]).toBe('http://daemon/autofix-pr/fleet');
     expect(fetch.mock.calls[0]?.[1]?.method).toBeUndefined();
-    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe(
-      'Bearer secret',
-    );
+    expect(
+      new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Authorization'),
+    ).toBe('Bearer secret');
 
     await expect(client.pauseAutofixPrFleet()).resolves.toEqual({
       ok: true,

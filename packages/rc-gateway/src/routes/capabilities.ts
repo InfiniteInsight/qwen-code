@@ -291,6 +291,10 @@ export function createCapabilityRoute(deps: {
             // #320: scheduled tasks and PR triage / inline merge routes.
             scheduledTasks: true,
             prTriage: true,
+            // #321: streaming search, turn bookmarks, and resumable ZIP portability.
+            searchStream: true,
+            turnBookmarks: true,
+            sessionBundlePortability: true,
           }
         : {}),
       // A host path: owner and write only (#165).

@@ -65,6 +65,7 @@ export function createSessionTurnIndexRoute(
     const snapshot = text(q['snapshot']);
     const start = text(q['start']);
     const limit = text(q['limit']);
+    const includeBookmarks = text(q['includeBookmarks']);
     if (snapshot !== undefined) opts.snapshot = snapshot;
     if (start !== undefined) {
       // Carried as sent; see the module note on why the number is not parsed
@@ -73,6 +74,9 @@ export function createSessionTurnIndexRoute(
     }
     if (limit !== undefined) {
       opts.limit = limit as unknown as number;
+    }
+    if (includeBookmarks === '1' || includeBookmarks === 'true') {
+      opts.includeBookmarks = true;
     }
 
     try {

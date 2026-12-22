@@ -47,7 +47,9 @@ function makeClient(reply: unknown, status = 200) {
     type: 'acp-ws',
     supportsReplay: false,
     connected: true,
-    fetch: vi.fn().mockRejectedValue(new Error('Scheduled tasks must use REST')),
+    fetch: vi
+      .fn()
+      .mockRejectedValue(new Error('Scheduled tasks must use REST')),
     async *subscribeEvents() {},
     dispose: vi.fn(),
   };

@@ -24,7 +24,9 @@ function extract(name: string): string {
 
 describe('public/index.html model health & storage cleanup UI (#319)', () => {
   it('has valid JavaScript syntax in inline <script> blocks', () => {
-    const scriptMatches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+    const scriptMatches = [
+      ...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi),
+    ];
     expect(scriptMatches.length).toBeGreaterThan(0);
     for (const match of scriptMatches) {
       const code = match[1] ?? '';
@@ -102,7 +104,9 @@ describe('public/index.html model health & storage cleanup UI (#319)', () => {
     expect(rows.length).toBe(4);
 
     // Row 0: healthy + llama-swap loaded
-    expect(rows[0]!.querySelector('.mp-residency-loaded')?.textContent).toBe('loaded');
+    expect(rows[0]!.querySelector('.mp-residency-loaded')?.textContent).toBe(
+      'loaded',
+    );
     expect(rows[0]!.querySelector('.mp-health-healthy')?.textContent).toContain(
       'healthy',
     );
@@ -114,9 +118,9 @@ describe('public/index.html model health & storage cleanup UI (#319)', () => {
     );
 
     // Row 1: degraded with subline
-    expect(rows[1]!.querySelector('.mp-health-degraded')?.textContent).toContain(
-      'degraded',
-    );
+    expect(
+      rows[1]!.querySelector('.mp-health-degraded')?.textContent,
+    ).toContain('degraded');
     expect(rows[1]!.querySelector('.mp-subline')?.textContent).toContain(
       '15% error rate',
     );
@@ -125,9 +129,9 @@ describe('public/index.html model health & storage cleanup UI (#319)', () => {
     );
 
     // Row 2: unhealthy escapes untrusted note via textContent (zero injected <img>)
-    expect(rows[2]!.querySelector('.mp-health-unhealthy')?.textContent).toContain(
-      'unhealthy',
-    );
+    expect(
+      rows[2]!.querySelector('.mp-health-unhealthy')?.textContent,
+    ).toContain('unhealthy');
     expect(rows[2]!.querySelector('img')).toBeNull();
     expect(rows[2]!.querySelector('.mp-subline')?.textContent).toContain(
       '<img src=x onerror=alert(1)>',
@@ -224,7 +228,9 @@ describe('public/index.html model health & storage cleanup UI (#319)', () => {
     );
     expect(doc.querySelectorAll('.storage-dir-row').length).toBe(2);
     expect($('daemon-storage-meta')!.textContent).toContain('5 removed');
-    expect($('daemon-storage-meta')!.textContent).toContain('3.0 MiB reclaimed');
+    expect($('daemon-storage-meta')!.textContent).toContain(
+      '3.0 MiB reclaimed',
+    );
 
     (sandbox['renderDaemonCleanupResult'] as (r: unknown) => void)({
       cleanup: {

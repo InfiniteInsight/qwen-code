@@ -100,7 +100,9 @@ function parsePrNumber(raw: unknown): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
-function asBarePrClient(daemon: PrTriageDaemon): PrimaryWorkspacePrClient | null {
+function asBarePrClient(
+  daemon: PrTriageDaemon,
+): PrimaryWorkspacePrClient | null {
   const candidate = daemon as unknown as Partial<PrimaryWorkspacePrClient>;
   if (
     typeof candidate.capabilities === 'function' &&
@@ -227,7 +229,9 @@ function sendPrTriageError(
     res.status(503).json(workspacePoolFullBodyFromRes(res, err));
     return;
   }
-  if ((err as { name?: unknown } | null)?.name === 'DaemonCapabilityMissingError') {
+  if (
+    (err as { name?: unknown } | null)?.name === 'DaemonCapabilityMissingError'
+  ) {
     res.status(502).json({
       error: 'Daemon does not advertise a workspace for PR triage',
       code: unsupportedCode,
@@ -293,7 +297,9 @@ export function createPrTriageRoutes(
         );
         return;
       }
-      query.state = req.query['state'] as DaemonGitHubPullRequestsQuery['state'];
+      query.state = req.query[
+        'state'
+      ] as DaemonGitHubPullRequestsQuery['state'];
     }
     if (typeof req.query['author'] === 'string' && req.query['author'].trim()) {
       query.author = req.query['author'].trim();
@@ -337,7 +343,11 @@ export function createPrTriageRoutes(
   const decision: RequestHandler = async (req, res) => {
     const prNumber = parsePrNumber(req.params['number']);
     if (prNumber === null) {
-      badRequest(res, 'PR number must be a positive integer', 'invalid_pr_number');
+      badRequest(
+        res,
+        'PR number must be a positive integer',
+        'invalid_pr_number',
+      );
       return;
     }
     const target = workspaceFromRequest(req);
@@ -367,10 +377,14 @@ export function createPrTriageRoutes(
           unsupported(res);
           return;
         }
-        result = await getWorkspacePullRequestDecisionOnPrimary(bare, prNumber, {
-          ...(refresh ? { refresh: true } : {}),
-          ...(repo.repo !== undefined ? { repo: repo.repo } : {}),
-        });
+        result = await getWorkspacePullRequestDecisionOnPrimary(
+          bare,
+          prNumber,
+          {
+            ...(refresh ? { refresh: true } : {}),
+            ...(repo.repo !== undefined ? { repo: repo.repo } : {}),
+          },
+        );
       }
       res.status(200).json(result);
     } catch (err) {
@@ -381,7 +395,11 @@ export function createPrTriageRoutes(
   const mergeInfo: RequestHandler = async (req, res) => {
     const prNumber = parsePrNumber(req.params['number']);
     if (prNumber === null) {
-      badRequest(res, 'PR number must be a positive integer', 'invalid_pr_number');
+      badRequest(
+        res,
+        'PR number must be a positive integer',
+        'invalid_pr_number',
+      );
       return;
     }
     const target = workspaceFromRequest(req);
@@ -408,9 +426,13 @@ export function createPrTriageRoutes(
           unsupported(res);
           return;
         }
-        result = await getWorkspacePullRequestMergeInfoOnPrimary(bare, prNumber, {
-          ...(repo.repo !== undefined ? { repo: repo.repo } : {}),
-        });
+        result = await getWorkspacePullRequestMergeInfoOnPrimary(
+          bare,
+          prNumber,
+          {
+            ...(repo.repo !== undefined ? { repo: repo.repo } : {}),
+          },
+        );
       }
       res.status(200).json(result);
     } catch (err) {
@@ -421,7 +443,11 @@ export function createPrTriageRoutes(
   const merge: RequestHandler = async (req, res) => {
     const prNumber = parsePrNumber(req.params['number']);
     if (prNumber === null) {
-      badRequest(res, 'PR number must be a positive integer', 'invalid_pr_number');
+      badRequest(
+        res,
+        'PR number must be a positive integer',
+        'invalid_pr_number',
+      );
       return;
     }
     const body = jsonBody(req);
@@ -452,9 +478,14 @@ export function createPrTriageRoutes(
           unsupported(res);
           return;
         }
-        result = await mergeWorkspacePullRequestOnPrimary(bare, prNumber, input, {
-          ...(repo.repo !== undefined ? { repo: repo.repo } : {}),
-        });
+        result = await mergeWorkspacePullRequestOnPrimary(
+          bare,
+          prNumber,
+          input,
+          {
+            ...(repo.repo !== undefined ? { repo: repo.repo } : {}),
+          },
+        );
       }
       void audit?.record({
         action: 'pr_merged',
@@ -476,7 +507,11 @@ export function createPrTriageRoutes(
   const enableAutoMerge: RequestHandler = async (req, res) => {
     const prNumber = parsePrNumber(req.params['number']);
     if (prNumber === null) {
-      badRequest(res, 'PR number must be a positive integer', 'invalid_pr_number');
+      badRequest(
+        res,
+        'PR number must be a positive integer',
+        'invalid_pr_number',
+      );
       return;
     }
     const body = jsonBody(req);
@@ -497,10 +532,14 @@ export function createPrTriageRoutes(
     try {
       let result;
       if (typeof daemon.enableWorkspacePullRequestAutoMerge === 'function') {
-        result = await daemon.enableWorkspacePullRequestAutoMerge(prNumber, input, {
-          ...(repo.repo !== undefined ? { repo: repo.repo } : {}),
-          ...(target.cwd !== undefined ? { workspaceCwd: target.cwd } : {}),
-        });
+        result = await daemon.enableWorkspacePullRequestAutoMerge(
+          prNumber,
+          input,
+          {
+            ...(repo.repo !== undefined ? { repo: repo.repo } : {}),
+            ...(target.cwd !== undefined ? { workspaceCwd: target.cwd } : {}),
+          },
+        );
       } else {
         const bare = asBarePrClient(daemon);
         if (!bare) {
@@ -533,7 +572,11 @@ export function createPrTriageRoutes(
   const disableAutoMerge: RequestHandler = async (req, res) => {
     const prNumber = parsePrNumber(req.params['number']);
     if (prNumber === null) {
-      badRequest(res, 'PR number must be a positive integer', 'invalid_pr_number');
+      badRequest(
+        res,
+        'PR number must be a positive integer',
+        'invalid_pr_number',
+      );
       return;
     }
     const body = jsonBody(req);
@@ -585,7 +628,11 @@ export function createPrTriageRoutes(
   const updateBranch: RequestHandler = async (req, res) => {
     const prNumber = parsePrNumber(req.params['number']);
     if (prNumber === null) {
-      badRequest(res, 'PR number must be a positive integer', 'invalid_pr_number');
+      badRequest(
+        res,
+        'PR number must be a positive integer',
+        'invalid_pr_number',
+      );
       return;
     }
     const body = jsonBody(req);
@@ -612,10 +659,14 @@ export function createPrTriageRoutes(
     try {
       let result;
       if (typeof daemon.updateWorkspacePullRequestBranch === 'function') {
-        result = await daemon.updateWorkspacePullRequestBranch(prNumber, input, {
-          ...(repo.repo !== undefined ? { repo: repo.repo } : {}),
-          ...(target.cwd !== undefined ? { workspaceCwd: target.cwd } : {}),
-        });
+        result = await daemon.updateWorkspacePullRequestBranch(
+          prNumber,
+          input,
+          {
+            ...(repo.repo !== undefined ? { repo: repo.repo } : {}),
+            ...(target.cwd !== undefined ? { workspaceCwd: target.cwd } : {}),
+          },
+        );
       } else {
         const bare = asBarePrClient(daemon);
         if (!bare) {
@@ -648,7 +699,11 @@ export function createPrTriageRoutes(
   const rerunFailedChecks: RequestHandler = async (req, res) => {
     const prNumber = parsePrNumber(req.params['number']);
     if (prNumber === null) {
-      badRequest(res, 'PR number must be a positive integer', 'invalid_pr_number');
+      badRequest(
+        res,
+        'PR number must be a positive integer',
+        'invalid_pr_number',
+      );
       return;
     }
     const body = jsonBody(req);

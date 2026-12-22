@@ -517,14 +517,20 @@ describe('#165 the response is scoped by token', () => {
   // #190: the list's folder line names the host and reads $HOME as ~, which
   // are host facts, so only a token that already sees host paths gets them.
   it('names the host and its home directory to owner and write tokens only', async () => {
-    const m = await mount({ ...DEPS, hostName: 'lovelace.tail.ts.net', homeDir: '/srv/me' }, true, {
-      id: 'o',
-      scopes: ['owner'],
-    });
+    const m = await mount(
+      { ...DEPS, hostName: 'lovelace.tail.ts.net', homeDir: '/srv/me' },
+      true,
+      {
+        id: 'o',
+        scopes: ['owner'],
+      },
+    );
     try {
-      const rc = ((await (await fetch(`${m.base}/rc/capabilities`)).json()) as {
-        remoteControl: Record<string, unknown>;
-      }).remoteControl;
+      const rc = (
+        (await (await fetch(`${m.base}/rc/capabilities`)).json()) as {
+          remoteControl: Record<string, unknown>;
+        }
+      ).remoteControl;
       expect(rc.hostName).toBe('lovelace.tail.ts.net');
       expect(rc.homeDir).toBe('/srv/me');
     } finally {
@@ -555,21 +561,34 @@ describe('#165 the response is scoped by token', () => {
 
   it.each([
     ['owner', { id: 'o', scopes: ['owner'] }, true],
-    ['locked owner share', { id: 'os', scopes: ['owner', 'share'], sessionLockId: 'sess-1' }, false],
+    [
+      'locked owner share',
+      { id: 'os', scopes: ['owner', 'share'], sessionLockId: 'sess-1' },
+      false,
+    ],
     ['write', { id: 'w', scopes: ['write', 'session:read'] }, false],
     ['read-only', { id: 'r', scopes: ['session:read'] }, false],
-  ])('says whether a %s token holds ownerScope and reports sessionDaemonRestart', async (_name, client, want) => {
-    const m = await mount({ ...DEPS, sessionDaemonRestart: true }, true, client);
-    try {
-      const rc = ((await (await fetch(`${m.base}/rc/capabilities`)).json()) as {
-        remoteControl: Record<string, unknown>;
-      }).remoteControl;
-      expect(rc.ownerScope).toBe(want);
-      expect(rc.sessionDaemonRestart).toBe(true);
-    } finally {
-      await m.close();
-    }
-  });
+  ])(
+    'says whether a %s token holds ownerScope and reports sessionDaemonRestart',
+    async (_name, client, want) => {
+      const m = await mount(
+        { ...DEPS, sessionDaemonRestart: true },
+        true,
+        client,
+      );
+      try {
+        const rc = (
+          (await (await fetch(`${m.base}/rc/capabilities`)).json()) as {
+            remoteControl: Record<string, unknown>;
+          }
+        ).remoteControl;
+        expect(rc.ownerScope).toBe(want);
+        expect(rc.sessionDaemonRestart).toBe(true);
+      } finally {
+        await m.close();
+      }
+    },
+  );
 
   it('fails closed for a client with no scopes array', async () => {
     const { text } = await capsAs({ id: 'x' });
@@ -696,6 +715,47 @@ describe('sessionTaskOutput (#110)', () => {
   });
 });
 
+describe('issue #321 capability flags (searchStream, turnBookmarks, sessionBundlePortability)', () => {
+  it('advertises all three flags for audience === full and omits them for reader and guest', async () => {
+    const full = await mount({}, true, { id: 't-full', scopes: ['write'] });
+    const reader = await mount({}, true, {
+      id: 't-read',
+      scopes: ['session:read'],
+    });
+    const guest = await mount({}, true, {
+      id: 't-guest',
+      scopes: ['write'],
+      sessionLockId: 'sess-locked',
+    });
+    try {
+      const fullBody = await (
+        await fetch(`${full.base}/rc/capabilities`)
+      ).json();
+      expect(fullBody.remoteControl.searchStream).toBe(true);
+      expect(fullBody.remoteControl.turnBookmarks).toBe(true);
+      expect(fullBody.remoteControl.sessionBundlePortability).toBe(true);
+
+      const readerBody = await (
+        await fetch(`${reader.base}/rc/capabilities`)
+      ).json();
+      expect(readerBody.remoteControl.searchStream).toBeUndefined();
+      expect(readerBody.remoteControl.turnBookmarks).toBeUndefined();
+      expect(readerBody.remoteControl.sessionBundlePortability).toBeUndefined();
+
+      const guestBody = await (
+        await fetch(`${guest.base}/rc/capabilities`)
+      ).json();
+      expect(guestBody.remoteControl.searchStream).toBeUndefined();
+      expect(guestBody.remoteControl.turnBookmarks).toBeUndefined();
+      expect(guestBody.remoteControl.sessionBundlePortability).toBeUndefined();
+    } finally {
+      await full.close();
+      await reader.close();
+      await guest.close();
+    }
+  });
+});
+
 describe('daemonModelHealth and daemonStorageCleanup (#319)', () => {
   it('exposes both flags for full audience and omits them for reader and guest', async () => {
     const owner = await mount({}, true, { id: 'o', scopes: ['owner'] });
@@ -706,8 +766,9 @@ describe('daemonModelHealth and daemonStorageCleanup (#319)', () => {
       sessionLockId: 'sess-1',
     });
     try {
-      const ownerRc = (await (await fetch(`${owner.base}/rc/capabilities`)).json())
-        .remoteControl;
+      const ownerRc = (
+        await (await fetch(`${owner.base}/rc/capabilities`)).json()
+      ).remoteControl;
       expect(ownerRc.daemonModelHealth).toBe(true);
       expect(ownerRc.daemonStorageCleanup).toBe(true);
 
@@ -717,8 +778,9 @@ describe('daemonModelHealth and daemonStorageCleanup (#319)', () => {
       expect('daemonModelHealth' in readerRc).toBe(false);
       expect('daemonStorageCleanup' in readerRc).toBe(false);
 
-      const guestRc = (await (await fetch(`${guest.base}/rc/capabilities`)).json())
-        .remoteControl;
+      const guestRc = (
+        await (await fetch(`${guest.base}/rc/capabilities`)).json()
+      ).remoteControl;
       expect('daemonModelHealth' in guestRc).toBe(false);
       expect('daemonStorageCleanup' in guestRc).toBe(false);
     } finally {

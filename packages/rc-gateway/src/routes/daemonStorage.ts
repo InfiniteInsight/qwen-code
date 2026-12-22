@@ -69,11 +69,17 @@ function parseOptionalBoundedInteger(
 ): ParsedOptionalInt {
   if (value === undefined) return { ok: true, value: undefined };
   if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
-    return { ok: false, error: `${name} must be an integer between 1 and ${max}` };
+    return {
+      ok: false,
+      error: `${name} must be an integer between 1 and ${max}`,
+    };
   }
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > max) {
-    return { ok: false, error: `${name} must be an integer between 1 and ${max}` };
+    return {
+      ok: false,
+      error: `${name} must be an integer between 1 and ${max}`,
+    };
   }
   return { ok: true, value: parsed };
 }

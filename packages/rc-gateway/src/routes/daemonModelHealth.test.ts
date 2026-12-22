@@ -115,7 +115,11 @@ describe('GET /rc/daemon/model-health', () => {
 
     const base404 = await mountStandalone({
       daemonModelHealth: async () => {
-        throw new DaemonHttpError(404, { error: 'Not found' }, 'GET /daemon/model-health');
+        throw new DaemonHttpError(
+          404,
+          { error: 'Not found' },
+          'GET /daemon/model-health',
+        );
       },
     });
     const r404 = await fetch(`${base404}/rc/daemon/model-health`);
@@ -179,7 +183,10 @@ describe('GET /rc/daemon/model-health', () => {
     tempDirs.push(dir);
     const store = await TokenStore.open(join(dir, 'tokens.json'));
     const { token: owner } = await store.issue(['owner'], 'owner');
-    const { token: writer } = await store.issue(['write', 'session:read'], 'writer');
+    const { token: writer } = await store.issue(
+      ['write', 'session:read'],
+      'writer',
+    );
     const fakeDaemon = {
       capabilities: async () => ({}),
       health: async () => ({ status: 'ok' }),

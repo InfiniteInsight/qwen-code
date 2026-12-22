@@ -330,7 +330,10 @@ describe('GET /rc/daemon/cleanup and POST /rc/daemon/cleanup', () => {
     tempDirs.push(dir);
     const store = await TokenStore.open(join(dir, 'tokens.json'));
     const { token: owner } = await store.issue(['owner'], 'owner');
-    const { token: writer } = await store.issue(['write', 'session:read'], 'writer');
+    const { token: writer } = await store.issue(
+      ['write', 'session:read'],
+      'writer',
+    );
     const fakeDaemon = {
       capabilities: async () => ({}),
       health: async () => ({ status: 'ok' }),

@@ -238,7 +238,11 @@ export function createScheduledTaskRoutes(
         body['gate'].trim().length === 0 ||
         body['gate'].length > MAX_GATE_LENGTH
       ) {
-        badRequest(res, '`gate` must be a non-empty command string', 'invalid_gate');
+        badRequest(
+          res,
+          '`gate` must be a non-empty command string',
+          'invalid_gate',
+        );
         return;
       }
       input.gate = body['gate'].trim();

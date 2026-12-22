@@ -308,6 +308,15 @@ import { createScheduledTaskRoutes } from './routes/scheduledTasks.js';
 import { createPrTriageRoutes } from './routes/prTriage.js';
 import { createRoutingRouter } from './routes/routing.js';
 import { createSearchRoute, type RankedSearch } from './routes/search.js';
+import { createSearchStreamRoute } from './routes/searchStream.js';
+import {
+  createSessionBookmarkDeleteRoute,
+  createSessionBookmarkPutRoute,
+} from './routes/sessionBookmarks.js';
+import {
+  createSessionBundleExportRoute,
+  createSessionBundleImportRoute,
+} from './routes/sessionPortability.js';
 import { versionCheckMiddleware } from './middleware/versionCheck.js';
 import {
   resolveChatsDir,
@@ -1182,6 +1191,14 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     enforceSessionLock(audit),
     createSessionExportRoute(deps.daemon, audit),
   );
+  // GET /session/:id/bundle (#321): resumable session ZIP bundle export.
+  // WRITE scope because the raw archive carries persisted conversation history.
+  app.get(
+    '/session/:id/bundle',
+    requireScope(WRITE, audit),
+    enforceSessionLock(audit),
+    createSessionBundleExportRoute(deps.daemon, audit),
+  );
   // GET /session/:id/transcript - read-scope, sitting beside /export. The
   // viewer's transcript is whatever the live stream has handed it since the
   // page opened; this is the daemon's STORED page, paged and readable from the
@@ -1205,6 +1222,21 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     requireScope(SESSION_READ, audit),
     enforceSessionLock(audit),
     createSessionTurnIndexRoute(deps.daemon, audit),
+  );
+  // PUT / DELETE /session/:id/bookmarks/:turnId (#321): turn bookmarks.
+  app.put(
+    '/session/:id/bookmarks/:turnId',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    enforceSessionLock(audit),
+    createSessionBookmarkPutRoute(deps.daemon, audit),
+  );
+  app.delete(
+    '/session/:id/bookmarks/:turnId',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    enforceSessionLock(audit),
+    createSessionBookmarkDeleteRoute(deps.daemon, audit),
   );
   // GET /session/:id/turns/current: read-scope (#131). The daemon's record of
   // the turn a conversation is on: running, queued or the last one ended. The
@@ -2251,6 +2283,24 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     requireScope(OWNER, audit),
     recordActivity(workingDevice),
     createSessionRestRoute(deps.daemon, 'delete', audit),
+  );
+  // POST /rc/sessions/search/stream (#321): OWNER-only SSE streaming search
+  // across workspaces via the daemon's searchSessionsStream.
+  app.post(
+    '/rc/sessions/search/stream',
+    requireScope(OWNER, audit),
+    createSearchStreamRoute(deps.daemon, audit),
+  );
+  // POST /rc/sessions/import (#321): OWNER-only resumable session ZIP import.
+  app.post(
+    '/rc/sessions/import',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    express.raw({
+      type: ['application/zip', 'application/octet-stream'],
+      limit: '50mb',
+    }),
+    createSessionBundleImportRoute(deps.daemon, audit),
   );
   app.post(
     '/session/:id/command/:name',

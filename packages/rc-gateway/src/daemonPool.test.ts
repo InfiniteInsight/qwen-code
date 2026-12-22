@@ -3062,9 +3062,9 @@ describe('DaemonPool reconciles with sessions the daemon reaped (#154)', () => {
     expect(pool.size()).toBe(1);
 
     dead = true;
-    await expect(
-      pool.listWorkspaceSessions('/proj/dead-list'),
-    ).rejects.toThrow(/fetch failed/);
+    await expect(pool.listWorkspaceSessions('/proj/dead-list')).rejects.toThrow(
+      /fetch failed/,
+    );
 
     expect(audits.some((a) => a.action === 'daemon_died')).toBe(true);
     expect(pool.size()).toBe(0);
@@ -3203,7 +3203,9 @@ describe('DaemonPool reconciles with sessions the daemon reaped (#154)', () => {
         idleForMs: 0,
       },
     ]);
-    expect(full.message).toContain('/proj/busy-a (busy: 1 session, last used 2 min ago)');
+    expect(full.message).toContain(
+      '/proj/busy-a (busy: 1 session, last used 2 min ago)',
+    );
     expect(full.message).toContain('/proj/spawning-b (spawning)');
     expect(full.nextStep).toContain('idleReapMs: 900000 ms / 15 min');
 
@@ -3239,6 +3241,154 @@ describe('DaemonPool reconciles with sessions the daemon reaped (#154)', () => {
     releaseSpawnB();
     await pendingB;
   });
+
+  it('supports searchSessionsStream, turn bookmarks, and resumable session ZIP bundle export/import (#321)', async () => {
+    const zipPayload = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02]);
+    const bookmarkCalls: string[] = [];
+    let exportedArgs: unknown;
+    let importedArgs: unknown;
+
+    const client = {
+      ...fakeClient('default', 'sess-321'),
+      async capabilities() {
+        return {
+          v: 1,
+          mode: 'http-bridge',
+          workspaceCwd: '/home/evan',
+          features: [
+            'workspace_session_bundle_export_v1',
+            'workspace_session_import_v1',
+          ],
+          workspaces: [
+            {
+              id: 'ws-primary',
+              cwd: '/home/evan',
+              primary: true,
+              workspaceGeneration: 'gen-1',
+            },
+          ],
+        };
+      },
+      async *searchSessionsStream(req: { q: string }) {
+        yield {
+          type: 'start',
+          v: 1,
+          totalWorkspaces: 1,
+          workspaces: [{ workspaceCwd: '/home/evan' }],
+        };
+        yield {
+          type: 'content_hit',
+          v: 1,
+          workspaceCwd: '/home/evan',
+          session: { sessionId: 'sess-321', displayName: req.q },
+          snippet: 'found ' + req.q,
+        };
+        yield { type: 'done', v: 1 };
+      },
+      async addSessionTurnBookmark(sid: string, turnId: string) {
+        bookmarkCalls.push(`put:${sid}:${turnId}`);
+        return {
+          bookmarks: [{ turnId, ordinal: 0, label: 't', createdAt: '' }],
+        };
+      },
+      async removeSessionTurnBookmark(sid: string, turnId: string) {
+        bookmarkCalls.push(`del:${sid}:${turnId}`);
+        return { bookmarks: [] };
+      },
+      workspaceById(wsId: string) {
+        return {
+          async exportSessionBundle(sid: string, opts: unknown) {
+            exportedArgs = { wsId, sid, opts };
+            return {
+              filename: `${sid}.zip`,
+              body: new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controller.enqueue(zipPayload);
+                  controller.close();
+                },
+              }),
+              summary: {
+                title: 't',
+                sourceSessionId: sid,
+                artifactMode: 'excluded',
+                artifacts: [],
+              },
+            };
+          },
+          async importSessions(items: unknown, opts: unknown) {
+            importedArgs = { wsId, items, opts };
+            return [
+              {
+                operationId: 'op-321',
+                status: 'succeeded',
+                workspaceId: wsId,
+                workspaceCwd: '/home/evan',
+                sessionId: 'sess-imported',
+              },
+            ];
+          },
+        };
+      },
+      workspaceByCwd() {
+        throw new Error('should select by id');
+      },
+    } as unknown as DaemonClient;
+
+    const pool = new DaemonPool({
+      defaultDaemon: client,
+      defaultWorkspaceCwd: '/home/evan',
+      spawn: async (cwd) => ({
+        client: fakeClient(cwd),
+        stop: async () => {},
+        workspaceCwd: cwd,
+      }),
+    });
+
+    const created = await pool.createOrAttachSession({});
+    expect(created.sessionId).toBe('sess-321');
+
+    const streamEvents: unknown[] = [];
+    for await (const ev of pool.searchSessionsStream({ q: 'needle' })) {
+      streamEvents.push(ev);
+    }
+    expect(streamEvents).toHaveLength(3);
+    expect(streamEvents[1]).toMatchObject({
+      type: 'content_hit',
+      snippet: 'found needle',
+    });
+
+    await pool.addSessionTurnBookmark('sess-321', 'u-1');
+    await pool.removeSessionTurnBookmark('sess-321', 'u-1');
+    expect(bookmarkCalls).toEqual(['put:sess-321:u-1', 'del:sess-321:u-1']);
+
+    const exported = await pool.exportSessionBundle('sess-321');
+    expect(exported.bytes).toEqual(zipPayload);
+    expect(exported.filename).toBe('sess-321.zip');
+    expect(exported.contentType).toBe('application/zip');
+    expect(exportedArgs).toMatchObject({
+      wsId: 'ws-primary',
+      sid: 'sess-321',
+      opts: { workspaceGeneration: 'gen-1', includeArtifacts: false },
+    });
+
+    const imported = await pool.importSessionBundle(zipPayload, {
+      idempotencyKey: 'op-321',
+      filename: 'bundle.zip',
+    });
+    expect(imported).toMatchObject({
+      operationId: 'op-321',
+      status: 'succeeded',
+      sessionId: 'sess-imported',
+    });
+    expect(importedArgs).toMatchObject({
+      wsId: 'ws-primary',
+      opts: {
+        workspaceGeneration: 'gen-1',
+        includeArtifacts: false,
+        idPolicy: 'regenerate',
+      },
+    });
+  });
 });
 
 describe('DaemonPool daemon-global model health, storage inventory, and cleanup (#319)', () => {
@@ -3270,7 +3420,11 @@ describe('DaemonPool daemon-global model health, storage inventory, and cleanup 
       },
     };
     const cleanupStatusResp = {
-      categories: ['tool-results' as const, 'updates' as const, 'agent-worktrees' as const],
+      categories: [
+        'tool-results' as const,
+        'updates' as const,
+        'agent-worktrees' as const,
+      ],
       cleanupStatus: {
         enabled: true,
         running: false,
@@ -3336,10 +3490,15 @@ describe('DaemonPool daemon-global model health, storage inventory, and cleanup 
     await expect(pool.getDaemonCleanupStatus(ac.signal)).resolves.toEqual(
       cleanupStatusResp,
     );
-    expect(defaultDaemon.getDaemonCleanupStatus).toHaveBeenCalledWith(ac.signal);
+    expect(defaultDaemon.getDaemonCleanupStatus).toHaveBeenCalledWith(
+      ac.signal,
+    );
 
     await expect(
-      pool.runDaemonCleanup({ dryRun: true, categories: ['updates'] }, ac.signal),
+      pool.runDaemonCleanup(
+        { dryRun: true, categories: ['updates'] },
+        ac.signal,
+      ),
     ).resolves.toEqual(cleanupRunResp);
     expect(defaultDaemon.runDaemonCleanup).toHaveBeenCalledWith(
       { dryRun: true, categories: ['updates'] },
@@ -3448,7 +3607,12 @@ describe('scheduled tasks and PR triage routing (#320)', () => {
           calls.push({
             tag,
             op: 'workspaceJsonRequest',
-            arg: { workspaceSelector, path, method: opts?.method, body: opts?.body },
+            arg: {
+              workspaceSelector,
+              path,
+              method: opts?.method,
+              body: opts?.body,
+            },
           });
           if (path.endsWith('/merge-info')) {
             return {
@@ -3512,7 +3676,12 @@ describe('scheduled tasks and PR triage routing (#320)', () => {
       tag: '/proj/other',
       op: 'createScheduledTask',
     });
-    expect(calls.some((c) => c.tag === '/proj/other' && c.op === 'workspaceGitHubPullRequests')).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.tag === '/proj/other' && c.op === 'workspaceGitHubPullRequests',
+      ),
+    ).toBe(true);
     // Merge resolved missing headSha via merge-info and then called /merge
     const mergeReq = calls.find(
       (c) =>
@@ -3521,7 +3690,9 @@ describe('scheduled tasks and PR triage routing (#320)', () => {
         (c.arg as { path: string }).path === '/github/prs/7/merge',
     );
     expect(mergeReq).toBeDefined();
-    expect((mergeReq!.arg as { body: Record<string, unknown> }).body).toMatchObject({
+    expect(
+      (mergeReq!.arg as { body: Record<string, unknown> }).body,
+    ).toMatchObject({
       method: 'squash',
       expectedHeadSha: '0123456789abcdef0123456789abcdef01234567',
     });

@@ -279,7 +279,13 @@ export type AuditAction =
   | 'pr_branch_updated'
   | 'pr_checks_rerun'
   | 'pr_fleet_paused'
-  | 'pr_fleet_resumed';
+  | 'pr_fleet_resumed'
+  // #321: streaming search, turn bookmarks, and resumable session ZIP portability.
+  | 'search_stream_performed'
+  | 'turn_bookmarked'
+  | 'turn_bookmark_removed'
+  | 'session_bundle_exported'
+  | 'session_bundle_imported';
 
 const AUDIT_ACTIONS_LIST = [
   'pairing_redeemed',
@@ -474,6 +480,11 @@ const AUDIT_ACTIONS_LIST = [
   'pr_checks_rerun',
   'pr_fleet_paused',
   'pr_fleet_resumed',
+  'search_stream_performed',
+  'turn_bookmarked',
+  'turn_bookmark_removed',
+  'session_bundle_exported',
+  'session_bundle_imported',
 ] as const satisfies readonly AuditAction[];
 
 type MissingAuditActions = Exclude<
