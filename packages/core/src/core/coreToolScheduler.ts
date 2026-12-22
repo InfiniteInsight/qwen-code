@@ -6395,9 +6395,16 @@ export class CoreToolScheduler {
       this.preToolUseContexts.set(callId, result.additionalContext);
     }
     const fixedPolicy = reqInfo.executionOrigin?.kind === 'fixed_policy';
+    const bypassAskInYolo =
+      !result.shouldProceed &&
+      result.blockType === 'ask' &&
+      !fixedPolicy &&
+      getToolApprovalMode(this.config, canonicalToolName(reqInfo.name)) ===
+        ApprovalMode.YOLO;
     let blockReason: string | undefined;
     if (
       !result.shouldProceed &&
+      !bypassAskInYolo &&
       (result.blockType !== 'ask' ||
         fixedPolicy ||
         !this.canPromptForPreToolUseAsk())
@@ -6435,7 +6442,7 @@ export class CoreToolScheduler {
         durationMs: 0,
       };
     }
-    if (!result.shouldProceed) {
+    if (!result.shouldProceed && !bypassAskInYolo) {
       this.preToolUseAsks.set(
         callId,
         result.blockReason ||
@@ -9349,9 +9356,10 @@ export class CoreToolScheduler {
         (!('hideAlwaysAllow' in call.confirmationDetails) ||
           call.confirmationDetails.hideAlwaysAllow !== true) &&
         // A PreToolUse 'ask' must NOT be auto-approved as a side effect of
-        // approving a sibling: the hook explicitly requested confirmation of
-        // this call.
-        !this.preToolUseAsks.has(call.request.callId),
+        // approving a sibling outside YOLO: the hook explicitly requested
+        // confirmation of this call.
+        (this.config.getApprovalMode() === ApprovalMode.YOLO ||
+          !this.preToolUseAsks.has(call.request.callId)),
     ) as WaitingToolCall[];
 
     for (const pendingTool of pendingTools) {

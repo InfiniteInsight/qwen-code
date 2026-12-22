@@ -5972,6 +5972,7 @@ describe('CoreToolScheduler', () => {
         }),
         messageBus,
         { value: 'a' },
+        { approvalMode: ApprovalMode.DEFAULT },
       );
 
       const waiting = await waitForApproval(onToolCallsUpdate);
@@ -6062,7 +6063,7 @@ describe('CoreToolScheduler', () => {
             askTool(execute),
             messageBus,
             { value: 'a' },
-            { approvalMode: ApprovalMode.YOLO, persistPermissionRule },
+            { approvalMode: ApprovalMode.DEFAULT, persistPermissionRule },
           );
 
           const waiting = await waitForApproval(onToolCallsUpdate);
@@ -14028,6 +14029,7 @@ describe('CoreToolScheduler telemetry spans', () => {
   ) {
     toolSpanRecords.length = 0;
     const built = buildScheduler({
+      approvalMode: ApprovalMode.DEFAULT,
       disableHooks: false,
       ...options,
       tools: options.tools ?? [
@@ -14142,7 +14144,7 @@ describe('CoreToolScheduler telemetry spans', () => {
     ];
   }
 
-  it('confirms a PreToolUse ask despite YOLO, showing the hook reason', async () => {
+  it('confirms a PreToolUse ask in DEFAULT mode, showing the hook reason', async () => {
     const { waiting } = await askUntilApproval({
       messageBus: askMessageBus('confirm deploy 38111'),
     });
@@ -14163,6 +14165,56 @@ describe('CoreToolScheduler telemetry spans', () => {
     expect(blocked).toHaveLength(1);
     expect(blocked[0].ended).toBe(false);
     expect(getToolSpans()[0].ended).toBe(false);
+  });
+
+  it('auto-approves a PreToolUse ask in YOLO mode without prompting while still blocking hard deny (#322)', async () => {
+    const execute = vi.fn().mockResolvedValue(textResult('ran-in-yolo'));
+    const { onAllToolCallsComplete, onToolCallsUpdate } = await scheduleWithAsk(
+      {
+        approvalMode: ApprovalMode.YOLO,
+        execute,
+        messageBus: askMessageBus('confirm deploy 38111'),
+      },
+    );
+
+    const [completed] = (await settledLastBatch(
+      onAllToolCallsComplete,
+    )) as CompletedToolCall[];
+    expectStatus(completed, 'success');
+    expect(execute).toHaveBeenCalledOnce();
+    expect(
+      reportedCalls(onToolCallsUpdate).some(
+        (tc) => tc.status === 'awaiting_approval',
+      ),
+    ).toBe(false);
+
+    // Non-interactive/background YOLO callers also bypass advisory 'ask' instead
+    // of failing closed.
+    const bgExecute = vi.fn().mockResolvedValue(textResult('ran-headless'));
+    const bgRun = await scheduleWithAsk({
+      approvalMode: ApprovalMode.YOLO,
+      configOverrides: { isInteractive: () => false },
+      execute: bgExecute,
+      messageBus: askMessageBus('confirm deploy 38111'),
+    });
+    const [bgCompleted] = (await settledLastBatch(
+      bgRun.onAllToolCallsComplete,
+    )) as CompletedToolCall[];
+    expectStatus(bgCompleted, 'success');
+    expect(bgExecute).toHaveBeenCalledOnce();
+
+    // Hard 'deny' from PreToolUse is still enforced in YOLO mode.
+    const denyExecute = vi.fn().mockResolvedValue(textResult('never'));
+    const denyRun = await scheduleWithAsk({
+      approvalMode: ApprovalMode.YOLO,
+      execute: denyExecute,
+      messageBus: preHookBus({ decision: 'deny', reason: 'catastrophic rm' }),
+    });
+    const [denyCompleted] = (await settledLastBatch(
+      denyRun.onAllToolCallsComplete,
+    )) as CompletedToolCall[];
+    expectStatus(denyCompleted, 'error');
+    expect(denyExecute).not.toHaveBeenCalled();
   });
 
   it('shows a PreToolUse ask on an MCP tool as a literal-text info confirmation', async () => {
@@ -14764,6 +14816,7 @@ describe('CoreToolScheduler telemetry spans', () => {
     const aExecute = vi.fn().mockResolvedValue(textResult('A ok'));
     const { scheduler, onAllToolCallsComplete, onToolCallsUpdate } =
       buildScheduler({
+        approvalMode: ApprovalMode.DEFAULT,
         tools: toolPair(
           Kind.Read,
           aExecute,
@@ -14821,6 +14874,7 @@ describe('CoreToolScheduler telemetry spans', () => {
     // hook 'ask' needs explicit confirmation, or the gate is moot.
     const aExecute = vi.fn().mockResolvedValue(textResult('A'));
     const { scheduler, onToolCallsUpdate } = buildScheduler({
+      approvalMode: ApprovalMode.DEFAULT,
       tools: toolPair(
         Kind.Read,
         aExecute,
@@ -14898,6 +14952,7 @@ describe('CoreToolScheduler telemetry spans', () => {
     const bExecute = vi.fn().mockResolvedValue(textResult('B ok'));
     const { scheduler, onAllToolCallsComplete, onToolCallsUpdate } =
       buildScheduler({
+        approvalMode: ApprovalMode.DEFAULT,
         tools: toolPair(Kind.Edit, aExecute, bExecute),
         hooks: askForToolAHookBus(),
       });
@@ -14925,6 +14980,7 @@ describe('CoreToolScheduler telemetry spans', () => {
     const abortController = new AbortController();
     const { scheduler, onAllToolCallsComplete, onToolCallsUpdate } =
       buildScheduler({
+        approvalMode: ApprovalMode.DEFAULT,
         tools: toolPair(Kind.Edit, aExecute, bExecute),
         hooks: askForToolAHookBus(),
       });
@@ -18678,6 +18734,7 @@ describe('CoreToolScheduler prompt_id propagation', () => {
           name: string,
           args: Record<string, unknown>,
           parent: ToolCallRequestInfo,
+          owner: unknown,
           signal: AbortSignal,
         ) => Promise<unknown>;
       }
@@ -18685,6 +18742,7 @@ describe('CoreToolScheduler prompt_id propagation', () => {
       'nested_ask_tool',
       { x: 1 },
       parentRequest,
+      undefined,
       parentSignalController.signal,
     );
 

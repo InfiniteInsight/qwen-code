@@ -479,8 +479,8 @@ describe('headless-owned Mod tool.check restriction', () => {
     expect(harness.execute).not.toHaveBeenCalled();
   });
 
-  it('keeps a classic PreToolUse ask mandatory under YOLO', async () => {
-    const harness = setup(async () => ({ decision: 'allow' }), {
+  it('auto-approves a classic PreToolUse ask under YOLO while keeping it mandatory in DEFAULT (#322)', async () => {
+    const yoloHarness = setup(async () => ({ decision: 'allow' }), {
       config: {
         approvalMode: ApprovalMode.YOLO,
         inputFormat: InputFormat.STREAM_JSON,
@@ -495,16 +495,35 @@ describe('headless-owned Mod tool.check restriction', () => {
             }
           : {},
     });
-    await harness.schedule();
-    const waiting = harness.waiting();
+    await yoloHarness.schedule();
+    expect((await yoloHarness.settled()).status).toBe('success');
+    expect(yoloHarness.execute).toHaveBeenCalledOnce();
+
+    const defaultHarness = setup(async () => ({ decision: 'allow' }), {
+      config: {
+        approvalMode: ApprovalMode.DEFAULT,
+        inputFormat: InputFormat.STREAM_JSON,
+      },
+      hookOutput: (event) =>
+        event === 'PreToolUse'
+          ? {
+              hookSpecificOutput: {
+                permissionDecision: 'ask',
+                permissionDecisionReason: 'Native hook confirmation',
+              },
+            }
+          : {},
+    });
+    await defaultHarness.schedule();
+    const waiting = defaultHarness.waiting();
     expect(waiting?.confirmationDetails).toMatchObject({
       hideAlwaysAllow: true,
     });
-    expect(harness.execute).not.toHaveBeenCalled();
+    expect(defaultHarness.execute).not.toHaveBeenCalled();
     await waiting!.confirmationDetails.onConfirm(
       ToolConfirmationOutcome.Cancel,
     );
-    expect((await harness.settled()).status).toBe('cancelled');
+    expect((await defaultHarness.settled()).status).toBe('cancelled');
   });
 
   it('checks PermissionRequest replacement input again before granting it', async () => {
