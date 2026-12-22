@@ -3598,8 +3598,253 @@
         color: var(--g1-warn);
       }
       #agents-chip[hidden],
+      #global-subagents-chip[hidden],
       #live-strip-chip[hidden] {
         display: none;
+      }
+      /* #315. Global subagent count chip in the status line and summary bar /
+         sheet for active, paused, completed, and failed subagents across all
+         workspaces. */
+      #global-subagents-chip {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 44px;
+        min-width: 44px;
+        padding: 0 12px;
+        border: 0;
+        border-left: 1px solid var(--g1-line);
+        border-radius: 0;
+        background: transparent;
+        color: var(--g1-ink-mid);
+        font-size: 13px;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      #global-subagents-chip:hover {
+        color: var(--g1-ink-hi);
+        background: var(--g1-raise);
+      }
+      #global-subagents-chip[data-state='active'] {
+        color: var(--g1-link);
+      }
+      #global-subagents-chip[data-state='paused'] {
+        color: var(--g1-warn);
+      }
+      #global-subagents-chip[data-state='failed'] {
+        color: var(--g1-danger);
+      }
+      #global-subagents-chip .dot {
+        width: 8px;
+        height: 8px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--g1-dot-dim);
+      }
+      #global-subagents-chip[data-state='active'] .dot {
+        background: var(--g1-dot-run);
+        animation: ag-pulse 1.4s ease-in-out infinite;
+      }
+      #global-subagents-chip[data-state='paused'] .dot {
+        background: var(--g1-dot-wait);
+      }
+      #global-subagents-chip[data-state='completed'] .dot {
+        background: var(--g1-dot-idle);
+      }
+      #global-subagents-chip[data-state='failed'] .dot {
+        background: var(--g1-dot-off);
+      }
+      #list-subagents-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        width: 100%;
+        box-sizing: border-box;
+        padding: 9px 14px;
+        border: 0;
+        border-bottom: 1px solid var(--g1-line);
+        background: var(--g1-raise);
+        color: var(--g1-ink-hi);
+        font-size: 12px;
+        text-align: left;
+        cursor: pointer;
+      }
+      #list-subagents-bar[hidden] {
+        display: none;
+      }
+      #list-subagents-bar:hover {
+        background: var(--g1-surf);
+      }
+      #list-subagents-bar .gsb-title {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      #list-subagents-bar .gsb-pills {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      #list-subagents-bar .gsb-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 7px;
+        border-radius: 999px;
+        border: 1px solid var(--g1-line);
+        background: var(--g1-bg);
+        color: var(--g1-ink-mid);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      #list-subagents-bar .gsb-pill[data-state='active'] {
+        color: var(--g1-link);
+      }
+      #list-subagents-bar .gsb-pill[data-state='paused'] {
+        color: var(--g1-warn);
+      }
+      #list-subagents-bar .gsb-pill[data-state='completed'] {
+        color: var(--g1-dot-idle);
+      }
+      #list-subagents-bar .gsb-pill[data-state='failed'] {
+        color: var(--g1-danger);
+      }
+      #global-subagents-sheet .gs-stats {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        margin: 0 0 12px;
+      }
+      #global-subagents-sheet .gs-stat {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        padding: 8px 6px;
+        border: 1px solid var(--g1-line);
+        border-radius: 10px;
+        background: var(--g1-raise);
+        color: var(--g1-ink-mid);
+        cursor: pointer;
+      }
+      #global-subagents-sheet .gs-stat[aria-pressed='true'] {
+        border-color: var(--g1-link);
+        background: var(--g1-bg);
+      }
+      #global-subagents-sheet .gs-stat-n {
+        font-size: 18px;
+        font-weight: 700;
+        line-height: 1.1;
+        color: var(--g1-ink-hi);
+      }
+      #global-subagents-sheet .gs-stat[data-state='active'] .gs-stat-n {
+        color: var(--g1-link);
+      }
+      #global-subagents-sheet .gs-stat[data-state='paused'] .gs-stat-n {
+        color: var(--g1-warn);
+      }
+      #global-subagents-sheet .gs-stat[data-state='completed'] .gs-stat-n {
+        color: var(--g1-dot-idle);
+      }
+      #global-subagents-sheet .gs-stat[data-state='failed'] .gs-stat-n {
+        color: var(--g1-danger);
+      }
+      #global-subagents-sheet .gs-stat-lbl {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+      }
+      #global-subagents-sheet .gs-grp {
+        margin: 12px 0 6px;
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--g1-ink-mid);
+      }
+      #global-subagents-sheet .gs-row {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        width: 100%;
+        box-sizing: border-box;
+        margin: 0 0 6px;
+        padding: 10px 12px;
+        border: 1px solid var(--g1-line);
+        border-radius: 10px;
+        background: var(--g1-raise);
+        color: var(--g1-ink-hi);
+        text-align: left;
+        cursor: pointer;
+      }
+      #global-subagents-sheet .gs-row:hover {
+        border-color: var(--g1-link);
+      }
+      #global-subagents-sheet .gs-l1 {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+      #global-subagents-sheet .gs-dot {
+        width: 8px;
+        height: 8px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--g1-dot-dim);
+      }
+      #global-subagents-sheet .gs-dot[data-state='active'] {
+        background: var(--g1-dot-run);
+      }
+      #global-subagents-sheet .gs-dot[data-state='paused'] {
+        background: var(--g1-dot-wait);
+      }
+      #global-subagents-sheet .gs-dot[data-state='completed'] {
+        background: var(--g1-dot-idle);
+      }
+      #global-subagents-sheet .gs-dot[data-state='failed'] {
+        background: var(--g1-dot-off);
+      }
+      #global-subagents-sheet .gs-name {
+        font-weight: 600;
+        font-size: 13px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 1 1 auto;
+      }
+      #global-subagents-sheet .gs-badge {
+        flex: none;
+        padding: 1px 6px;
+        border-radius: 999px;
+        border: 1px solid var(--g1-line);
+        font-size: 10px;
+        color: var(--g1-ink-mid);
+      }
+      #global-subagents-sheet .gs-meta {
+        font-size: 11px;
+        color: var(--g1-ink-mid);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #global-subagents-sheet .gs-desc {
+        font-size: 12px;
+        color: var(--g1-ink-mid);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      #global-subagents-sheet .gs-empty {
+        margin: 16px 0;
+        text-align: center;
+        font-size: 13px;
+        color: var(--g1-ink-mid);
       }
       #live-strip-chip {
         flex: none;
@@ -3682,7 +3927,8 @@
         }
       }
       @media (prefers-reduced-motion: reduce) {
-        #agents-chip .dot {
+        #agents-chip .dot,
+        #global-subagents-chip .dot {
           animation: none;
         }
       }
@@ -5106,6 +5352,10 @@
               <span class="lbl">All sessions</span><span class="val"></span>
               <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
             </button>
+            <button type="button" class="row" id="more-subagents" data-action="global-subagents" hidden>
+              <span class="lbl">All subagents</span><span class="val" id="more-subagents-val"></span>
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
             <button type="button" class="row" data-panel="runs">
               <span class="lbl">Runs and workflows</span><span class="val"></span>
               <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
@@ -6250,6 +6500,21 @@
           </div>
         </div>
       </div>
+      <!-- #315. Global subagents summary sheet: shows total subagent count and
+           active / paused / completed / failed breakdown across all active
+           workspaces, Antigravity subagents, and gateway-managed agents. -->
+      <div id="global-subagents-sheet" class="cv-sheet" role="dialog" aria-modal="true" aria-labelledby="global-subagents-title" hidden>
+        <div class="cv-card">
+          <div class="cv-head">
+            <button id="global-subagents-refresh" type="button" aria-label="Refresh subagents" title="Refresh subagents">↻</button>
+            <strong id="global-subagents-title" class="cv-title">Subagents</strong>
+            <button id="global-subagents-close" type="button" aria-label="Close">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+          <div class="cv-body" id="global-subagents-body"></div>
+        </div>
+      </div>
       <!-- #110. Organize: where this conversation is filed. One choice of
            None, a group of its folder, or a colour tag, each a 48px row or a
            44px swatch that applies as it is tapped; a typed name files it
@@ -6470,6 +6735,16 @@
           <button type="button" class="eng-chip" data-engine="qwen" aria-pressed="false">Qwen</button>
           <button type="button" class="eng-chip" data-engine="antigravity" aria-pressed="false">Antigravity</button>
         </div>
+        <button
+          id="list-subagents-bar"
+          type="button"
+          aria-haspopup="dialog"
+          aria-controls="global-subagents-sheet"
+          hidden
+        >
+          <span class="gsb-title" id="list-subagents-title"></span>
+          <span class="gsb-pills" id="list-subagents-pills"></span>
+        </button>
         <div class="scr-body" id="list-body">
           <!-- issue #36: bounded. #past-pager holds the prev/next controls
                (JS-rendered, empty for a single page). -->
@@ -6679,6 +6954,15 @@
             hidden
           >
             <span class="dot" aria-hidden="true"></span><span id="agents-chip-text"></span>
+          </button>
+          <button
+            id="global-subagents-chip"
+            type="button"
+            aria-haspopup="dialog"
+            aria-controls="global-subagents-sheet"
+            hidden
+          >
+            <span class="dot" aria-hidden="true"></span><span id="global-subagents-chip-text"></span>
           </button>
           <button
             id="live-strip-chip"
@@ -19906,6 +20190,9 @@
         ) {
           paintRowMarks();
         }
+        if (typeof renderGlobalSubagentsChrome === 'function') {
+          renderGlobalSubagentsChrome();
+        }
       }
       function renderAgents() {
         renderAgentsChrome();
@@ -21369,6 +21656,642 @@
         e.preventDefault();
         e.stopPropagation();
         closeAgentsSheet(true);
+      });
+
+      // ---- #315: Global subagent count & status summary --------------------
+      // Aggregates GET /rc/subagents/summary (all active workspaces,
+      // Antigravity subagents, and gateway-managed agents) with live client
+      // state for instant updates and renders:
+      //  - #global-subagents-chip in #h1-statusline
+      //  - #list-subagents-bar in #list-screen (Conversations)
+      //  - #more-subagents in #more-screen
+      //  - #global-subagents-sheet (drill-down & status filters)
+      const GLOBAL_SUBAGENTS_POLL_MS = 5000;
+      const GLOBAL_SUBAGENTS_OPEN_POLL_MS = 3000;
+      const globalSubagentsState = {
+        server: null,
+        open: false,
+        filter: 'all',
+        timer: null,
+        reading: false,
+        opener: null,
+        err: '',
+      };
+      function globalSubagentsSupported() {
+        return Boolean(
+          caps &&
+            caps.remoteControl &&
+            caps.remoteControl.subagentsSummary === true &&
+            caps.remoteControl.ownerScope !== false,
+        );
+      }
+      function normalizeGlobalSubagentStatus(raw) {
+        const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+        if (s === 'active' || s === 'running' || s === 'in_progress') {
+          return 'active';
+        }
+        if (s === 'paused' || s === 'blocked' || s === 'waiting') {
+          return 'paused';
+        }
+        if (s === 'failed' || s === 'error' || s === 'errored' || s === 'orphaned') {
+          return 'failed';
+        }
+        if (
+          s === 'cancelled' ||
+          s === 'canceled' ||
+          s === 'abandoned' ||
+          s === 'stopped' ||
+          s === 'killed'
+        ) {
+          return 'cancelled';
+        }
+        return 'completed';
+      }
+      function computeGlobalSubagentsSummary() {
+        const byKey = new Map();
+        const seenThreadSessions = new Set();
+        const srv = globalSubagentsState.server;
+        if (srv && Array.isArray(srv.items)) {
+          for (const raw of srv.items) {
+            if (!raw || typeof raw !== 'object') continue;
+            const status = normalizeGlobalSubagentStatus(raw.status);
+            const source =
+              raw.source === 'in-process' ||
+              raw.source === 'thread' ||
+              raw.source === 'gateway'
+                ? raw.source
+                : 'thread';
+            const sessionId = strOr(raw.sessionId, '');
+            const id = strOr(raw.id, sessionId);
+            if (!id) continue;
+            const key =
+              source === 'in-process'
+                ? 'inproc:' + sessionId + ':' + id
+                : 'session:' + (sessionId || id);
+            if (source !== 'in-process' && sessionId) {
+              seenThreadSessions.add(sessionId);
+            }
+            byKey.set(key, {
+              id,
+              source,
+              status,
+              name: strOr(raw.name, 'subagent'),
+              model: strOr(raw.model, ''),
+              description: strOr(raw.description, ''),
+              sessionId,
+              agentKey: strOr(raw.agentKey, ''),
+              parentSessionId: strOr(raw.parentSessionId, ''),
+              parentTitle: strOr(raw.parentTitle, ''),
+              cwd: strOr(raw.cwd, ''),
+              engine: raw.engine === 'antigravity' ? 'antigravity' : 'qwen',
+              updatedAt: strOr(raw.updatedAt, ''),
+            });
+          }
+        }
+        // Merge the currently watched session's live in-process roster for
+        // immediate 0ms updates between 5s summary polls.
+        if (
+          watchedSessionId &&
+          agentsState &&
+          Array.isArray(agentsState.rows)
+        ) {
+          const watchedRow =
+            typeof pastConvos !== 'undefined' && Array.isArray(pastConvos)
+              ? pastConvos.find((c) => c && c.sessionId === watchedSessionId)
+              : null;
+          const parentTitle = strOr(
+            (watchedRow && watchedRow.title) ||
+              ($('h1-title-text') && $('h1-title-text').textContent),
+            '',
+          );
+          const parentCwd = strOr(
+            (watchedRow && watchedRow.cwd) ||
+              (typeof curDirPath === 'string' ? curDirPath : ''),
+            '',
+          );
+          for (const row of agentsState.rows) {
+            if (!row || row.kind !== 'agent' || !row.id) continue;
+            const key = 'inproc:' + watchedSessionId + ':' + row.id;
+            const name =
+              strOr(row.subagentType, '') ||
+              strOr(row.agentType, '') ||
+              strOr(row.name, '') ||
+              strOr(row.description, '') ||
+              'subagent';
+            const desc = strOr(row.description, '');
+            const ts =
+              typeof row.endTime === 'number'
+                ? new Date(row.endTime).toISOString()
+                : typeof row.startTime === 'number'
+                  ? new Date(row.startTime).toISOString()
+                  : '';
+            byKey.set(key, {
+              id: String(row.id),
+              source: 'in-process',
+              status: normalizeGlobalSubagentStatus(row.status),
+              name,
+              model: strOr(row.model, ''),
+              description: desc && desc !== name ? desc : '',
+              sessionId: watchedSessionId,
+              agentKey: strOr(row.toolUseId, '') || String(row.id),
+              parentSessionId: watchedSessionId,
+              parentTitle,
+              cwd: parentCwd,
+              engine: 'qwen',
+              updatedAt: ts,
+            });
+          }
+        }
+        // Merge sub-session threads visible in pastConvos that are either live
+        // or spawned by a currently live (or watched) parent conversation.
+        if (typeof pastConvos !== 'undefined' && Array.isArray(pastConvos)) {
+          const liveParents = new Set();
+          const parentMeta = new Map();
+          if (watchedSessionId) liveParents.add(watchedSessionId);
+          for (const c of pastConvos) {
+            if (!c || !c.sessionId) continue;
+            if (typeof isThread === 'function' && isThread(c)) continue;
+            parentMeta.set(c.sessionId, c);
+            if (c.live) liveParents.add(c.sessionId);
+          }
+          for (const c of pastConvos) {
+            if (!c || !c.sessionId) continue;
+            if (typeof isThread !== 'function' || !isThread(c)) continue;
+            if (seenThreadSessions.has(c.sessionId)) continue;
+            const parentId =
+              strOr(c.liveState && c.liveState.parentSessionId, '') ||
+              strOr(c.liveState && c.liveState.spawnedBy, '') ||
+              strOr(c.spawnedBy, '');
+            if (!c.live && (!parentId || !liveParents.has(parentId))) continue;
+            let status = 'completed';
+            if (c.live && c.liveState) {
+              if (
+                c.liveState.isWaitingForPermission === true ||
+                c.liveState.isWaitingForUserQuestion === true
+              ) {
+                status = 'paused';
+              } else if (
+                c.liveState.hasActivePrompt === true ||
+                c.liveState.activeWorkState === 'active' ||
+                c.liveState.hasRunningBackgroundTasks === true
+              ) {
+                status = 'active';
+              }
+            }
+            const pRow = parentId ? parentMeta.get(parentId) : null;
+            seenThreadSessions.add(c.sessionId);
+            byKey.set('session:' + c.sessionId, {
+              id: c.sessionId,
+              source: 'thread',
+              status,
+              name:
+                strOr(c.title, '') ||
+                'subagent ' + String(c.sessionId).slice(0, 8),
+              model: '',
+              description: strOr(c.preview, ''),
+              sessionId: c.sessionId,
+              agentKey: '',
+              parentSessionId: parentId,
+              parentTitle: strOr(pRow && pRow.title, ''),
+              cwd: strOr(c.cwd, '') || strOr(pRow && pRow.cwd, ''),
+              engine: c.engine === 'antigravity' ? 'antigravity' : 'qwen',
+              updatedAt: strOr(c.updatedAt, ''),
+            });
+          }
+        }
+        const rank = { active: 0, paused: 1, failed: 2, completed: 3, cancelled: 4 };
+        const items = [...byKey.values()].sort((a, b) => {
+          const rd = (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
+          if (rd !== 0) return rd;
+          const ta = a.updatedAt ? Date.parse(a.updatedAt) : 0;
+          const tb = b.updatedAt ? Date.parse(b.updatedAt) : 0;
+          if (Number.isFinite(tb) && Number.isFinite(ta) && tb !== ta) {
+            return tb - ta;
+          }
+          return a.name.localeCompare(b.name);
+        });
+        const counts = {
+          active: 0,
+          paused: 0,
+          completed: 0,
+          failed: 0,
+          cancelled: 0,
+        };
+        for (const it of items) {
+          if (Object.prototype.hasOwnProperty.call(counts, it.status)) {
+            counts[it.status] += 1;
+          }
+        }
+        return { total: items.length, counts, items };
+      }
+      function globalSubagentsChipState(summary) {
+        const c = summary.counts;
+        if (c.active > 0) return 'active';
+        if (c.paused > 0) return 'paused';
+        if (c.failed > 0) return 'failed';
+        if (c.completed > 0) return 'completed';
+        if (c.cancelled > 0) return 'cancelled';
+        return '';
+      }
+      function formatGlobalSubagentsChipLabel(summary) {
+        const total = summary.total;
+        const c = summary.counts;
+        if (total <= 0) return '';
+        if (c.active > 0) {
+          return total > c.active
+            ? c.active + '/' + total + ' subagents'
+            : c.active === 1
+              ? '1 subagent'
+              : c.active + ' subagents';
+        }
+        if (c.paused > 0) {
+          return total > c.paused
+            ? c.paused + ' paused / ' + total
+            : c.paused + ' paused';
+        }
+        if (c.failed > 0) {
+          return total > c.failed
+            ? c.failed + ' failed / ' + total
+            : c.failed + ' failed';
+        }
+        return total === 1 ? '1 subagent' : total + ' subagents';
+      }
+      function formatGlobalSubagentsAria(summary) {
+        const c = summary.counts;
+        const totalWord =
+          summary.total === 1 ? '1 subagent total' : summary.total + ' subagents total';
+        const parts = [
+          c.active + ' active',
+          c.paused + ' paused',
+          c.completed + ' completed',
+          c.failed + ' failed',
+        ];
+        if (c.cancelled > 0) parts.push(c.cancelled + ' cancelled');
+        return totalWord + ': ' + parts.join(', ');
+      }
+      function formatGlobalSubagentsMoreVal(summary) {
+        if (summary.total <= 0) return '';
+        const c = summary.counts;
+        const parts = [];
+        if (c.active > 0) parts.push(c.active + ' active');
+        if (c.paused > 0) parts.push(c.paused + ' paused');
+        if (c.failed > 0) parts.push(c.failed + ' failed');
+        if (c.completed > 0 && parts.length < 2) {
+          parts.push(c.completed + ' done');
+        }
+        return parts.length > 0 ? parts.join(' · ') : String(summary.total);
+      }
+      function renderGlobalSubagentsChrome() {
+        const summary = computeGlobalSubagentsSummary();
+        const show = summary.total > 0;
+        const state = globalSubagentsChipState(summary);
+        const aria = show
+          ? formatGlobalSubagentsAria(summary) + ': open subagents summary'
+          : 'Open subagents summary';
+
+        const chip = $('global-subagents-chip');
+        if (chip) {
+          if (chip.hidden !== !show) chip.hidden = !show;
+          if (state) chip.dataset.state = state;
+          else delete chip.dataset.state;
+          h1Text(
+            $('global-subagents-chip-text'),
+            formatGlobalSubagentsChipLabel(summary),
+          );
+          chip.setAttribute('aria-label', aria);
+          chip.title = aria;
+        }
+
+        const listBar = $('list-subagents-bar');
+        if (listBar) {
+          if (listBar.hidden !== !show) listBar.hidden = !show;
+          if (show) {
+            h1Text(
+              $('list-subagents-title'),
+              'Subagents (' + summary.total + ')',
+            );
+            const pills = $('list-subagents-pills');
+            if (pills) {
+              pills.textContent = '';
+              const specs = [
+                ['active', 'active'],
+                ['paused', 'paused'],
+                ['completed', 'completed'],
+                ['failed', 'failed'],
+              ];
+              if (summary.counts.cancelled > 0) {
+                specs.push(['cancelled', 'cancelled']);
+              }
+              for (const [k, lbl] of specs) {
+                const n = summary.counts[k] || 0;
+                if (n <= 0 && k === 'cancelled') continue;
+                const pill = document.createElement('span');
+                pill.className = 'gsb-pill';
+                if (n > 0) pill.dataset.state = k;
+                pill.textContent = n + ' ' + lbl;
+                pills.appendChild(pill);
+              }
+            }
+            listBar.setAttribute('aria-label', aria);
+          }
+        }
+
+        const moreRow = $('more-subagents');
+        if (moreRow) {
+          const canShowMore = globalSubagentsSupported() || show;
+          if (moreRow.hidden !== !canShowMore) moreRow.hidden = !canShowMore;
+          h1Text($('more-subagents-val'), formatGlobalSubagentsMoreVal(summary));
+        }
+
+        if (globalSubagentsState.open) {
+          renderGlobalSubagentsSheet(summary);
+        }
+      }
+      function renderGlobalSubagentsSheet(precomputed) {
+        const body = $('global-subagents-body');
+        if (!body) return;
+        const summary = precomputed || computeGlobalSubagentsSummary();
+        h1Text(
+          $('global-subagents-title'),
+          summary.total > 0 ? 'Subagents (' + summary.total + ')' : 'Subagents',
+        );
+        body.textContent = '';
+
+        const stats = document.createElement('div');
+        stats.className = 'gs-stats';
+        for (const [key, lbl] of [
+          ['active', 'Active'],
+          ['paused', 'Paused'],
+          ['completed', 'Completed'],
+          ['failed', 'Failed'],
+        ]) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'gs-stat';
+          btn.dataset.state = key;
+          btn.dataset.filter = key;
+          btn.setAttribute(
+            'aria-pressed',
+            globalSubagentsState.filter === key ? 'true' : 'false',
+          );
+          const nEl = document.createElement('span');
+          nEl.className = 'gs-stat-n';
+          nEl.textContent = String(summary.counts[key] || 0);
+          const lEl = document.createElement('span');
+          lEl.className = 'gs-stat-lbl';
+          lEl.textContent = lbl;
+          btn.appendChild(nEl);
+          btn.appendChild(lEl);
+          stats.appendChild(btn);
+        }
+        body.appendChild(stats);
+
+        const filtered =
+          globalSubagentsState.filter === 'all'
+            ? summary.items
+            : summary.items.filter(
+                (it) => it.status === globalSubagentsState.filter,
+              );
+        if (filtered.length === 0) {
+          const empty = document.createElement('p');
+          empty.className = 'gs-empty';
+          empty.textContent =
+            globalSubagentsState.err
+              ? 'Could not load subagents (' + globalSubagentsState.err + ').'
+              : globalSubagentsState.filter === 'all'
+                ? 'No active or recent subagents across open workspaces.'
+                : 'No ' + globalSubagentsState.filter + ' subagents.';
+          body.appendChild(empty);
+          return;
+        }
+
+        const groups = [
+          ['active', 'Active'],
+          ['paused', 'Paused'],
+          ['failed', 'Failed'],
+          ['completed', 'Completed'],
+          ['cancelled', 'Cancelled'],
+        ];
+        for (const [st, label] of groups) {
+          const list = filtered.filter((it) => it.status === st);
+          if (!list.length) continue;
+          const grp = document.createElement('div');
+          grp.className = 'gs-grp';
+          grp.textContent = label + ' (' + list.length + ')';
+          body.appendChild(grp);
+          for (const it of list) {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'gs-row';
+            row.dataset.source = it.source;
+            row.dataset.session = it.sessionId;
+            if (it.agentKey) row.dataset.agentKey = it.agentKey;
+            if (it.cwd) row.dataset.cwd = it.cwd;
+            if (it.parentTitle) row.dataset.title = it.parentTitle;
+            const l1 = document.createElement('div');
+            l1.className = 'gs-l1';
+            const dot = document.createElement('span');
+            dot.className = 'gs-dot';
+            dot.dataset.state = it.status;
+            dot.setAttribute('aria-hidden', 'true');
+            l1.appendChild(dot);
+            const name = document.createElement('span');
+            name.className = 'gs-name';
+            name.textContent = it.name;
+            l1.appendChild(name);
+            if (it.model) {
+              const mdl = document.createElement('span');
+              mdl.className = 'gs-badge';
+              mdl.textContent = it.model;
+              l1.appendChild(mdl);
+            }
+            const srcBadge = document.createElement('span');
+            srcBadge.className = 'gs-badge';
+            srcBadge.textContent =
+              it.source === 'in-process'
+                ? 'in-process'
+                : it.engine === 'antigravity'
+                  ? 'antigravity'
+                  : 'thread';
+            l1.appendChild(srcBadge);
+            row.appendChild(l1);
+
+            const metaParts = [];
+            if (it.parentTitle) metaParts.push('in ' + it.parentTitle);
+            if (it.cwd) {
+              const base = it.cwd.split('/').filter(Boolean).pop() || it.cwd;
+              metaParts.push(base);
+            }
+            if (it.updatedAt && typeof relativeTime === 'function') {
+              const rel = relativeTime(it.updatedAt);
+              if (rel) metaParts.push(rel);
+            }
+            if (metaParts.length > 0) {
+              const meta = document.createElement('div');
+              meta.className = 'gs-meta';
+              meta.textContent = metaParts.join(' · ');
+              row.appendChild(meta);
+            }
+            if (it.description) {
+              const desc = document.createElement('div');
+              desc.className = 'gs-desc';
+              desc.textContent = it.description;
+              row.appendChild(desc);
+            }
+            body.appendChild(row);
+          }
+        }
+      }
+      async function refreshGlobalSubagents(fresh) {
+        if (!token() || !globalSubagentsSupported()) {
+          renderGlobalSubagentsChrome();
+          return;
+        }
+        if (document.hidden && !fresh) return;
+        if (globalSubagentsState.reading) return;
+        globalSubagentsState.reading = true;
+        try {
+          const r = await rcCall(
+            '/rc/subagents/summary' + (fresh ? '?fresh=1' : ''),
+          );
+          if (r.ok && r.body && typeof r.body === 'object') {
+            globalSubagentsState.server = r.body;
+            globalSubagentsState.err = '';
+          } else if (!r.ok && r.status !== 403 && r.status !== 404) {
+            globalSubagentsState.err = r.code || 'unavailable';
+          }
+        } finally {
+          globalSubagentsState.reading = false;
+        }
+        renderGlobalSubagentsChrome();
+      }
+      function startGlobalSubagentsPoll() {
+        stopGlobalSubagentsPoll();
+        if (!token()) return;
+        const ms = globalSubagentsState.open
+          ? GLOBAL_SUBAGENTS_OPEN_POLL_MS
+          : GLOBAL_SUBAGENTS_POLL_MS;
+        globalSubagentsState.timer = setInterval(() => {
+          if (!document.hidden) void refreshGlobalSubagents(false);
+        }, ms);
+        void refreshGlobalSubagents(false);
+      }
+      function stopGlobalSubagentsPoll() {
+        if (globalSubagentsState.timer) {
+          clearInterval(globalSubagentsState.timer);
+          globalSubagentsState.timer = null;
+        }
+      }
+      function openGlobalSubagentsSheet() {
+        const sheet = $('global-subagents-sheet');
+        if (!sheet) return;
+        if (!globalSubagentsState.open) {
+          globalSubagentsState.opener = document.activeElement;
+          globalSubagentsState.open = true;
+          sheet.hidden = false;
+        }
+        closeH1Menu(false);
+        renderGlobalSubagentsSheet();
+        startGlobalSubagentsPoll();
+        void refreshGlobalSubagents(true);
+        if ($('global-subagents-close')) {
+          $('global-subagents-close').focus({ preventScroll: true });
+        }
+      }
+      function closeGlobalSubagentsSheet(refocus) {
+        if (!globalSubagentsState.open) return;
+        globalSubagentsState.open = false;
+        const sheet = $('global-subagents-sheet');
+        if (sheet) sheet.hidden = true;
+        startGlobalSubagentsPoll();
+        const back = globalSubagentsState.opener;
+        globalSubagentsState.opener = null;
+        if (refocus && back && typeof back.focus === 'function') {
+          try {
+            back.focus({ preventScroll: true });
+          } catch (_e) {
+            /* ignore */
+          }
+        }
+      }
+      if ($('global-subagents-chip')) {
+        $('global-subagents-chip').addEventListener('click', () =>
+          openGlobalSubagentsSheet(),
+        );
+      }
+      if ($('list-subagents-bar')) {
+        $('list-subagents-bar').addEventListener('click', () =>
+          openGlobalSubagentsSheet(),
+        );
+      }
+      if ($('more-subagents')) {
+        $('more-subagents').addEventListener('click', () => {
+          setMoreOpen(false);
+          openGlobalSubagentsSheet();
+        });
+      }
+      if ($('global-subagents-close')) {
+        $('global-subagents-close').addEventListener('click', () =>
+          closeGlobalSubagentsSheet(true),
+        );
+      }
+      if ($('global-subagents-refresh')) {
+        $('global-subagents-refresh').addEventListener('click', () => {
+          void refreshGlobalSubagents(true);
+        });
+      }
+      if ($('global-subagents-sheet')) {
+        $('global-subagents-sheet').addEventListener('click', (e) => {
+          if (e.target === $('global-subagents-sheet')) {
+            return closeGlobalSubagentsSheet(true);
+          }
+          const statBtn = e.target.closest('button.gs-stat');
+          if (statBtn && statBtn.dataset.filter) {
+            const next = statBtn.dataset.filter;
+            globalSubagentsState.filter =
+              globalSubagentsState.filter === next ? 'all' : next;
+            renderGlobalSubagentsSheet();
+            return;
+          }
+          const rowBtn = e.target.closest('button.gs-row');
+          if (!rowBtn) return;
+          const sid = rowBtn.dataset.session;
+          const src = rowBtn.dataset.source;
+          const agentKey = rowBtn.dataset.agentKey || '';
+          const cwd = rowBtn.dataset.cwd || undefined;
+          const title = rowBtn.dataset.title || '';
+          closeGlobalSubagentsSheet(false);
+          if (typeof setListOpen === 'function') setListOpen(false);
+          if (!sid) return;
+          if (src === 'in-process') {
+            if (sid === watchedSessionId) {
+              if (agentsOn()) {
+                openAgentsSheet(agentKey ? 'trace' : 'list', agentKey || null);
+              }
+            } else if (typeof resumeConversation === 'function') {
+              void resumeConversation(sid, cwd, title, { explicit: true }).then(
+                (ok) => {
+                  if (ok && agentsOn()) {
+                    openAgentsSheet(agentKey ? 'trace' : 'list', agentKey || null);
+                  }
+                },
+              );
+            }
+          } else if (typeof resumeConversation === 'function') {
+            void resumeConversation(sid, cwd, title, { explicit: true });
+          }
+        });
+        $('global-subagents-sheet').addEventListener('keydown', (e) => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          closeGlobalSubagentsSheet(true);
+        });
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && token()) {
+          void refreshGlobalSubagents(false);
+        }
       });
 
       // -- #110: Organize and Sources (More > This conversation) ----------
@@ -23113,6 +24036,9 @@
         renderBtwGate(); // #133, same reason
         renderWtResetGate(); // #134, same reason
         void loadWorkspaceConfigApprovals(false); // #242: surface held-at-boot workspace config
+        if (typeof startGlobalSubagentsPoll === 'function') {
+          startGlobalSubagentsPoll();
+        }
 
         // rc-workspace-scoping (#28): the target selector appears when at
         // least one workspace-control surface is available on this daemon.
@@ -33003,6 +33929,9 @@
       // (showSessionTitle), so the blue rule follows it.
       function renderList() {
         renderLiveStrip();
+        if (typeof renderGlobalSubagentsChrome === 'function') {
+          renderGlobalSubagentsChrome();
+        }
         // #132: what the catalog's foot looks like as drawn. Only once the
         // gateway has answered, so nothing here runs before it is declared.
         if (sessionCatalogOn()) catalogFootDrawn = catalogFootSig();
@@ -34881,11 +35810,17 @@
         if (liveSessionIds() === was) {
           paintRowMarks();
           renderLiveStrip();
+          if (typeof renderGlobalSubagentsChrome === 'function') {
+            renderGlobalSubagentsChrome();
+          }
           listRosterTick(true); // a row that began to work is read now
           return;
         }
         renderList();
         syncFolderMenuCounts();
+        if (typeof renderGlobalSubagentsChrome === 'function') {
+          renderGlobalSubagentsChrome();
+        }
         listRosterTick(true);
       }
       // #255. The roster behind each working row's "N agents" chip. Read

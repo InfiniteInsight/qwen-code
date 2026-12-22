@@ -564,6 +564,81 @@ export function listExternallyActiveAntigravitySessions(
   }
 }
 
+export function listAntigravitySubagentsForParents(
+  parentIds: string[],
+  appDataDir = defaultAntigravityAppDataDir(),
+): AntigravitySessionSummary[] {
+  const validParents = [
+    ...new Set(parentIds.filter((id) => isValidSessionId(id))),
+  ];
+  if (validParents.length === 0) return [];
+  const dbPath = antigravitySummariesDbPath(appDataDir);
+  if (!existsSync(dbPath)) return [];
+  const convDir = antigravityConversationsDir(appDataDir);
+  const customTitles = readAntigravityCustomTitles(appDataDir);
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const placeholders = validParents.map(() => '?').join(', ');
+    const rows = db
+      .prepare(
+        `SELECT conversation_id, title, preview, step_count, last_modified_time,
+                workspace_uris, status, agent_name, parent_conversation_id
+           FROM conversation_summaries
+          WHERE parent_conversation_id IN (${placeholders})`,
+      )
+      .all(...validParents) as SummaryRow[];
+    const out: AntigravitySessionSummary[] = [];
+    for (const row of rows) {
+      const sid = row.conversation_id;
+      if (!isValidSessionId(sid)) continue;
+      if (!existsSync(join(convDir, `${sid}.db`))) continue;
+      const manualTitle = customTitles[sid];
+      const dbTitle =
+        typeof row.title === 'string' && row.title.trim()
+          ? row.title.trim()
+          : undefined;
+      const effectiveTitle = manualTitle || dbTitle;
+      const titleSource: 'manual' | 'auto' | undefined = manualTitle
+        ? 'manual'
+        : dbTitle
+          ? 'auto'
+          : undefined;
+      const workspaceCwds = parseWorkspaceUris(row.workspace_uris);
+      const spawnedBy =
+        typeof row.parent_conversation_id === 'string' &&
+        row.parent_conversation_id.trim()
+          ? row.parent_conversation_id.trim()
+          : undefined;
+      out.push({
+        sessionId: sid,
+        ...(effectiveTitle ? { title: effectiveTitle } : {}),
+        ...(effectiveTitle && titleSource ? { titleSource } : {}),
+        ...(typeof row.preview === 'string' && row.preview.trim()
+          ? { preview: row.preview.trim() }
+          : {}),
+        stepCount: typeof row.step_count === 'number' ? row.step_count : 0,
+        updatedAt: normalizeAntigravityTimestamp(row.last_modified_time),
+        ...(workspaceCwds[0] ? { cwd: workspaceCwds[0] } : {}),
+        workspaceCwds,
+        ...(typeof row.status === 'string' && row.status.trim()
+          ? { status: row.status.trim() }
+          : {}),
+        ...(spawnedBy ? { spawnedBy } : {}),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+}
+
 /**
  * Batch-read current summary status, title, workspaces, and active `.db`
  * presence for a set of Antigravity session IDs in a single read-only SQLite
