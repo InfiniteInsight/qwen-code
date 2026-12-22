@@ -15,6 +15,7 @@ import {
   type DebugLogSession,
 } from './debugLogger.js';
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { Storage } from '../config/storage.js';
 import { getTraceContext } from '../telemetry/trace-context.js';
@@ -285,22 +286,32 @@ describe('debugLogger', () => {
     });
 
     it('creates a new debug directory after the runtime base dir changes', async () => {
-      Storage.setRuntimeBaseDir(path.resolve('runtime-a'));
+      const runtimeA = path.join(
+        os.tmpdir(),
+        'qwen-debug-logger-test',
+        'runtime-a',
+      );
+      const runtimeB = path.join(
+        os.tmpdir(),
+        'qwen-debug-logger-test',
+        'runtime-b',
+      );
+      Storage.setRuntimeBaseDir(runtimeA);
       const logger = createDebugLogger();
       logger.debug('first');
       await vi.runAllTimersAsync();
 
-      Storage.setRuntimeBaseDir(path.resolve('runtime-b'));
+      Storage.setRuntimeBaseDir(runtimeB);
       logger.debug('second');
       await vi.runAllTimersAsync();
 
       const mkdirCalls = vi.mocked(fs.mkdir).mock.calls;
       expect(mkdirCalls).toContainEqual([
-        path.join(path.resolve('runtime-a'), 'debug'),
+        path.join(runtimeA, 'debug'),
         { recursive: true },
       ]);
       expect(mkdirCalls).toContainEqual([
-        path.join(path.resolve('runtime-b'), 'debug'),
+        path.join(runtimeB, 'debug'),
         { recursive: true },
       ]);
     });
