@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type {
   DaemonClient,
@@ -50,12 +51,17 @@ import type {
   DaemonSubagentAbandonResult,
 } from '@qwen-code/sdk';
 import {
+  DaemonCapabilityMissingError,
   DaemonTransportClosedError,
   type DaemonArchiveSessionsResult,
   type DaemonRewindResult,
   type DaemonRewindSnapshotInfo,
   type DaemonSessionConfigOptionResult,
   type DaemonSessionContextUsageStatus,
+  type DaemonSessionImportResult,
+  type DaemonSessionSearchStreamEvent,
+  type DaemonSessionSearchStreamRequest,
+  type DaemonSessionTurnBookmarksResult,
   type DaemonSubagentSessionResolution,
   type DaemonWorkspaceHooksStatus,
   type GoalControlRequest,
@@ -208,6 +214,166 @@ export async function deleteWorkspaceDirectoryOnPrimary(
 ): Promise<void> {
   const target = await primaryWorkspaceOf(client);
   await target.deleteWorkspaceDirectory(dirPath, clientId);
+}
+
+/**
+ * Resolve a workspace client and its `workspaceGeneration` from the daemon's
+ * capabilities for session bundle export/import (#321).
+ */
+async function resolveBundleWorkspace(
+  client: PrimaryWorkspaceDeleteClient,
+  targetWorkspace?: string,
+): Promise<{
+  ws: ReturnType<DaemonClient['workspaceById']>;
+  workspaceGeneration: string;
+}> {
+  const caps = await client.capabilities();
+  const list = Array.isArray(caps.workspaces) ? caps.workspaces : [];
+  let chosen:
+    | {
+        id?: string;
+        cwd?: string;
+        primary?: boolean;
+        workspaceGeneration?: string;
+      }
+    | undefined;
+  if (typeof targetWorkspace === 'string' && targetWorkspace.length > 0) {
+    const resolvedTarget = targetWorkspace.startsWith('/')
+      ? resolve(targetWorkspace)
+      : targetWorkspace;
+    chosen = list.find(
+      (w) =>
+        w &&
+        typeof w.id === 'string' &&
+        (w.id === targetWorkspace ||
+          (typeof w.cwd === 'string' && resolve(w.cwd) === resolvedTarget)),
+    );
+  }
+  if (!chosen) {
+    chosen =
+      list.find(
+        (w) =>
+          w &&
+          w.primary === true &&
+          typeof w.id === 'string' &&
+          w.id.length > 0,
+      ) ?? list.find((w) => w && typeof w.id === 'string' && w.id.length > 0);
+  }
+  if (
+    !chosen ||
+    typeof chosen.id !== 'string' ||
+    !chosen.id ||
+    typeof chosen.workspaceGeneration !== 'string' ||
+    !chosen.workspaceGeneration
+  ) {
+    throw new DaemonCapabilityMissingError(
+      'workspace_session_bundle_export_v1',
+      'Session bundle portability is not advertised by this daemon',
+    );
+  }
+  return {
+    ws: client.workspaceById(chosen.id),
+    workspaceGeneration: chosen.workspaceGeneration,
+  };
+}
+
+async function readStreamToBytes(
+  stream: ReadableStream<Uint8Array>,
+): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Export a resumable session ZIP bundle via the daemon's primary workspace
+ * client (#321). Shared by DaemonPool and routes handed a bare DaemonClient.
+ */
+export async function exportSessionBundleOnPrimary(
+  client: PrimaryWorkspaceDeleteClient,
+  sessionId: string,
+  options?: { includeArtifacts?: boolean; signal?: AbortSignal },
+): Promise<{ bytes: Uint8Array; filename: string; contentType: string }> {
+  const { ws, workspaceGeneration } = await resolveBundleWorkspace(client);
+  // SDK v1 session portability only supports history bundles (includeArtifacts: false).
+  const download = await ws.exportSessionBundle(sessionId, {
+    workspaceGeneration,
+    includeArtifacts: false,
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
+  const bytes = await readStreamToBytes(download.body);
+  return {
+    bytes,
+    filename: download.filename || `${sessionId}.zip`,
+    contentType: 'application/zip',
+  };
+}
+
+/**
+ * Import a resumable session ZIP bundle into the daemon's target or primary
+ * workspace (#321). Shared by DaemonPool and routes handed a bare DaemonClient.
+ */
+export async function importSessionBundleOnPrimary(
+  client: PrimaryWorkspaceDeleteClient,
+  zipBytes: Uint8Array,
+  options?: {
+    filename?: string;
+    idempotencyKey?: string;
+    workspaceCwd?: string;
+    signal?: AbortSignal;
+  },
+): Promise<DaemonSessionImportResult> {
+  const { ws, workspaceGeneration } = await resolveBundleWorkspace(
+    client,
+    options?.workspaceCwd,
+  );
+  const operationId =
+    options?.idempotencyKey &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(options.idempotencyKey)
+      ? options.idempotencyKey
+      : randomUUID();
+  const safeName =
+    options?.filename && options.filename.trim().length > 0
+      ? options.filename.trim()
+      : 'session-import.zip';
+  const copy = new Uint8Array(zipBytes.byteLength);
+  copy.set(zipBytes);
+  const file = new File([copy], safeName, { type: 'application/zip' });
+  const results = await ws.importSessions([{ operationId, file }], {
+    workspaceGeneration,
+    includeArtifacts: false,
+    idPolicy: 'regenerate',
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
+  return (
+    results[0] ?? {
+      operationId,
+      status: 'failed',
+      error: {
+        code: 'session_import_empty',
+        message: 'Daemon returned no import receipt',
+      },
+    }
+  );
 }
 
 /**
@@ -594,6 +760,36 @@ export interface SessionDaemon {
     sessionId: string,
     opts?: DaemonSessionTurnIndexPageOptions,
   ): Promise<DaemonSessionTurnIndexPage>;
+  // #321: streaming cross-workspace search, turn bookmarks, and resumable ZIP
+  // portability. Optional on SessionDaemon per D61 so bare clients and test
+  // stubs remain assignable.
+  searchSessionsStream?(
+    request: DaemonSessionSearchStreamRequest,
+    opts?: { signal?: AbortSignal },
+  ): AsyncIterable<unknown>;
+  addSessionTurnBookmark?(
+    sessionId: string,
+    turnId: string,
+    clientId?: string,
+  ): Promise<unknown>;
+  removeSessionTurnBookmark?(
+    sessionId: string,
+    turnId: string,
+    clientId?: string,
+  ): Promise<unknown>;
+  exportSessionBundle?(
+    sessionId: string,
+    options?: { includeArtifacts?: boolean; signal?: AbortSignal },
+  ): Promise<{ bytes: Uint8Array; filename: string; contentType: string }>;
+  importSessionBundle?(
+    zipBytes: Uint8Array,
+    options?: {
+      filename?: string;
+      idempotencyKey?: string;
+      workspaceCwd?: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<unknown>;
   // The SDK's own name (#131), because a bare `DaemonClient` also implements
   // this interface and a gateway-invented name would be undefined on it.
   getCurrentSessionTurn(
@@ -3020,6 +3216,125 @@ export class DaemonPool implements SessionDaemon {
     return this.withSessionDeathTrigger(sessionId, (client) =>
       client.getSessionTurnIndexPage(sessionId, opts),
     );
+  }
+
+  async *searchSessionsStream(
+    request: DaemonSessionSearchStreamRequest,
+    opts?: { signal?: AbortSignal },
+  ): AsyncGenerator<DaemonSessionSearchStreamEvent> {
+    const live: Array<{ key: string; entry: Entry }> = [];
+    if (!this.defaultEntry.dead) {
+      live.push({ key: this.defaultWorkspaceCwd, entry: this.defaultEntry });
+    }
+    for (const [key, entry] of this.byWorkspace) {
+      if (!entry.dead && entry !== this.defaultEntry) {
+        live.push({ key, entry });
+      }
+    }
+    if (live.length === 0) {
+      const recovered = await this.liveDefaultEntry();
+      live.push({ key: this.defaultWorkspaceCwd, entry: recovered });
+    }
+    if (live.length === 1) {
+      const target = live[0]!;
+      for await (const ev of target.entry.client.searchSessionsStream(
+        request,
+        opts,
+      )) {
+        yield ev;
+      }
+      return;
+    }
+    // Fan out across multiple live pooled daemons, suppressing duplicate
+    // start/done boundaries so downstream SSE consumers receive one coherent
+    // stream.
+    let emittedStart = false;
+    const seenWorkspaces = new Set<string>();
+    for (const target of live) {
+      if (opts?.signal?.aborted) break;
+      try {
+        for await (const ev of target.entry.client.searchSessionsStream(
+          request,
+          opts,
+        )) {
+          if (opts?.signal?.aborted) break;
+          if (ev.type === 'start') {
+            if (!emittedStart) {
+              emittedStart = true;
+              yield ev;
+            }
+            continue;
+          }
+          if (ev.type === 'done') {
+            continue;
+          }
+          if (ev.type === 'workspace_done') {
+            if (seenWorkspaces.has(ev.workspaceCwd)) continue;
+            seenWorkspaces.add(ev.workspaceCwd);
+          }
+          yield ev;
+        }
+      } catch (err) {
+        if (opts?.signal?.aborted) break;
+        yield {
+          type: 'workspace_done',
+          v: 1,
+          workspaceCwd: target.key,
+          error: {
+            code: 'daemon_unavailable',
+            message:
+              err instanceof Error ? err.message : 'Workspace daemon failed',
+          },
+        };
+      }
+    }
+    if (!opts?.signal?.aborted) {
+      yield { type: 'done', v: 1 };
+    }
+  }
+
+  async addSessionTurnBookmark(
+    sessionId: string,
+    turnId: string,
+    clientId?: string,
+  ): Promise<DaemonSessionTurnBookmarksResult> {
+    const cid = clientId ?? this.boundClientId(sessionId);
+    return this.withSessionDeathTrigger(sessionId, (client) =>
+      client.addSessionTurnBookmark(sessionId, turnId, cid),
+    );
+  }
+
+  async removeSessionTurnBookmark(
+    sessionId: string,
+    turnId: string,
+    clientId?: string,
+  ): Promise<DaemonSessionTurnBookmarksResult> {
+    const cid = clientId ?? this.boundClientId(sessionId);
+    return this.withSessionDeathTrigger(sessionId, (client) =>
+      client.removeSessionTurnBookmark(sessionId, turnId, cid),
+    );
+  }
+
+  async exportSessionBundle(
+    sessionId: string,
+    options?: { includeArtifacts?: boolean; signal?: AbortSignal },
+  ): Promise<{ bytes: Uint8Array; filename: string; contentType: string }> {
+    return this.withSessionDeathTrigger(sessionId, (client) =>
+      exportSessionBundleOnPrimary(client, sessionId, options),
+    );
+  }
+
+  async importSessionBundle(
+    zipBytes: Uint8Array,
+    options?: {
+      filename?: string;
+      idempotencyKey?: string;
+      workspaceCwd?: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<DaemonSessionImportResult> {
+    const client = await this.getOrSpawn(options?.workspaceCwd);
+    return importSessionBundleOnPrimary(client, zipBytes, options);
   }
 
   async getCurrentSessionTurn(

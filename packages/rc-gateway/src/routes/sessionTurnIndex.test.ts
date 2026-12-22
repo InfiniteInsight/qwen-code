@@ -269,10 +269,15 @@ describe('GET /session/:id/turn-index', () => {
         };
       },
     } as unknown as SessionDaemon;
-    const out = await callRoute(daemon, undefined, { id: SID }, {
-      start: '1',
-      limit: '1',
-    });
+    const out = await callRoute(
+      daemon,
+      undefined,
+      { id: SID },
+      {
+        start: '1',
+        limit: '1',
+      },
+    );
     expect(seenOpts).toEqual({ start: '1', limit: '1' });
     expect(out.status).toBe(200);
     expect(out.body).toMatchObject({
@@ -280,6 +285,47 @@ describe('GET /session/:id/turn-index', () => {
       totalTurns: 3,
       hasMore: true,
       turns: [{ ordinal: 1, turnId: 'ev-3', kind: 'prompt' }],
+    });
+  });
+
+  it('forwards includeBookmarks=1 to daemon getSessionTurnIndexPage (#321)', async () => {
+    let seenOpts: Record<string, unknown> | undefined;
+    const daemon = {
+      getSessionTurnIndexPage: async (
+        _id: string,
+        opts?: Record<string, unknown>,
+      ) => {
+        seenOpts = opts;
+        return {
+          v: 1,
+          sessionId: SID,
+          snapshot: 'sn-1',
+          totalTurns: 1,
+          start: 0,
+          turns: [{ ordinal: 0, turnId: 'u-1', kind: 'prompt', label: 'hi' }],
+          bookmarks: [
+            {
+              turnId: 'u-1',
+              ordinal: 0,
+              label: 'hi',
+              createdAt: '2026-12-22T00:00:00.000Z',
+            },
+          ],
+        };
+      },
+    } as unknown as SessionDaemon;
+    const out = await callRoute(
+      daemon,
+      undefined,
+      { id: SID },
+      {
+        includeBookmarks: '1',
+      },
+    );
+    expect(seenOpts).toEqual({ includeBookmarks: true });
+    expect(out.status).toBe(200);
+    expect(out.body).toMatchObject({
+      bookmarks: [{ turnId: 'u-1' }],
     });
   });
 });

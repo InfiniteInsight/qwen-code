@@ -288,6 +288,10 @@ export function createCapabilityRoute(deps: {
         ? {
             hostName: deps.hostName ?? hostname(),
             homeDir: deps.homeDir ?? homedir(),
+            // #321: streaming search, turn bookmarks, and resumable ZIP portability.
+            searchStream: true,
+            turnBookmarks: true,
+            sessionBundlePortability: true,
           }
         : {}),
       // A host path: owner and write only (#165).

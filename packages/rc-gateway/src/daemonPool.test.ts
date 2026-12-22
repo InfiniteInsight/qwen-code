@@ -3062,9 +3062,9 @@ describe('DaemonPool reconciles with sessions the daemon reaped (#154)', () => {
     expect(pool.size()).toBe(1);
 
     dead = true;
-    await expect(
-      pool.listWorkspaceSessions('/proj/dead-list'),
-    ).rejects.toThrow(/fetch failed/);
+    await expect(pool.listWorkspaceSessions('/proj/dead-list')).rejects.toThrow(
+      /fetch failed/,
+    );
 
     expect(audits.some((a) => a.action === 'daemon_died')).toBe(true);
     expect(pool.size()).toBe(0);
@@ -3203,7 +3203,9 @@ describe('DaemonPool reconciles with sessions the daemon reaped (#154)', () => {
         idleForMs: 0,
       },
     ]);
-    expect(full.message).toContain('/proj/busy-a (busy: 1 session, last used 2 min ago)');
+    expect(full.message).toContain(
+      '/proj/busy-a (busy: 1 session, last used 2 min ago)',
+    );
     expect(full.message).toContain('/proj/spawning-b (spawning)');
     expect(full.nextStep).toContain('idleReapMs: 900000 ms / 15 min');
 
@@ -3238,5 +3240,153 @@ describe('DaemonPool reconciles with sessions the daemon reaped (#154)', () => {
 
     releaseSpawnB();
     await pendingB;
+  });
+
+  it('supports searchSessionsStream, turn bookmarks, and resumable session ZIP bundle export/import (#321)', async () => {
+    const zipPayload = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02]);
+    const bookmarkCalls: string[] = [];
+    let exportedArgs: unknown;
+    let importedArgs: unknown;
+
+    const client = {
+      ...fakeClient('default', 'sess-321'),
+      async capabilities() {
+        return {
+          v: 1,
+          mode: 'http-bridge',
+          workspaceCwd: '/home/evan',
+          features: [
+            'workspace_session_bundle_export_v1',
+            'workspace_session_import_v1',
+          ],
+          workspaces: [
+            {
+              id: 'ws-primary',
+              cwd: '/home/evan',
+              primary: true,
+              workspaceGeneration: 'gen-1',
+            },
+          ],
+        };
+      },
+      async *searchSessionsStream(req: { q: string }) {
+        yield {
+          type: 'start',
+          v: 1,
+          totalWorkspaces: 1,
+          workspaces: [{ workspaceCwd: '/home/evan' }],
+        };
+        yield {
+          type: 'content_hit',
+          v: 1,
+          workspaceCwd: '/home/evan',
+          session: { sessionId: 'sess-321', displayName: req.q },
+          snippet: 'found ' + req.q,
+        };
+        yield { type: 'done', v: 1 };
+      },
+      async addSessionTurnBookmark(sid: string, turnId: string) {
+        bookmarkCalls.push(`put:${sid}:${turnId}`);
+        return {
+          bookmarks: [{ turnId, ordinal: 0, label: 't', createdAt: '' }],
+        };
+      },
+      async removeSessionTurnBookmark(sid: string, turnId: string) {
+        bookmarkCalls.push(`del:${sid}:${turnId}`);
+        return { bookmarks: [] };
+      },
+      workspaceById(wsId: string) {
+        return {
+          async exportSessionBundle(sid: string, opts: unknown) {
+            exportedArgs = { wsId, sid, opts };
+            return {
+              filename: `${sid}.zip`,
+              body: new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controller.enqueue(zipPayload);
+                  controller.close();
+                },
+              }),
+              summary: {
+                title: 't',
+                sourceSessionId: sid,
+                artifactMode: 'excluded',
+                artifacts: [],
+              },
+            };
+          },
+          async importSessions(items: unknown, opts: unknown) {
+            importedArgs = { wsId, items, opts };
+            return [
+              {
+                operationId: 'op-321',
+                status: 'succeeded',
+                workspaceId: wsId,
+                workspaceCwd: '/home/evan',
+                sessionId: 'sess-imported',
+              },
+            ];
+          },
+        };
+      },
+      workspaceByCwd() {
+        throw new Error('should select by id');
+      },
+    } as unknown as DaemonClient;
+
+    const pool = new DaemonPool({
+      defaultDaemon: client,
+      defaultWorkspaceCwd: '/home/evan',
+      spawn: async (cwd) => ({
+        client: fakeClient(cwd),
+        stop: async () => {},
+        workspaceCwd: cwd,
+      }),
+    });
+
+    const created = await pool.createOrAttachSession({});
+    expect(created.sessionId).toBe('sess-321');
+
+    const streamEvents: unknown[] = [];
+    for await (const ev of pool.searchSessionsStream({ q: 'needle' })) {
+      streamEvents.push(ev);
+    }
+    expect(streamEvents).toHaveLength(3);
+    expect(streamEvents[1]).toMatchObject({
+      type: 'content_hit',
+      snippet: 'found needle',
+    });
+
+    await pool.addSessionTurnBookmark('sess-321', 'u-1');
+    await pool.removeSessionTurnBookmark('sess-321', 'u-1');
+    expect(bookmarkCalls).toEqual(['put:sess-321:u-1', 'del:sess-321:u-1']);
+
+    const exported = await pool.exportSessionBundle('sess-321');
+    expect(exported.bytes).toEqual(zipPayload);
+    expect(exported.filename).toBe('sess-321.zip');
+    expect(exported.contentType).toBe('application/zip');
+    expect(exportedArgs).toMatchObject({
+      wsId: 'ws-primary',
+      sid: 'sess-321',
+      opts: { workspaceGeneration: 'gen-1', includeArtifacts: false },
+    });
+
+    const imported = await pool.importSessionBundle(zipPayload, {
+      idempotencyKey: 'op-321',
+      filename: 'bundle.zip',
+    });
+    expect(imported).toMatchObject({
+      operationId: 'op-321',
+      status: 'succeeded',
+      sessionId: 'sess-imported',
+    });
+    expect(importedArgs).toMatchObject({
+      wsId: 'ws-primary',
+      opts: {
+        workspaceGeneration: 'gen-1',
+        includeArtifacts: false,
+        idPolicy: 'regenerate',
+      },
+    });
   });
 });

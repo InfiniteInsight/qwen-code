@@ -580,6 +580,136 @@
         text-align: left;
         overflow-wrap: anywhere;
       }
+      /* #321: turn row with bookmark star button */
+      #turns-body .turn-row {
+        display: flex;
+        align-items: stretch;
+        gap: 4px;
+        margin: 2px 0;
+      }
+      #turns-body .turn-row .turn-jump {
+        flex: 1 1 auto;
+        margin: 0;
+      }
+      #turns-body .turn-row .turn-text {
+        flex: 1 1 auto;
+        padding: 8px 10px;
+        overflow-wrap: anywhere;
+      }
+      #turns-body .turn-bm {
+        flex: none;
+        min-width: 40px;
+        min-height: 44px;
+        padding: 0 8px;
+        font-size: 1.1rem;
+        line-height: 1;
+        cursor: pointer;
+      }
+      #turns-body .turn-bm[aria-pressed='true'] {
+        color: #f0c674;
+      }
+      /* #321: search scope toggle */
+      .search-mode-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin: 6px 0;
+        font-size: 0.9rem;
+      }
+      .search-stream-ws {
+        display: inline-block;
+        padding: 1px 6px;
+        margin-right: 6px;
+        border-radius: 4px;
+        background: rgba(136, 192, 208, 0.16);
+        color: #88c0d0;
+        font-family: ui-monospace, monospace;
+        font-size: 0.78rem;
+      }
+      /* #321: sandboxed HTML artifact preview dialog */
+      #html-preview-dialog {
+        padding: 0;
+        border: 1px solid #333;
+        border-radius: 10px;
+        width: min(96vw, 960px);
+        height: min(88vh, 760px);
+        max-width: 96vw;
+        max-height: 88vh;
+        background: #14171c;
+        color: var(--g1-ink-hi, #e8eaed);
+      }
+      #html-preview-dialog[open] {
+        display: flex;
+        flex-direction: column;
+      }
+      #html-preview-dialog::backdrop {
+        background: rgba(0, 0, 0, 0.65);
+      }
+      #html-preview-dialog .hp-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 12px;
+        border-bottom: 1px solid #2b303a;
+        flex: none;
+      }
+      #html-preview-dialog .hp-title-wrap {
+        min-width: 0;
+        flex: 1 1 180px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      #html-preview-dialog .hp-title {
+        font-weight: 600;
+        font-size: 0.95rem;
+        overflow-wrap: anywhere;
+      }
+      #html-preview-dialog .hp-meta {
+        font-family: ui-monospace, monospace;
+        font-size: 0.75rem;
+        color: #9aa0a6;
+        overflow-wrap: anywhere;
+      }
+      #html-preview-dialog .hp-acts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        flex: none;
+      }
+      #html-preview-dialog .hp-note {
+        padding: 8px 12px;
+        font-size: 0.85rem;
+        color: #9aa0a6;
+        border-bottom: 1px solid #2b303a;
+        flex: none;
+      }
+      #html-preview-dialog .hp-note[data-tone='err'] {
+        color: #f28b82;
+      }
+      #html-preview-frame {
+        flex: 1 1 auto;
+        width: 100%;
+        min-height: 0;
+        border: 0;
+        background: #ffffff;
+      }
+      #html-preview-source {
+        flex: 1 1 auto;
+        margin: 0;
+        padding: 12px;
+        min-height: 0;
+        overflow: auto;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+        line-height: 1.45;
+        white-space: pre-wrap;
+        word-break: break-word;
+        background: #0f1216;
+        color: #e8eaed;
+      }
       .ops-note {
         color: var(--g1-ink-lo);
         font-size: 0.85rem;
@@ -5187,6 +5317,15 @@
           type="button"
           role="menuitem"
           tabindex="-1"
+          id="h1-menu-turns"
+          title="Open the turn outline and bookmarks for this conversation"
+        >
+          Turn outline
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          tabindex="-1"
           id="rewind-chat"
           title="Roll this session back to an earlier turn (POST /session/:id/rewind)"
         >
@@ -5479,7 +5618,14 @@
                   placeholder="session id (blank = watched)"
                 />
                 <button id="turns-load">Read turns</button>
+                <label
+                  title="Show only turns that have been bookmarked"
+                  style="margin-left: 8px"
+                  ><input id="turns-bookmarked-only" type="checkbox" /> Bookmarked
+                  only</label
+                >
               </div>
+              <div id="turns-note" class="ops-note" hidden></div>
               <div id="turns-body" style="max-height: 220px; overflow-y: auto">
                 (not loaded)
               </div>
@@ -5538,7 +5684,9 @@
                  handler, beside the links that share it. -->
             <div class="panel-go">
               <button id="more-export" type="button">Export or share this conversation</button>
+              <button id="more-export-bundle" type="button">Export resumable bundle (.zip)</button>
             </div>
+            <div id="bundle-export-note" class="ops-note" hidden></div>
             <section id="share-create" class="ops-card">
               <h2>Create share link</h2>
               <div class="ops-note">(requires owner scope)</div>
@@ -5684,6 +5832,27 @@
               <h2>Search</h2>
               <div class="ops-note">
                 (transcripts; requires owner scope)
+              </div>
+              <div class="search-mode-bar" role="radiogroup" aria-label="Search scope">
+                <label
+                  ><input
+                    type="radio"
+                    name="search-mode"
+                    id="search-mode-local"
+                    value="local"
+                    checked
+                  />
+                  This workspace</label
+                >
+                <label
+                  ><input
+                    type="radio"
+                    name="search-mode"
+                    id="search-mode-stream"
+                    value="stream"
+                  />
+                  All workspaces (daemon stream)</label
+                >
               </div>
               <div>
                 <input id="search-q" placeholder="oauth refresh AND error" />
@@ -6014,7 +6183,17 @@
             <section id="session-tree" class="ops-card">
               <h2>Sessions</h2>
               <div class="ops-note">(fork tree; requires owner scope)</div>
-              <div><button id="list-sessions">List sessions</button></div>
+              <div>
+                <button id="list-sessions">List sessions</button>
+                <button id="session-import-btn" type="button">Import session (.zip)</button>
+                <input
+                  id="session-import-file"
+                  type="file"
+                  accept=".zip,application/zip"
+                  hidden
+                />
+              </div>
+              <div id="session-import-status" class="ops-note" hidden></div>
               <pre id="sessions">(not listed)</pre>
             </section>
             <section id="rename" class="ops-card">
@@ -8220,6 +8399,27 @@
             </div>
           </form>
         </dialog>
+        <dialog id="html-preview-dialog" aria-labelledby="html-preview-title">
+          <div class="hp-head">
+            <div class="hp-title-wrap">
+              <span id="html-preview-title" class="hp-title">HTML Preview</span>
+              <span id="html-preview-meta" class="hp-meta" hidden></span>
+            </div>
+            <div class="hp-acts">
+              <button type="button" id="html-preview-mode">Source</button>
+              <button type="button" id="html-preview-dl">Download</button>
+              <button type="button" id="html-preview-close">Close</button>
+            </div>
+          </div>
+          <div id="html-preview-note" class="hp-note" hidden></div>
+          <iframe
+            id="html-preview-frame"
+            title="Sandboxed HTML preview"
+            sandbox="allow-scripts"
+            referrerpolicy="no-referrer"
+          ></iframe>
+          <pre id="html-preview-source" hidden></pre>
+        </dialog>
         <div
           id="session-title"
           hidden
@@ -9193,7 +9393,15 @@
           $('more-artifacts-open').disabled = !watchedSessionId;
           syncArtifactsControl(); // #127: hidden on a gateway without the reads
         }
-        if (key === 'share') $('more-export').disabled = !watchedSessionId;
+        if (key === 'share') {
+          $('more-export').disabled = !watchedSessionId;
+          $('more-export-bundle').disabled = !watchedSessionId;
+        }
+        if (key === 'sessions') {
+          const isOwner =
+            !(caps && caps.remoteControl && caps.remoteControl.ownerScope === false);
+          $('session-import-btn').hidden = !isOwner;
+        }
         if (key === 'closed-tabs') {
           renderClosedTabs();
           void readHostTabs();
@@ -9733,6 +9941,10 @@
         openArtSheet();
       });
       $('more-export').addEventListener('click', () => void exportConversation());
+      $('more-export-bundle').addEventListener(
+        'click',
+        () => void exportSessionBundle(),
+      );
 
       // "?" help buttons. #187 retired the panels' ones for a sentence at the
       // top of each panel screen; the two left are in the heads of the List
@@ -10572,6 +10784,7 @@
           loadWorkspaceThumb: (relPath) => loadWorkspaceThumb(relPath),
           onDownloadFile: (spec, item) =>
             void doDownloadAssistantFile(spec, item),
+          onPreviewHtml: (spec) => void openHtmlPreview(spec),
           onDiscoverFiles: (files) => noteDiscoveredAssistantFiles(files),
           // May still be null if the boot read has not landed; the view then
           // starts in its own default and applyStampZone corrects it below.
@@ -16404,7 +16617,98 @@
                 : 'file'),
           });
         }
+        return pairHtmlSpecsInList(out);
+      }
+      function isHtmlArtifactSpec(spec) {
+        if (!spec || typeof spec !== 'object') return false;
+        return (
+          spec.kind === 'html' ||
+          spec.mimeType === 'text/html' ||
+          !!spec.snapshotId ||
+          /\.html?$/i.test(strOr(spec.workspacePath, '') || strOr(spec.name, ''))
+        );
+      }
+      function htmlPairStem(spec) {
+        if (!isHtmlArtifactSpec(spec)) return '';
+        const raw =
+          strOr(spec.workspacePath, '') || strOr(spec.name, '');
+        const leaf = raw.replace(/\/+$/, '').split('/').pop() || raw;
+        return leaf
+          .replace(/\.html?$/i, '')
+          .trim()
+          .toLowerCase();
+      }
+      function mergePairedHtmlSpec(existing, incoming) {
+        const snap = incoming.snapshotId ? incoming : existing;
+        const file = incoming.workspacePath ? incoming : existing;
+        return {
+          ...existing,
+          ...incoming,
+          key: snap.snapshotId ? 'art:' + snap.snapshotId : incoming.key || existing.key,
+          artifactId: snap.artifactId || incoming.artifactId || existing.artifactId || '',
+          snapshotId: snap.snapshotId || '',
+          workspacePath: file.workspacePath || '',
+          name:
+            strOr(snap.name, '') ||
+            strOr(file.name, '') ||
+            safeDownloadLeaf(file.workspacePath || 'preview.html'),
+          mimeType: 'text/html',
+          kind: 'html',
+          size: snap.size || file.size || 0,
+        };
+      }
+      function pairHtmlSpecsInList(list) {
+        if (!Array.isArray(list) || list.length < 2) return list;
+        const out = [];
+        const byStem = new Map();
+        for (const spec of list) {
+          if (!spec) continue;
+          const stem = htmlPairStem(spec);
+          if (!stem) {
+            out.push(spec);
+            continue;
+          }
+          const prevIdx = byStem.get(stem);
+          if (prevIdx !== undefined) {
+            const prev = out[prevIdx];
+            const prevIsSnap = !!prev.snapshotId;
+            const curIsSnap = !!spec.snapshotId;
+            if (prevIsSnap !== curIsSnap) {
+              out[prevIdx] = mergePairedHtmlSpec(prev, spec);
+              continue;
+            }
+          }
+          byStem.set(stem, out.length);
+          out.push(spec);
+        }
         return out;
+      }
+      function pairHtmlArtifactInMap(spec, map, model) {
+        if (!spec || !map) return spec;
+        const stem = htmlPairStem(spec);
+        if (!stem) return spec;
+        const incomingIsSnap = !!spec.snapshotId;
+        for (const [k, existing] of map.entries()) {
+          if (!existing || k === spec.key) continue;
+          if (htmlPairStem(existing) !== stem) continue;
+          const existingIsSnap = !!existing.snapshotId;
+          if (existingIsSnap === incomingIsSnap) continue;
+          const merged = mergePairedHtmlSpec(existing, spec);
+          if (k !== merged.key) {
+            map.delete(k);
+            if (model && typeof model.removeAssistantFile === 'function') {
+              model.removeAssistantFile(k);
+            }
+          }
+          if (spec.key !== merged.key && map.has(spec.key)) {
+            map.delete(spec.key);
+            if (model && typeof model.removeAssistantFile === 'function') {
+              model.removeAssistantFile(spec.key);
+            }
+          }
+          return merged;
+        }
+        return spec;
       }
       function resolveToolDownloadPath(item) {
         const files = resolveToolFiles(item);
@@ -16860,6 +17164,158 @@
           item,
         );
       }
+
+      // -- Sandboxed HTML artifact preview dialog (#321) ---------------------
+      // Strictly isolated: #html-preview-frame uses sandbox="allow-scripts"
+      // with NO allow-same-origin, so untrusted HTML can never read the
+      // gateway bearer token or origin storage.
+      const htmlPreviewState = {
+        gen: 0,
+        spec: null,
+        htmlText: '',
+        mode: 'preview',
+      };
+      function setHtmlPreviewMode(mode) {
+        htmlPreviewState.mode = mode === 'source' ? 'source' : 'preview';
+        const isSource = htmlPreviewState.mode === 'source';
+        $('html-preview-frame').hidden = isSource;
+        $('html-preview-source').hidden = !isSource;
+        $('html-preview-mode').textContent = isSource ? 'Preview' : 'Source';
+      }
+      function setHtmlPreviewNote(msg, tone) {
+        const note = $('html-preview-note');
+        note.textContent = msg || '';
+        note.hidden = !msg;
+        if (tone) note.dataset.tone = tone;
+        else delete note.dataset.tone;
+      }
+      function closeHtmlPreview() {
+        htmlPreviewState.gen += 1;
+        htmlPreviewState.spec = null;
+        htmlPreviewState.htmlText = '';
+        $('html-preview-frame').srcdoc = '';
+        $('html-preview-source').textContent = '';
+        const dlg = $('html-preview-dialog');
+        if (dlg && dlg.open) dlg.close();
+      }
+      async function fetchHtmlSpecText(spec, sid) {
+        if (!spec) return { ok: false, error: 'Nothing to preview.' };
+        if (spec.snapshotId) {
+          if (!sid) return { ok: false, error: 'Open a conversation first.' };
+          const res = await fetch(
+            '/session/' +
+              encodeURIComponent(sid) +
+              '/artifacts/' +
+              encodeURIComponent(spec.snapshotId) +
+              '/content',
+            { headers: { Authorization: 'Bearer ' + token() } },
+          );
+          if (!res.ok) {
+            const e = await res.json().catch(() => ({}));
+            return { ok: false, error: artOpenRefusal(res.status, e) };
+          }
+          return { ok: true, text: await res.text() };
+        }
+        if (spec.workspacePath) {
+          const res = await fetch(
+            wsTargetQuery(
+              '/rc/workspace/file?path=' + encodeURIComponent(spec.workspacePath),
+            ),
+            { headers: { Authorization: 'Bearer ' + token() } },
+          );
+          if (res.ok) {
+            const data = await res.json().catch(() => null);
+            if (data && typeof data.content === 'string') {
+              return { ok: true, text: data.content };
+            }
+          }
+          // Fallback to bytes endpoint if file exceeded text preview or returned 422.
+          const bRes = await fetch(
+            wsTargetQuery(
+              '/rc/workspace/file/bytes?path=' +
+                encodeURIComponent(spec.workspacePath),
+            ),
+            { headers: { Authorization: 'Bearer ' + token() } },
+          );
+          if (!bRes.ok) {
+            const e = await bRes.json().catch(() => ({}));
+            return { ok: false, error: wsFilesErrorText(bRes.status, e) };
+          }
+          const bData = await bRes.json().catch(() => null);
+          const b64 =
+            bData && typeof bData.contentBase64 === 'string'
+              ? bData.contentBase64
+              : '';
+          const raw = atob(b64);
+          const bytes = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+          return { ok: true, text: new TextDecoder('utf-8').decode(bytes) };
+        }
+        if (typeof spec.textData === 'string') {
+          return { ok: true, text: spec.textData };
+        }
+        return { ok: false, error: 'HTML preview is not available for this file.' };
+      }
+      async function openHtmlPreview(spec) {
+        if (!spec || !token()) return;
+        const dlg = $('html-preview-dialog');
+        if (!dlg) return;
+        const gen = ++htmlPreviewState.gen;
+        const sid = watchedSessionId;
+        htmlPreviewState.spec = spec;
+        htmlPreviewState.htmlText = '';
+        const title =
+          strOr(spec.name, '') ||
+          safeDownloadLeaf(spec.workspacePath || 'preview.html');
+        $('html-preview-title').textContent = title;
+        const meta = $('html-preview-meta');
+        const metaText = spec.workspacePath || (spec.snapshotId ? 'Saved snapshot' : '');
+        meta.textContent = metaText;
+        meta.hidden = !metaText;
+        $('html-preview-frame').srcdoc = '';
+        $('html-preview-source').textContent = '';
+        setHtmlPreviewMode('preview');
+        setHtmlPreviewNote('Loading preview...', '');
+        if (!dlg.open) {
+          if (typeof dlg.showModal === 'function') dlg.showModal();
+          else dlg.setAttribute('open', '');
+        }
+        try {
+          const r = await fetchHtmlSpecText(spec, sid);
+          if (gen !== htmlPreviewState.gen) return;
+          if (!r.ok) {
+            setHtmlPreviewNote(r.error || 'Preview failed.', 'err');
+            return;
+          }
+          htmlPreviewState.htmlText = r.text;
+          $('html-preview-frame').srcdoc = r.text;
+          $('html-preview-source').textContent = r.text;
+          setHtmlPreviewNote('', '');
+        } catch (e) {
+          if (gen !== htmlPreviewState.gen) return;
+          setHtmlPreviewNote(
+            describeFailure(null, null, { did: 'loading preview', err: e }),
+            'err',
+          );
+        }
+      }
+      $('html-preview-mode').addEventListener('click', () => {
+        setHtmlPreviewMode(
+          htmlPreviewState.mode === 'source' ? 'preview' : 'source',
+        );
+      });
+      $('html-preview-dl').addEventListener('click', () => {
+        if (htmlPreviewState.spec) {
+          void doDownloadAssistantFile(htmlPreviewState.spec, null);
+        }
+      });
+      $('html-preview-close').addEventListener('click', () => closeHtmlPreview());
+      $('html-preview-dialog').addEventListener('click', (e) => {
+        if (e.target === $('html-preview-dialog')) closeHtmlPreview();
+      });
+      $('html-preview-dialog').addEventListener('cancel', () => {
+        closeHtmlPreview();
+      });
 
       // A 422 binary_file is the daemon's cue that the path is not text, and
       // GET /rc/workspace/file/bytes is the answer. Offered as a download
@@ -18581,6 +19037,63 @@
           setExportNote('failed (network)');
         } finally {
           if (btn) btn.disabled = false;
+        }
+      }
+
+      // #321: resumable session ZIP bundle download (GET /session/:id/bundle).
+      async function exportSessionBundle() {
+        const id = watchedSessionId;
+        if (!id || !token()) return;
+        const btn = $('more-export-bundle');
+        const note = $('bundle-export-note');
+        if (btn) btn.disabled = true;
+        if (note) {
+          note.textContent = 'Exporting resumable bundle...';
+          note.hidden = false;
+        }
+        try {
+          const res = await fetch(
+            '/session/' + encodeURIComponent(id) + '/bundle',
+            { headers: { Authorization: 'Bearer ' + token() } },
+          );
+          if (!res.ok) {
+            const body = await res.json().catch(() => null);
+            const reason =
+              body && body.code === 'session_not_loaded'
+                ? 'Open this conversation first.'
+                : 'Export failed: ' +
+                  String((body && (body.error || body.code)) || res.status);
+            if (note) {
+              note.textContent = reason;
+              note.hidden = false;
+            }
+            return;
+          }
+          const blob = await res.blob();
+          const disp = res.headers.get('Content-Disposition') || '';
+          const m = /filename="([^"]+)"/i.exec(disp);
+          const filename = (m && m[1]) || id + '.zip';
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+          if (note) {
+            note.textContent =
+              'Downloaded ' + filename + ' (' + formatBytes(blob.size) + ').';
+            note.hidden = false;
+          }
+        } catch (e) {
+          if (note) {
+            note.textContent =
+              'Export failed: ' + (e && e.message ? e.message : 'network error');
+            note.hidden = false;
+          }
+        } finally {
+          if (btn) btn.disabled = !watchedSessionId;
         }
       }
 
@@ -27844,8 +28357,15 @@
         if (artRes && artRes.ok && Array.isArray(artRes.body.artifacts)) {
           for (const a of artRes.body.artifacts) {
             if (!a || (a.source !== 'tool' && a.source !== 'hook')) continue;
-            const spec = artifactToFileSpec(a);
-            if (spec) registerAssistantFile(spec, false);
+            const rawSpec = artifactToFileSpec(a);
+            if (rawSpec) {
+              const spec = pairHtmlArtifactInMap(
+                rawSpec,
+                sessionAsstFiles,
+                transcriptModel,
+              );
+              registerAssistantFile(spec, false);
+            }
           }
         }
         if (!res.ok || !body || !Array.isArray(body.attachments)) {
@@ -28135,6 +28655,20 @@
             const desc = strOr(a.description, '');
             if (desc) d.appendChild(orgEl('p', 'art-desc', desc));
             const acts = orgEl('div', 'art-acts');
+            const isHtmlArt =
+              artIsSnapshot(a) ||
+              (artHasWorkspaceFile(a) &&
+                /\.html?$/i.test(strOr(a.workspacePath, '')));
+            const canPreviewHtml =
+              isHtmlArt && (artIsSnapshot(a) ? canOpen : canDownload);
+            if (canPreviewHtml) {
+              const pv = orgEl('button', 'cv-btn art-preview', 'Preview');
+              pv.type = 'button';
+              pv.dataset.id = a.id;
+              pv.disabled = artSheet.busy;
+              pv.setAttribute('aria-label', 'Preview ' + title);
+              acts.appendChild(pv);
+            }
             if (artIsSnapshot(a) && canOpen) {
               const open = orgEl('button', 'cv-btn art-open', 'Open');
               open.type = 'button';
@@ -28281,8 +28815,13 @@
             change.artifact &&
             (change.artifact.source === 'tool' || change.artifact.source === 'hook')
           ) {
-            const spec = artifactToFileSpec(change.artifact);
-            if (spec) {
+            const rawSpec = artifactToFileSpec(change.artifact);
+            if (rawSpec) {
+              const spec = pairHtmlArtifactInMap(
+                rawSpec,
+                sessionAsstFiles,
+                transcriptModel,
+              );
               registerAssistantFile(spec, true);
               transcriptModel.upsertAssistantFile(spec, sentAt);
               scrollTranscript();
@@ -28561,6 +29100,10 @@
         if (b.classList.contains('art-hd')) {
           artSheet.sel = artSheet.sel === id ? null : id;
           renderArtSheet();
+        } else if (b.classList.contains('art-preview')) {
+          const a = (artSheet.rows || []).find((x) => x && x.id === id);
+          const spec = a ? artifactToFileSpec(a) : null;
+          if (spec) void openHtmlPreview(spec);
         } else if (b.classList.contains('art-open')) {
           void artOpen(id);
         } else if (b.classList.contains('art-dl')) {
@@ -29829,6 +30372,7 @@
         off($('h1-menu-recap'), !id || $('recap-toggle').hidden);
         off($('btw-toggle'), !id);
         off($('h1-menu-rename'), !open);
+        off($('h1-menu-turns'), !id);
         off($('rewind-chat'), !id);
         off($('footer-export'), !id);
         off($('h1-menu-archive'), !row || !!row.liveOnly);
@@ -29907,6 +30451,15 @@
             title: watchedSessionTitle || '',
           },
         );
+      });
+      $('h1-menu-turns').addEventListener('click', () => {
+        openPanel('rewind');
+        $('turns-id').value = '';
+        void $('turns-load').onclick();
+        const sec = $('session-turns');
+        if (sec && typeof sec.scrollIntoView === 'function') {
+          sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
       });
       $('h1-menu-archive').addEventListener('click', () => {
         if (watchedSessionId) {
@@ -32511,8 +33064,13 @@
             ch.artifact &&
             (ch.artifact.source === 'tool' || ch.artifact.source === 'hook')
           ) {
-            const spec = artifactToFileSpec(ch.artifact);
-            if (spec) {
+            const rawSpec = artifactToFileSpec(ch.artifact);
+            if (rawSpec) {
+              const spec = pairHtmlArtifactInMap(
+                rawSpec,
+                slot.asstFiles,
+                slot.model,
+              );
               slot.asstFiles.set(spec.key, spec);
               slot.model.upsertAssistantFile(spec, sentAt);
               markBgSlotAdvanced(slot);
@@ -37742,6 +38300,83 @@
         }
       };
 
+      // #321: resumable session ZIP import (POST /rc/sessions/import, owner-only).
+      $('session-import-btn').addEventListener('click', () => {
+        if (!token()) return setStatus('pair first');
+        $('session-import-file').value = '';
+        $('session-import-file').click();
+      });
+      $('session-import-file').addEventListener('change', async (ev) => {
+        const input = ev.target;
+        const file = input && input.files && input.files[0];
+        if (!file || !token()) return;
+        const btn = $('session-import-btn');
+        const statusEl = $('session-import-status');
+        btn.disabled = true;
+        statusEl.hidden = false;
+        statusEl.textContent = 'Importing ' + file.name + '...';
+        try {
+          const bytes = await file.arrayBuffer();
+          const idem =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : 'imp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+          const headers = {
+            Authorization: 'Bearer ' + token(),
+            'Content-Type': 'application/zip',
+            'Idempotency-Key': idem,
+            'X-Filename': file.name,
+          };
+          if (pastConvosCwd) headers['X-Workspace-Cwd'] = pastConvosCwd;
+          const res = await fetch('/rc/sessions/import', {
+            method: 'POST',
+            headers,
+            body: bytes,
+          });
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            statusEl.textContent =
+              res.status === 401 || res.status === 403
+                ? 'Import requires an owner token.'
+                : 'Import failed: ' +
+                  String((body && (body.error || body.code)) || res.status);
+            return;
+          }
+          if (body && body.status === 'failed') {
+            statusEl.textContent =
+              'Import failed: ' +
+              String(
+                (body.error && (body.error.message || body.error.code)) ||
+                  'unknown error',
+              );
+            return;
+          }
+          const sid =
+            body && typeof body.sessionId === 'string' ? body.sessionId : '';
+          const ws =
+            body && typeof body.workspaceCwd === 'string'
+              ? body.workspaceCwd
+              : '';
+          statusEl.textContent =
+            'Imported' +
+            (sid ? ' session ' + sid : ' bundle') +
+            (ws ? ' into ' + ws : '') +
+            '.';
+          if (typeof $('list-sessions').onclick === 'function') {
+            void $('list-sessions').onclick();
+          }
+          if (typeof loadPastConversations === 'function') {
+            void loadPastConversations(pastConvosCwd);
+          }
+        } catch (e) {
+          statusEl.textContent =
+            'Import failed: ' + (e && e.message ? e.message : 'network error');
+        } finally {
+          btn.disabled = false;
+          input.value = '';
+        }
+      });
+
       // ===================================================================
       // Multi-daemon registry UI (add-multi-workspace-client tasks 4.1-4.8).
       // The manifest (clients.toml) comes from GET /ui/clients-manifest.json
@@ -39185,6 +39820,215 @@
       // Monotonic guard: a slow earlier search must not clobber a newer one's
       // results (last-issued wins, not last-to-resolve).
       let searchSeq = 0;
+      let searchStreamAbort = null;
+      function searchStreamHitRow(ev) {
+        const row = document.createElement('div');
+        row.className = 'search-row';
+        const head = document.createElement('div');
+        const wsCwd = typeof ev.workspaceCwd === 'string' ? ev.workspaceCwd : '';
+        if (wsCwd) {
+          const pill = document.createElement('span');
+          pill.className = 'search-stream-ws';
+          pill.textContent = wsCwd.replace(/\/+$/, '').split('/').pop() || wsCwd;
+          pill.title = wsCwd;
+          head.appendChild(pill);
+        }
+        const sess = ev.session && typeof ev.session === 'object' ? ev.session : {};
+        const sid = typeof sess.sessionId === 'string' ? sess.sessionId : '';
+        const title =
+          (typeof sess.displayName === 'string' && sess.displayName) || sid;
+        const label = document.createElement('span');
+        label.textContent =
+          (ev.type === 'metadata_hits' ? 'title  ' : 'content  ') + title;
+        head.appendChild(label);
+        if (sid) {
+          const open = document.createElement('button');
+          open.type = 'button';
+          open.textContent = 'Open';
+          open.onclick = () => {
+            if (!token()) return setStatus('pair first');
+            noteConversationSwitch();
+            void openConversationById(sid);
+          };
+          head.appendChild(open);
+        }
+        row.appendChild(head);
+        if (typeof ev.snippet === 'string' && ev.snippet) {
+          const snip = document.createElement('div');
+          snip.textContent = ev.snippet;
+          row.appendChild(snip);
+        }
+        return row;
+      }
+      async function runSearchStream(q, seq, out) {
+        if (searchStreamAbort) {
+          try {
+            searchStreamAbort.abort();
+          } catch {
+            /* ignore */
+          }
+        }
+        const controller = new AbortController();
+        searchStreamAbort = controller;
+        out.textContent = '';
+        const statusLine = document.createElement('div');
+        statusLine.textContent = 'Streaming across workspaces...';
+        out.appendChild(statusLine);
+        const listBox = document.createElement('div');
+        out.appendChild(listBox);
+        const notesBox = document.createElement('div');
+        notesBox.className = 'ops-note';
+        out.appendChild(notesBox);
+        let hitCount = 0;
+        const seenKeys = new Set();
+        const wsNotes = [];
+        try {
+          const res = await fetch('/rc/sessions/search/stream', {
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + token(),
+              'Content-Type': 'application/json',
+              Accept: 'text/event-stream',
+            },
+            body: JSON.stringify({ q, maxResults: 50 }),
+            signal: controller.signal,
+          });
+          if (seq !== searchSeq) return;
+          if (!res.ok) {
+            const b = await res.json().catch(() => null);
+            statusLine.textContent =
+              res.status === 401 || res.status === 403
+                ? 'not authorized - needs an owner token'
+                : 'stream search failed: ' +
+                  String((b && (b.error || b.code)) || res.status);
+            return;
+          }
+          if (!res.body) {
+            statusLine.textContent = 'stream search failed: empty response';
+            return;
+          }
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = '';
+          const handleFrame = (rawFrame) => {
+            if (seq !== searchSeq) return;
+            const lines = rawFrame.split(/\r?\n/);
+            let evName = 'message';
+            const dataLines = [];
+            for (const line of lines) {
+              if (line.startsWith('event:')) {
+                evName = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trimStart());
+              }
+            }
+            if (!dataLines.length) return;
+            let payload;
+            try {
+              payload = JSON.parse(dataLines.join('\n'));
+            } catch {
+              return;
+            }
+            const type =
+              (payload && typeof payload.type === 'string' && payload.type) ||
+              evName;
+            if (type === 'start') {
+              const total = Number(payload.totalWorkspaces) || 0;
+              statusLine.textContent =
+                'Searching ' +
+                total +
+                ' workspace' +
+                (total === 1 ? '' : 's') +
+                '...';
+            } else if (type === 'progress') {
+              const done = Number(payload.completedWorkspaces) || 0;
+              const total = Number(payload.totalWorkspaces) || 0;
+              statusLine.textContent =
+                hitCount +
+                ' hit' +
+                (hitCount === 1 ? '' : 's') +
+                ' (' +
+                String(payload.stage || 'search') +
+                ' ' +
+                done +
+                '/' +
+                total +
+                ')...';
+            } else if (type === 'metadata_hits' || type === 'content_hit') {
+              const sid =
+                payload.session && typeof payload.session.sessionId === 'string'
+                  ? payload.session.sessionId
+                  : '';
+              const key =
+                type +
+                '\n' +
+                String(payload.workspaceCwd || '') +
+                '\n' +
+                sid +
+                '\n' +
+                String(payload.snippet || '');
+              if (seenKeys.has(key)) return;
+              seenKeys.add(key);
+              hitCount += 1;
+              listBox.appendChild(searchStreamHitRow({ ...payload, type }));
+              statusLine.textContent =
+                hitCount + ' hit' + (hitCount === 1 ? '' : 's') + ' (streaming...)';
+            } else if (type === 'workspace_done') {
+              if (payload.error && payload.error.message) {
+                wsNotes.push(
+                  String(payload.workspaceCwd || 'workspace') +
+                    ': ' +
+                    String(payload.error.message),
+                );
+                notesBox.textContent = wsNotes.join(' · ');
+              }
+            } else if (type === 'error') {
+              wsNotes.push(String(payload.message || payload.code || 'stream error'));
+              notesBox.textContent = wsNotes.join(' · ');
+            } else if (type === 'done') {
+              statusLine.textContent =
+                hitCount +
+                ' hit' +
+                (hitCount === 1 ? '' : 's') +
+                ' across workspaces';
+            }
+          };
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (seq !== searchSeq) {
+              void reader.cancel().catch(() => {});
+              return;
+            }
+            buf += decoder.decode(value, { stream: true });
+            const parts = buf.split(/\r?\n\r?\n/);
+            buf = parts.pop() || '';
+            for (const part of parts) {
+              if (part.trim()) handleFrame(part);
+            }
+          }
+          if (buf.trim()) handleFrame(buf);
+          if (seq === searchSeq) {
+            statusLine.textContent =
+              hitCount +
+              ' hit' +
+              (hitCount === 1 ? '' : 's') +
+              ' across workspaces';
+            if (hitCount === 0 && listBox.childNodes.length === 0) {
+              const none = document.createElement('div');
+              none.textContent = '(no hits)';
+              listBox.appendChild(none);
+            }
+          }
+        } catch (e) {
+          if (e && e.name === 'AbortError') return;
+          if (seq === searchSeq) {
+            statusLine.textContent = failureOf(e, 'the search stream');
+          }
+        } finally {
+          if (searchStreamAbort === controller) searchStreamAbort = null;
+        }
+      }
       async function runSearch() {
         if (!token()) return setStatus('pair first');
         const q = $('search-q').value.trim();
@@ -39193,8 +40037,19 @@
           out.textContent = '(enter a query)';
           return;
         }
-        const kind = $('search-kind').value;
         const seq = ++searchSeq;
+        if ($('search-mode-stream') && $('search-mode-stream').checked) {
+          return runSearchStream(q, seq, out);
+        }
+        if (searchStreamAbort) {
+          try {
+            searchStreamAbort.abort();
+          } catch {
+            /* ignore */
+          }
+          searchStreamAbort = null;
+        }
+        const kind = $('search-kind').value;
         out.textContent = 'searching…';
         try {
           const params = new URLSearchParams({ q, kind, limit: '50' });
@@ -41553,53 +42408,55 @@
         renderRows(out, rows);
       };
 
-      // #126. The turn index's first consumer. Drawn in the daemon's own words
-      // rather than summarised: an entry's kind is an open union
-      // (prompt/realtime/scheduled plus whatever the daemon adds later), so a
-      // kind this file has never heard of still gets a row carrying the
-      // daemon's word instead of being dropped or relabelled as something
-      // known. Same rule for the label, which is the daemon's string and not a
-      // prompt the viewer necessarily has.
-      $('turns-load').onclick = async () => {
-        if (!token()) return setStatus('pair first');
+      // #126 & #321: Turn outline with bookmark toggle and filter.
+      const turnsViewState = {
+        sessionId: '',
+        turns: [],
+        total: 0,
+        bookmarkedIds: new Set(),
+        busyTurnId: '',
+      };
+      function setTurnsNote(msg) {
+        const note = $('turns-note');
+        if (!note) return;
+        note.textContent = msg || '';
+        note.hidden = !msg;
+      }
+      function renderTurnsList() {
         const out = $('turns-body');
-        const id = verbSessionId('turns-id');
-        if (!id) {
-          out.textContent = 'watch a session, or enter an id';
-          return;
-        }
-        out.textContent = 'loading\u2026';
-        const r = await rcCall(
-          '/session/' + encodeURIComponent(id) + '/turn-index',
+        const id = turnsViewState.sessionId;
+        const allTurns = turnsViewState.turns;
+        const total = turnsViewState.total;
+        const bookmarkedOnly = !!(
+          $('turns-bookmarked-only') && $('turns-bookmarked-only').checked
         );
-        if (!r.ok) {
-          // The gateway distinguishes these and the page passes every one on:
-          // session_not_loaded means the pool holds no binding for it, which is
-          // an instruction to open the conversation rather than a claim that it
-          // is missing (src/routes/sessionTurnIndex.ts).
-          out.textContent = 'turns failed: ' + rcDetail(r);
-          return;
-        }
-        const page = r.body || {};
-        const turns = Array.isArray(page.turns) ? page.turns : [];
-        const total = Number(page.totalTurns) || 0;
+        const visible = bookmarkedOnly
+          ? allTurns.filter((t) => {
+              const tid = t && typeof t.turnId === 'string' ? t.turnId : '';
+              return (
+                (tid && turnsViewState.bookmarkedIds.has(tid)) ||
+                (t && t.bookmarked === true)
+              );
+            })
+          : allTurns;
         const rows = [];
-        // The index is a slice of a count, and naming only one of them implies
-        // the other. A short page says how much of the conversation it is.
         const turnWord = (n) => (n === 1 ? 'turn' : 'turns');
+        const bmCount = turnsViewState.bookmarkedIds.size;
         rows.push(
-          turns.length === total
+          (allTurns.length === total
             ? total + ' ' + turnWord(total)
-            : turns.length + ' of ' + total + ' ' + turnWord(total),
+            : allTurns.length + ' of ' + total + ' ' + turnWord(total)) +
+            (bmCount > 0 ? ' (' + bmCount + ' bookmarked)' : ''),
         );
-        if (!turns.length && total) {
+        if (bookmarkedOnly && visible.length === 0) {
+          rows.push('(no bookmarked turns)');
+        } else if (!allTurns.length && total) {
           rows.push('the daemon listed none for this start');
         }
         renderRows(out, rows);
-        // #129: a turn of the conversation being watched is a button that goes
-        // to it; one listed for some other session id is text, because its rows
-        // are not on this page. The text is the same either way.
-        for (const t of turns) {
+        const canWrite =
+          !(caps && caps.remoteControl && caps.remoteControl.writeScope === false);
+        for (const t of visible) {
           const n = Number(t && t.ordinal);
           const line =
             (Number.isFinite(n) ? n + 1 : '?') +
@@ -41613,6 +42470,28 @@
               : '');
           const turnId = t && typeof t.turnId === 'string' ? t.turnId : '';
           const jumpable = !!turnId && id === watchedSessionId;
+          const isBookmarked =
+            (!!turnId && turnsViewState.bookmarkedIds.has(turnId)) ||
+            (t && t.bookmarked === true);
+          const wrap = document.createElement('div');
+          wrap.className = 'turn-row';
+          if (turnId) {
+            const bm = document.createElement('button');
+            bm.type = 'button';
+            bm.className = 'turn-bm';
+            bm.textContent = isBookmarked ? '\u2605' : '\u2606';
+            bm.setAttribute('aria-pressed', String(isBookmarked));
+            bm.setAttribute(
+              'aria-label',
+              isBookmarked ? 'Remove bookmark' : 'Bookmark turn',
+            );
+            bm.title = isBookmarked ? 'Remove bookmark' : 'Bookmark turn';
+            bm.disabled = !canWrite || turnsViewState.busyTurnId === turnId;
+            bm.addEventListener('click', () => {
+              void toggleTurnBookmark(id, turnId, !isBookmarked);
+            });
+            wrap.appendChild(bm);
+          }
           const row = document.createElement(jumpable ? 'button' : 'div');
           row.textContent = line;
           if (jumpable) {
@@ -41627,9 +42506,93 @@
                 sessionId: id,
               });
             });
+          } else {
+            row.className = 'turn-text';
           }
-          out.appendChild(row);
+          wrap.appendChild(row);
+          out.appendChild(wrap);
         }
+      }
+      async function toggleTurnBookmark(sessionId, turnId, shouldBookmark) {
+        if (!sessionId || !turnId || !token()) return;
+        turnsViewState.busyTurnId = turnId;
+        setTurnsNote('');
+        renderTurnsList();
+        try {
+          const r = await rcCall(
+            '/session/' +
+              encodeURIComponent(sessionId) +
+              '/bookmarks/' +
+              encodeURIComponent(turnId),
+            { method: shouldBookmark ? 'PUT' : 'DELETE' },
+          );
+          if (!r.ok) {
+            setTurnsNote('bookmark failed: ' + rcDetail(r));
+            return;
+          }
+          if (r.body && Array.isArray(r.body.bookmarks)) {
+            turnsViewState.bookmarkedIds = new Set(
+              r.body.bookmarks
+                .map((b) => (b && typeof b.turnId === 'string' ? b.turnId : ''))
+                .filter(Boolean),
+            );
+          } else if (shouldBookmark) {
+            turnsViewState.bookmarkedIds.add(turnId);
+          } else {
+            turnsViewState.bookmarkedIds.delete(turnId);
+          }
+          for (const t of turnsViewState.turns) {
+            if (t && t.turnId === turnId) t.bookmarked = shouldBookmark;
+          }
+        } finally {
+          turnsViewState.busyTurnId = '';
+          renderTurnsList();
+        }
+      }
+      $('turns-bookmarked-only').addEventListener('change', () => {
+        if (turnsViewState.sessionId) renderTurnsList();
+      });
+      $('turns-load').onclick = async () => {
+        if (!token()) return setStatus('pair first');
+        const out = $('turns-body');
+        const id = verbSessionId('turns-id');
+        if (!id) {
+          out.textContent = 'watch a session, or enter an id';
+          return;
+        }
+        setTurnsNote('');
+        out.textContent = 'loading\u2026';
+        const r = await rcCall(
+          '/session/' +
+            encodeURIComponent(id) +
+            '/turn-index?includeBookmarks=1',
+        );
+        if (!r.ok) {
+          out.textContent = 'turns failed: ' + rcDetail(r);
+          return;
+        }
+        const page = r.body || {};
+        const turns = Array.isArray(page.turns) ? page.turns : [];
+        const total = Number(page.totalTurns) || 0;
+        const bmSet = new Set();
+        if (Array.isArray(page.bookmarks)) {
+          for (const b of page.bookmarks) {
+            if (b && typeof b.turnId === 'string' && b.turnId) {
+              bmSet.add(b.turnId);
+            }
+          }
+        }
+        for (const t of turns) {
+          if (t && t.bookmarked === true && typeof t.turnId === 'string') {
+            bmSet.add(t.turnId);
+          }
+        }
+        turnsViewState.sessionId = id;
+        turnsViewState.turns = turns;
+        turnsViewState.total = total;
+        turnsViewState.bookmarkedIds = bmSet;
+        turnsViewState.busyTurnId = '';
+        renderTurnsList();
       };
 
       // #124. The session resources read. Every state is drawn in the daemon's

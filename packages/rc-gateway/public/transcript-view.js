@@ -799,6 +799,15 @@
       }
       return !!(spec.uri && /^https?:\/\//i.test(spec.uri));
     }
+    function isHtmlSpec(spec) {
+      if (!spec) return false;
+      return (
+        spec.kind === 'html' ||
+        spec.mimeType === 'text/html' ||
+        !!spec.snapshotId ||
+        /\.html?$/i.test(spec.workspacePath || spec.name || '')
+      );
+    }
     function buildFileCard(spec, ownerItem) {
       var card = el('div', 'asst-file-card');
       var preview = isRasterSpec(spec) ? buildFileThumb(spec) : null;
@@ -847,6 +856,20 @@
         });
         row.appendChild(btn);
       }
+      var previewBtn = el(
+        'button',
+        'tool-dl asst-file-html-preview',
+        'Preview',
+      );
+      previewBtn.type = 'button';
+      previewBtn.hidden = true;
+      previewBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        if (typeof opts.onPreviewHtml === 'function') {
+          opts.onPreviewHtml(entry.spec, ownerItem);
+        }
+      });
+      row.appendChild(previewBtn);
       card.appendChild(row);
       var note = el('div', 'tool-dl-note');
       note.hidden = true;
@@ -858,6 +881,7 @@
         badge: badge,
         nameEl: nameEl,
         metaEl: metaEl,
+        previewBtn: previewBtn,
         btn: btn,
         extLink: extLink,
         note: note,
@@ -886,6 +910,12 @@
       var metaStr = metaBits.join(' \u00b7 ');
       setText(entry.metaEl, metaStr);
       entry.metaEl.hidden = !metaStr;
+      if (entry.previewBtn) {
+        var showPreview =
+          isHtmlSpec(spec) && typeof opts.onPreviewHtml === 'function';
+        entry.previewBtn.hidden = !showPreview;
+        entry.previewBtn.setAttribute('aria-label', 'Preview ' + leaf);
+      }
       if (entry.btn) {
         var showBtn = canDownloadFileSpec(spec);
         entry.btn.hidden = !showBtn;

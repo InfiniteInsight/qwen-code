@@ -265,7 +265,13 @@ export type AuditAction =
   | 'policy_workspace_held'
   | 'routing_workspace_held'
   | 'workspace_config_approved'
-  | 'session_daemon_restarted';
+  | 'session_daemon_restarted'
+  // #321: streaming search, turn bookmarks, and resumable session ZIP portability.
+  | 'search_stream_performed'
+  | 'turn_bookmarked'
+  | 'turn_bookmark_removed'
+  | 'session_bundle_exported'
+  | 'session_bundle_imported';
 
 const AUDIT_ACTIONS_LIST = [
   'pairing_redeemed',
@@ -448,6 +454,11 @@ const AUDIT_ACTIONS_LIST = [
   'routing_workspace_held',
   'workspace_config_approved',
   'session_daemon_restarted',
+  'search_stream_performed',
+  'turn_bookmarked',
+  'turn_bookmark_removed',
+  'session_bundle_exported',
+  'session_bundle_imported',
 ] as const satisfies readonly AuditAction[];
 
 type MissingAuditActions = Exclude<
