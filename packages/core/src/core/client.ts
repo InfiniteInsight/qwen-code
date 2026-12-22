@@ -223,6 +223,7 @@ import {
   getDirectoryContextString,
   getInitialChatHistory,
   getStartupContextLength,
+  isWrappedSystemReminderPart,
   wrapSystemReminder,
   type AgentAvailabilityEntry,
 } from './environmentContext.js';
@@ -2209,14 +2210,19 @@ export class LlmClient {
     const includeTree =
       treeSnapshot !== undefined &&
       treeSnapshot.revision !== this.lastDeliveredMemoryTreeRevision;
+    const prompt = [
+      includeTree ? treeSnapshot?.routerPrompt : '',
+      result.focusedPrompt || result.prompt,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const deliveredPrompt =
+      prompt.length > 0 && !isWrappedSystemReminderPart({ text: prompt })
+        ? wrapSystemReminder(prompt)
+        : prompt;
     return {
       ...result,
-      prompt: [
-        includeTree ? treeSnapshot?.routerPrompt : '',
-        result.focusedPrompt || result.prompt,
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
+      prompt: deliveredPrompt,
       ...(includeTree && treeSnapshot
         ? { deliveredTreeRevision: treeSnapshot.revision }
         : {}),
