@@ -19,6 +19,7 @@
  */
 import { useContext, useEffect, useRef } from 'react';
 import { StreamingState } from '../../types.js';
+import type { QueuedMessage } from '../useMessageQueue.js';
 import { isSlashCommand } from '../../utils/commandUtils.js';
 import { hasBlockingBackgroundWork } from '../../utils/backgroundWorkUtils.js';
 import { useDaemonStream, type DaemonPromptBlock } from './useDaemonStream.js';
@@ -248,12 +249,13 @@ export const useDaemonStreamAdapter: DaemonAwareStreamHook = (
       return;
     }
     void (async () => {
-      const unaccepted: string[] = [];
+      const unaccepted: QueuedMessage[] = [];
       let anyAccepted = false;
       for (let i = 0; i < drained.length; i++) {
         const msg = drained[i]!;
+        const msgText = typeof msg === 'string' ? msg : msg.text;
         try {
-          const res = await driver.enqueueMidTurnMessage!(msg);
+          const res = await driver.enqueueMidTurnMessage!(msgText);
           const accepted =
             res && typeof res === 'object' && 'accepted' in res
               ? (res as { accepted?: unknown }).accepted !== false
@@ -347,7 +349,13 @@ export const useDaemonStreamAdapter: DaemonAwareStreamHook = (
             const hasImages = promptBlocks.some((b) => b.type !== 'text');
             if (getCurrentStreamingState() !== StreamingState.Idle) {
               if (midTurnRestoreRef?.current) {
-                midTurnRestoreRef.current([promptText]);
+                midTurnRestoreRef.current([
+                  {
+                    key: `daemon-slash-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                    text: promptText,
+                    deferUntilIdle: false,
+                  },
+                ]);
               } else {
                 metadata?.onAdmissionFailed?.();
                 metadata?.onDeliveryFailed?.();
@@ -395,6 +403,7 @@ export const useDaemonStreamAdapter: DaemonAwareStreamHook = (
     loopDetectionConfirmationRequest: ds.loopDetectionConfirmationRequest,
     streamingResponseLengthRef: ds.streamingResponseLengthRef,
     isReceivingContent: ds.isReceivingContent,
+    shouldHoldShellWait: () => false,
     workflowKeywordActive: false,
     turnCancelledRef,
     daemonModelId: ds.daemonModelId,

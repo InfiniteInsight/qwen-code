@@ -5,7 +5,10 @@
  */
 
 import type { RequestHandler, Response } from 'express';
-import type { SessionSourceInput, SessionSourcesResult } from '@qwen-code/sdk';
+import type {
+  SessionSourceInput,
+  SessionSourcesResult,
+} from '@qwen-code/sdk/daemon';
 import { UnknownSessionError, type SessionDaemon } from '../daemonPool.js';
 import type { AuditRecorder } from '../auditLog.js';
 import { asDaemonHttpError, daemonErrorBody } from '../daemonHttpError.js';

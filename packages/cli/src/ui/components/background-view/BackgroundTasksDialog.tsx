@@ -388,7 +388,7 @@ function rowLabel(entry: DialogEntry, userBlocking: boolean): string {
       // explicitly opened the dialog to see.
       return `${SHELL_ROW_PREFIX} ${entry.command}`;
     case 'monitor':
-      return `[monitor] ${entry.description}`;
+      return `[${entry.source ? 'mcp events' : 'monitor'}] ${entry.description}`;
     case 'workflow': {
       const label = entry.meta?.name ?? entry.runId;
       const phase = entry.currentPhase ? ` · ${entry.currentPhase}` : '';
@@ -1317,7 +1317,7 @@ const MonitorDetailBody: React.FC<{
   maxHeight: number;
   maxWidth: number;
 }> = ({ entry, maxHeight, maxWidth }) => {
-  const title = `${t('Monitor')} › ${entry.description}`;
+  const title = `${entry.source ? 'MCP events' : t('Monitor')} › ${entry.description}`;
 
   const presentation = statusPresentation(entry.status);
   const dimSubtitleParts: string[] = [elapsedFor(entry)];

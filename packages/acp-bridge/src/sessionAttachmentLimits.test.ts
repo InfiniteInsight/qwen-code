@@ -12,7 +12,7 @@ import {
   getSessionAttachmentMaxItemBytes,
   resolveSessionAttachmentMaxItemBytes,
 } from './sessionAttachmentLimits.js';
-import { SessionAttachmentStore } from './sessionAttachments.js';
+import { SessionAttachmentStore } from './session/sessionAttachments.js';
 
 const MIB = 1024 * 1024;
 

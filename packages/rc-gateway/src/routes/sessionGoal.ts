@@ -5,7 +5,10 @@
  */
 
 import type { RequestHandler, Response } from 'express';
-import type { GoalControlRequest, GoalStateResponse } from '@qwen-code/sdk';
+import type {
+  GoalControlRequest,
+  GoalStateResponse,
+} from '@qwen-code/sdk/daemon';
 import {
   UnknownSessionError,
   WorkspacePoolFullError,

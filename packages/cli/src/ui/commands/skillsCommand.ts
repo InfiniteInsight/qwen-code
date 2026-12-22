@@ -12,11 +12,9 @@ import {
 } from './types.js';
 import { MessageType } from '../types.js';
 import { t } from '../../i18n/index.js';
-import {
-  normalizeSkillPriority,
-  scaffoldSkill,
-  removeSkill,
-} from '@qwen-code/qwen-code-core';
+import { normalizeSkillPriority } from '@qwen-code/qwen-code-core/skills/skill-load.js';
+import { scaffoldSkill } from '@qwen-code/qwen-code-core/skills/skill-scaffold.js';
+import { removeSkill } from '@qwen-code/qwen-code-core/skills/skill-remove.js';
 import { skillOriginLabel } from '../utils/skill-level-label.js';
 
 export const skillsCommand: SlashCommand = {

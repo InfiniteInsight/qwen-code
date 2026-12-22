@@ -1670,7 +1670,12 @@ describe('useDaemonStream', () => {
       await slashSubmit;
     });
 
-    expect(midTurnRestore).toHaveBeenCalledWith(['expanded slash prompt']);
+    expect(midTurnRestore).toHaveBeenCalledWith([
+      expect.objectContaining({
+        text: 'expanded slash prompt',
+        deferUntilIdle: false,
+      }),
+    ]);
     expect(driver.stats().prompts).toEqual([]);
   });
 
