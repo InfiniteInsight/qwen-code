@@ -266,6 +266,20 @@ export type AuditAction =
   | 'routing_workspace_held'
   | 'workspace_config_approved'
   | 'session_daemon_restarted'
+  // #319: daemon storage cleanup run (dry-run or live).
+  | 'daemon_cleanup'
+  // #320: scheduled tasks and PR triage / inline merge actions.
+  | 'scheduled_task_created'
+  | 'scheduled_task_updated'
+  | 'scheduled_task_deleted'
+  | 'scheduled_task_triggered'
+  | 'pr_merged'
+  | 'pr_auto_merge_enabled'
+  | 'pr_auto_merge_disabled'
+  | 'pr_branch_updated'
+  | 'pr_checks_rerun'
+  | 'pr_fleet_paused'
+  | 'pr_fleet_resumed'
   // #321: streaming search, turn bookmarks, and resumable session ZIP portability.
   | 'search_stream_performed'
   | 'turn_bookmarked'
@@ -454,6 +468,18 @@ const AUDIT_ACTIONS_LIST = [
   'routing_workspace_held',
   'workspace_config_approved',
   'session_daemon_restarted',
+  'daemon_cleanup',
+  'scheduled_task_created',
+  'scheduled_task_updated',
+  'scheduled_task_deleted',
+  'scheduled_task_triggered',
+  'pr_merged',
+  'pr_auto_merge_enabled',
+  'pr_auto_merge_disabled',
+  'pr_branch_updated',
+  'pr_checks_rerun',
+  'pr_fleet_paused',
+  'pr_fleet_resumed',
   'search_stream_performed',
   'turn_bookmarked',
   'turn_bookmark_removed',

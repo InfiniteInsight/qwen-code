@@ -288,6 +288,9 @@ export function createCapabilityRoute(deps: {
         ? {
             hostName: deps.hostName ?? hostname(),
             homeDir: deps.homeDir ?? homedir(),
+            // #320: scheduled tasks and PR triage / inline merge routes.
+            scheduledTasks: true,
+            prTriage: true,
             // #321: streaming search, turn bookmarks, and resumable ZIP portability.
             searchStream: true,
             turnBookmarks: true,
@@ -401,6 +404,13 @@ export function createCapabilityRoute(deps: {
       githubClone: deps.githubClone === true,
       // #242: the OWNER /rc/workspace-config-approvals routes are mounted.
       workspaceConfigApprovals: deps.workspaceConfigApprovals === true,
+      // #319: OWNER daemon model-health and storage-cleanup routes are mounted.
+      ...(audience === 'full'
+        ? {
+            daemonModelHealth: true,
+            daemonStorageCleanup: true,
+          }
+        : {}),
     };
     if (deps.costTracking) {
       remoteControl.costTracking = {

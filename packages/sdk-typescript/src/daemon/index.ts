@@ -30,6 +30,15 @@ export type {
   DaemonInboxUndoResult,
 } from './inbox-agent.js';
 export type {
+  DaemonStorageInventory,
+  DaemonStorageInventoryBackupFile,
+  DaemonStorageInventoryOptions,
+  DaemonStorageInventoryReclaimableSummary,
+  DaemonStorageInventoryTopLevelDir,
+  DaemonStorageInventoryTranscript,
+  DaemonStorageInventoryWorktree,
+} from './storage-inventory-types.js';
+export type {
   DaemonCleanupCategory,
   DaemonCleanupCategoryReport,
   DaemonCleanupLastRunSummary,
@@ -912,8 +921,27 @@ export type {
   AutofixFleetAuditEntry,
   AutofixFleetAuditTriggerResponse,
   AutofixFleetCollisionGroupSummary,
+  AutofixFleetQueuedEntry,
+  AutofixFleetRunningEntry,
+  DaemonAutofixPrFleetAuditRequest,
+  DaemonAutofixPrFleetPauseResponse,
+  DaemonAutofixPrFleetResumeResponse,
+  DaemonAutofixPrFleetSnapshot,
   PrWatchAuditPhase,
 } from './autofix-fleet-types.js';
+export type {
+  DaemonCreateScheduledTaskRequest,
+  DaemonScheduledTask,
+  DaemonScheduledTaskDeleteResponse,
+  DaemonScheduledTaskDelivery,
+  DaemonScheduledTaskGateStatus,
+  DaemonScheduledTaskLifecycle,
+  DaemonScheduledTaskListResponse,
+  DaemonScheduledTaskRequestOptions,
+  DaemonScheduledTaskRun,
+  DaemonScheduledTaskRunResponse,
+  DaemonUpdateScheduledTaskRequest,
+} from './scheduled-tasks-types.js';
 export type {
   DaemonSessionSearchStreamRequest,
   DaemonSessionSearchStreamEvent,

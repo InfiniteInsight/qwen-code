@@ -755,3 +755,76 @@ describe('issue #321 capability flags (searchStream, turnBookmarks, sessionBundl
     }
   });
 });
+
+describe('daemonModelHealth and daemonStorageCleanup (#319)', () => {
+  it('exposes both flags for full audience and omits them for reader and guest', async () => {
+    const owner = await mount({}, true, { id: 'o', scopes: ['owner'] });
+    const reader = await mount({}, true, { id: 'r', scopes: ['session:read'] });
+    const guest = await mount({}, true, {
+      id: 'g',
+      scopes: ['owner'],
+      sessionLockId: 'sess-1',
+    });
+    try {
+      const ownerRc = (
+        await (await fetch(`${owner.base}/rc/capabilities`)).json()
+      ).remoteControl;
+      expect(ownerRc.daemonModelHealth).toBe(true);
+      expect(ownerRc.daemonStorageCleanup).toBe(true);
+
+      const readerRc = (
+        await (await fetch(`${reader.base}/rc/capabilities`)).json()
+      ).remoteControl;
+      expect('daemonModelHealth' in readerRc).toBe(false);
+      expect('daemonStorageCleanup' in readerRc).toBe(false);
+
+      const guestRc = (
+        await (await fetch(`${guest.base}/rc/capabilities`)).json()
+      ).remoteControl;
+      expect('daemonModelHealth' in guestRc).toBe(false);
+      expect('daemonStorageCleanup' in guestRc).toBe(false);
+    } finally {
+      await owner.close();
+      await reader.close();
+      await guest.close();
+    }
+  });
+});
+
+describe('scheduledTasks and prTriage (#320)', () => {
+  it('advertises scheduledTasks and prTriage for full audience only', async () => {
+    const owner = await mount({}, true, { id: 'o', scopes: ['owner'] });
+    const reader = await mount({}, true, {
+      id: 'r',
+      scopes: ['session:read'],
+    });
+    const guest = await mount({}, true, {
+      id: 'g',
+      scopes: ['session:read'],
+      sessionLockId: 'sess-1',
+    });
+    try {
+      const ownerBody = await (
+        await fetch(`${owner.base}/rc/capabilities`)
+      ).json();
+      expect(ownerBody.remoteControl.scheduledTasks).toBe(true);
+      expect(ownerBody.remoteControl.prTriage).toBe(true);
+
+      const readerBody = await (
+        await fetch(`${reader.base}/rc/capabilities`)
+      ).json();
+      expect(readerBody.remoteControl.scheduledTasks).toBeUndefined();
+      expect(readerBody.remoteControl.prTriage).toBeUndefined();
+
+      const guestBody = await (
+        await fetch(`${guest.base}/rc/capabilities`)
+      ).json();
+      expect(guestBody.remoteControl.scheduledTasks).toBeUndefined();
+      expect(guestBody.remoteControl.prTriage).toBeUndefined();
+    } finally {
+      await owner.close();
+      await reader.close();
+      await guest.close();
+    }
+  });
+});
