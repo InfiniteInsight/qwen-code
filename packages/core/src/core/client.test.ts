@@ -17403,6 +17403,49 @@ Other open files:
       );
     });
   });
+
+  describe('StreamChantingDetector mid-stream guard (#604)', () => {
+    it('halts a thought-chanting stream with THOUGHT_CHANTING and closes the upstream generator early', async () => {
+      let yieldedCount = 0;
+      let generatorClosed = false;
+      mockTurnRunFn.mockImplementation(async function* () {
+        try {
+          for (let i = 0; i < 100; i++) {
+            yieldedCount++;
+            yield {
+              type: LlmEventType.Thought,
+              value: {
+                subject: '',
+                description:
+                  'Wait, let me double check the exact path before proceeding. ',
+              },
+            };
+          }
+        } finally {
+          generatorClosed = true;
+        }
+      });
+
+      const events: ServerLlmStreamEvent[] = [];
+      for await (const event of client.sendMessageStream(
+        [{ text: 'investigate' }],
+        new AbortController().signal,
+        'prompt-thought-chanting',
+      )) {
+        events.push(event);
+      }
+
+      const loopEvent = events.find(
+        (event) => event.type === LlmEventType.LoopDetected,
+      );
+      expect(loopEvent).toEqual({
+        type: LlmEventType.LoopDetected,
+        value: { loopType: LoopType.THOUGHT_CHANTING },
+      });
+      expect(generatorClosed).toBe(true);
+      expect(yieldedCount).toBeLessThan(25);
+    });
+  });
 });
 
 function makeMockConfigForShutdown(
