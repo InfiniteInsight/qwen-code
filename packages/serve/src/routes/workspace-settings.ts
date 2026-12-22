@@ -234,6 +234,10 @@ const LIVE_RELOAD_AUX_MODEL_KEYS = new Set([
   'videoModel',
   'fastModel',
   'compactionModel',
+  'agents.builtin.exploreModel',
+  'agents.modelGrades',
+  'agents.allowedGrades',
+  'agents.preferResidentModel',
 ]);
 
 const REASONING_EFFORT_NONE_OPTION: SettingEnumOption = {

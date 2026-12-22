@@ -2894,6 +2894,7 @@ describe('loadCliConfig', () => {
         agents: {
           modelGrades: { small: 'fast', high: 'qwen-max' },
           allowedGrades: ['small'],
+          preferResidentModel: true,
         },
       },
       argv,
@@ -2904,6 +2905,7 @@ describe('loadCliConfig', () => {
       high: 'qwen-max',
     });
     expect(config.getAgentsSettings().allowedGrades).toEqual(['small']);
+    expect(config.getAgentsSettings().preferResidentModel).toBe(true);
   });
 
   it('should ignore blank settings fallback models', async () => {

@@ -3348,6 +3348,36 @@ class AgentToolInvocation extends BaseToolInvocation<AgentParams, ToolResult> {
                   : {}),
               }
             : undefined;
+          if (
+            resolvedSubagentModel?.modelId &&
+            this.config.getAgentsSettings().preferResidentModel === true &&
+            typeof this.subagentManager.resolveResidentModelFallback ===
+              'function'
+          ) {
+            const residentFallback =
+              await this.subagentManager.resolveResidentModelFallback(
+                subagentConfig.name,
+                this.config,
+                resolvedSubagentModel.modelId,
+                { authType: authType as string },
+                { silent: true },
+              );
+            if (residentFallback.fellBack) {
+              subagentModelId =
+                residentFallback.modelId ??
+                parentRequest?.model ??
+                this.config.getModel();
+              if (residentFallback.modelId === undefined) {
+                const parentAuthType = parentContentGeneratorConfig.authType;
+                subagentRuntimeAuthOverrides = parentAuthType
+                  ? {
+                      authType: parentAuthType,
+                      baseUrl: parentContentGeneratorConfig.baseUrl,
+                    }
+                  : undefined;
+              }
+            }
+          }
         }
         const registry = this.config.getBackgroundTaskRegistry();
         backgroundSlotReservation = registry.tryReserveBackgroundSlot(
@@ -3399,9 +3429,33 @@ class AgentToolInvocation extends BaseToolInvocation<AgentParams, ToolResult> {
         // on a slot its own parent holds. Interactive forks are excluded:
         // their detached body returns a placeholder with no release site on
         // this path, so capping them would leak the slot.
+        const resolvedFgSubagentModel = this.resolveSubagentModel(
+          subagentConfig.model,
+        );
         subagentModelId =
-          this.resolveSubagentModel(subagentConfig.model)?.modelId ??
-          this.config.getModel();
+          resolvedFgSubagentModel?.modelId ?? this.config.getModel();
+        if (
+          resolvedFgSubagentModel?.modelId &&
+          this.config.getAgentsSettings().preferResidentModel === true &&
+          typeof this.subagentManager.resolveResidentModelFallback ===
+            'function'
+        ) {
+          const fgAuthType =
+            resolvedFgSubagentModel.authType ??
+            this.config.getContentGeneratorConfig().authType;
+          const residentFallback =
+            await this.subagentManager.resolveResidentModelFallback(
+              subagentConfig.name,
+              this.config,
+              resolvedFgSubagentModel.modelId,
+              { authType: fgAuthType as string },
+              { silent: true },
+            );
+          if (residentFallback.fellBack) {
+            subagentModelId =
+              residentFallback.modelId ?? this.config.getModel();
+          }
+        }
         const fgRegistry = this.config.getBackgroundTaskRegistry();
         const perModelCap = fgRegistry.resolvePerModelCap(subagentModelId);
         if (perModelCap !== undefined) {

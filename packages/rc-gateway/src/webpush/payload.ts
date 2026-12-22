@@ -100,6 +100,10 @@ const LOOP_TYPE_LABELS: Record<string, string> = {
   tool_call_loop: 'repeated tool calls',
   invalid_tool_params_stagnation: 'repeated invalid tool calls',
   content_chant: 'repetitive output',
+  chanting_identical_sentences: 'repetitive output',
+  thought_chanting: 'repetitive reasoning',
+  stalled_tool_calls: 'stalled tool calls',
+  empty_task_list_loop: 'empty task list loop',
   llm_detected_loop: 'cognitive loop',
 };
 

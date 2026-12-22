@@ -5200,6 +5200,170 @@
           align-self: center;
         }
       }
+      /* #320: Scheduled tasks and Pull request triage panels */
+      .sched-item,
+      .pr-card {
+        border: 1px solid var(--g1-line);
+        border-radius: 10px;
+        padding: 10px 12px;
+        margin-bottom: 10px;
+        background: var(--g1-card, var(--g1-page));
+      }
+      .sched-head,
+      .pr-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .sched-title,
+      .pr-title {
+        font-weight: 600;
+        font-size: 14px;
+        color: var(--g1-ink-hi);
+        word-break: break-word;
+      }
+      .sched-meta,
+      .pr-meta {
+        margin-top: 4px;
+        font-size: 12px;
+        color: var(--g1-ink-mid);
+        line-height: 1.4;
+        word-break: break-word;
+      }
+      .sched-actions,
+      .pr-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .sched-actions button,
+      .pr-actions button,
+      .pr-merge-row select,
+      .pr-merge-row button {
+        min-height: 36px;
+        border-radius: 8px;
+        font-size: 13px;
+      }
+      .sched-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: var(--g1-ink-hi);
+        cursor: pointer;
+      }
+      .sched-form label {
+        display: block;
+        margin-top: 8px;
+        font-size: 13px;
+        color: var(--g1-ink-mid);
+      }
+      .sched-form input[type='text'],
+      .sched-form textarea {
+        width: 100%;
+        box-sizing: border-box;
+        margin-top: 4px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--g1-line);
+        background: var(--g1-page);
+        color: var(--g1-ink-hi);
+        font-size: 14px;
+        font-family: inherit;
+      }
+      .sched-presets {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .sched-presets button {
+        min-height: 32px;
+        padding: 4px 10px;
+        font-size: 12px;
+        border-radius: 999px;
+      }
+      .pr-card-btn {
+        width: 100%;
+        text-align: left;
+        background: transparent;
+        border: 0;
+        padding: 0;
+        color: inherit;
+        cursor: pointer;
+      }
+      .pr-badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .pr-badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        border: 1px solid var(--g1-line);
+        color: var(--g1-ink-mid);
+      }
+      .pr-badge.ok {
+        color: #15803d;
+        border-color: #15803d;
+      }
+      .pr-badge.bad {
+        color: var(--g1-warn, #b91c1c);
+        border-color: var(--g1-warn, #b91c1c);
+      }
+      .pr-badge.warn {
+        color: #b45309;
+        border-color: #b45309;
+      }
+      .pr-detail {
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid var(--g1-line);
+      }
+      .pr-merge-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .pr-confirm-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--g1-warn, #b91c1c);
+        font-size: 13px;
+      }
+      .pr-fleet-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .pr-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .pr-toolbar select,
+      .pr-toolbar button {
+        min-height: 38px;
+        border-radius: 8px;
+      }
     </style>
   </head>
   <body id="rc-app">
@@ -5458,6 +5622,14 @@
             </button>
             <button type="button" class="row" data-panel="memory">
               <span class="lbl">Memory and skills</span><span class="val"></span>
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
+            <button type="button" class="row" id="more-scheduled" data-panel="scheduled" hidden>
+              <span class="lbl">Scheduled tasks</span><span class="val" id="more-scheduled-val"></span>
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
+            <button type="button" class="row" id="more-prs" data-panel="prs" hidden>
+              <span class="lbl">Pull requests</span><span class="val" id="more-prs-val"></span>
               <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
             </button>
             <!-- #123. Reload workspace: asks first, calls the daemon's settings
@@ -6251,6 +6423,64 @@
               <div id="github-connect"></div>
               <div id="github-flow" hidden></div>
             </div>
+          </div>
+          <div class="panel" id="panel-scheduled" data-panel="scheduled" hidden>
+            <p class="lede">Durable cron tasks for the active workspace. Toggle schedules, run them manually, or add a new task.</p>
+            <div class="panel-go">
+              <button type="button" id="sched-refresh">Refresh</button>
+            </div>
+            <div id="sched-note" role="status" aria-live="polite" hidden></div>
+            <section class="ops-card">
+              <h2>Scheduled tasks</h2>
+              <div id="sched-list"></div>
+              <div id="sched-empty" hidden>No scheduled tasks for this workspace.</div>
+            </section>
+            <section class="ops-card">
+              <h2>New scheduled task</h2>
+              <form id="sched-form" class="sched-form">
+                <label for="sched-name">Name (optional)</label>
+                <input id="sched-name" type="text" maxlength="200" placeholder="Morning CI digest" />
+                <label for="sched-cron">Cron expression</label>
+                <input id="sched-cron" type="text" maxlength="200" placeholder="0 9 * * *" required />
+                <div class="sched-presets" id="sched-presets">
+                  <button type="button" data-cron="*/30 * * * *">Every 30m</button>
+                  <button type="button" data-cron="0 * * * *">Hourly</button>
+                  <button type="button" data-cron="0 9 * * *">Daily 9am</button>
+                  <button type="button" data-cron="0 9 * * 1-5">Weekdays 9am</button>
+                </div>
+                <label for="sched-prompt">Prompt</label>
+                <textarea id="sched-prompt" rows="3" placeholder="Check open PRs and summarize failing builds" required></textarea>
+                <div class="prow">
+                  <label class="sched-toggle" for="sched-recurring">
+                    <input id="sched-recurring" type="checkbox" checked />
+                    <span>Recurring</span>
+                  </label>
+                  <button type="submit" id="sched-submit">Create task</button>
+                </div>
+              </form>
+            </section>
+          </div>
+          <div class="panel" id="panel-prs" data-panel="prs" hidden>
+            <p class="lede">Pull requests for the active workspace. Tap a PR to inspect checks, rerun failed checks, update its branch, or merge.</p>
+            <div class="pr-toolbar">
+              <select id="prs-state" aria-label="Pull request state">
+                <option value="open" selected>Open PRs</option>
+                <option value="all">All PRs</option>
+                <option value="merged">Merged</option>
+                <option value="closed">Closed</option>
+              </select>
+              <button type="button" id="prs-refresh">Refresh</button>
+            </div>
+            <div id="prs-note" role="status" aria-live="polite" hidden></div>
+            <section class="ops-card pr-fleet-banner" id="prs-fleet-banner" hidden>
+              <div>
+                <div class="sched-title" id="prs-fleet-title">Autofix PR fleet</div>
+                <div class="sched-meta" id="prs-fleet-meta"></div>
+              </div>
+              <button type="button" id="prs-fleet-toggle">Pause fleet</button>
+            </section>
+            <div id="prs-list"></div>
+            <div id="prs-empty" hidden>No pull requests found for this workspace.</div>
           </div>
           <div class="panel" id="panel-diag" data-panel="diag" hidden>
             <p class="lede">What the daemon says about the machine it runs on, the live connections to it, and the gateway's audit history.</p>
@@ -9287,6 +9517,8 @@
         void readHostTabs(); // #256: the Closed tabs row's count, read as More opens
         void loadWorkspaceConfigApprovals(false); // #242: held workspace policy/routing badge
         $('more-github').hidden = !githubOn(); // #257: no row on an older gateway
+        $('more-scheduled').hidden = !scheduledTasksOn(); // #320
+        $('more-prs').hidden = !prTriageOn(); // #320
         if (quiet) return;
         const first = scr.querySelector('.row');
         if (first) first.focus({ preventScroll: true });
@@ -9382,6 +9614,22 @@
         if (key === 'diag') {
           syncDaemonStorageCard();
           if (canUseDaemonStorageCleanup()) void loadDaemonStorage();
+        }
+        if (key === 'scheduled') {
+          if (!scheduledTasksOn()) {
+            closePanel(false);
+            return;
+          }
+          renderScheduledPanel();
+          void loadScheduledTasks();
+        }
+        if (key === 'prs') {
+          if (!prTriageOn()) {
+            closePanel(false);
+            return;
+          }
+          renderPrsPanel();
+          void loadPrsPanel(false);
         }
       }
 
@@ -43596,6 +43844,968 @@
           }
         };
       })();
+
+      // #320: Scheduled tasks and Pull Request triage / inline merge panels.
+      function scheduledTasksOn() {
+        const rc = caps && caps.remoteControl;
+        return !!(
+          rc &&
+          rc.scheduledTasks === true &&
+          rc.ownerScope === true
+        );
+      }
+
+      function prTriageOn() {
+        const rc = caps && caps.remoteControl;
+        return !!(rc && rc.prTriage === true && rc.ownerScope === true);
+      }
+
+      function activePanelWorkspaceCwd() {
+        try {
+          return currentWorkspaceRoot() || '';
+        } catch {
+          return '';
+        }
+      }
+
+      function panelAuthHeaders(json) {
+        const h = { Authorization: 'Bearer ' + token() };
+        if (json) h['Content-Type'] = 'application/json';
+        return h;
+      }
+
+      const schedState = {
+        loading: false,
+        tasks: [],
+        note: '',
+        busyId: null,
+        confirmDeleteId: null,
+        readSeq: 0,
+      };
+
+      function setSchedNote(text) {
+        schedState.note = text || '';
+        const el = $('sched-note');
+        el.textContent = schedState.note;
+        el.hidden = !schedState.note;
+      }
+
+      function formatNextRun(task) {
+        if (!task.enabled) return 'Paused';
+        if (typeof task.nextRunAt === 'number' && Number.isFinite(task.nextRunAt)) {
+          try {
+            return 'Next: ' + new Date(task.nextRunAt).toLocaleString();
+          } catch {
+            return 'Scheduled';
+          }
+        }
+        return task.recurring ? 'Scheduled' : 'One-shot';
+      }
+
+      function renderScheduledPanel() {
+        const list = $('sched-list');
+        const empty = $('sched-empty');
+        list.textContent = '';
+        if (schedState.loading && schedState.tasks.length === 0) {
+          const p = document.createElement('div');
+          p.className = 'sched-meta';
+          p.textContent = 'Loading scheduled tasks...';
+          list.appendChild(p);
+          empty.hidden = true;
+          return;
+        }
+        empty.hidden = schedState.tasks.length > 0;
+        const valEl = $('more-scheduled-val');
+        if (valEl) {
+          valEl.textContent =
+            schedState.tasks.length > 0 ? String(schedState.tasks.length) : '';
+        }
+        for (const task of schedState.tasks) {
+          const card = document.createElement('div');
+          card.className = 'sched-item';
+
+          const head = document.createElement('div');
+          head.className = 'sched-head';
+
+          const titleWrap = document.createElement('div');
+          const title = document.createElement('div');
+          title.className = 'sched-title';
+          const label =
+            typeof task.name === 'string' && task.name.trim()
+              ? task.name.trim()
+              : String(task.prompt || '').slice(0, 80);
+          title.textContent = label || task.id;
+          titleWrap.appendChild(title);
+
+          const meta = document.createElement('div');
+          meta.className = 'sched-meta';
+          meta.textContent =
+            task.cron +
+            ' - ' +
+            formatNextRun(task) +
+            (task.recurring ? '' : ' (one-shot)');
+          titleWrap.appendChild(meta);
+
+          if (task.name && task.prompt) {
+            const snippet = document.createElement('div');
+            snippet.className = 'sched-meta';
+            snippet.textContent =
+              task.prompt.length > 120
+                ? task.prompt.slice(0, 120) + '...'
+                : task.prompt;
+            titleWrap.appendChild(snippet);
+          }
+
+          head.appendChild(titleWrap);
+
+          const toggleLbl = document.createElement('label');
+          toggleLbl.className = 'sched-toggle';
+          const toggle = document.createElement('input');
+          toggle.type = 'checkbox';
+          toggle.checked = task.enabled !== false;
+          toggle.disabled = schedState.busyId === task.id;
+          toggle.setAttribute('aria-label', 'Enable ' + label);
+          toggle.addEventListener('change', () => {
+            void toggleScheduledTask(task, toggle.checked);
+          });
+          const toggleTxt = document.createElement('span');
+          toggleTxt.textContent = task.enabled ? 'On' : 'Off';
+          toggleLbl.appendChild(toggle);
+          toggleLbl.appendChild(toggleTxt);
+          head.appendChild(toggleLbl);
+
+          card.appendChild(head);
+
+          const actions = document.createElement('div');
+          actions.className = 'sched-actions';
+
+          const runBtn = document.createElement('button');
+          runBtn.type = 'button';
+          runBtn.textContent = 'Run now';
+          runBtn.disabled = !task.enabled || schedState.busyId === task.id;
+          runBtn.addEventListener('click', () => {
+            void runScheduledTaskNow(task);
+          });
+          actions.appendChild(runBtn);
+
+          if (schedState.confirmDeleteId === task.id) {
+            const confirmBtn = document.createElement('button');
+            confirmBtn.type = 'button';
+            confirmBtn.textContent = 'Confirm delete';
+            confirmBtn.disabled = schedState.busyId === task.id;
+            confirmBtn.addEventListener('click', () => {
+              void deleteScheduledTaskItem(task);
+            });
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.textContent = 'Cancel';
+            cancelBtn.addEventListener('click', () => {
+              schedState.confirmDeleteId = null;
+              renderScheduledPanel();
+            });
+            actions.appendChild(confirmBtn);
+            actions.appendChild(cancelBtn);
+          } else {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.textContent = 'Delete';
+            delBtn.disabled = schedState.busyId === task.id;
+            delBtn.addEventListener('click', () => {
+              schedState.confirmDeleteId = task.id;
+              renderScheduledPanel();
+            });
+            actions.appendChild(delBtn);
+          }
+
+          card.appendChild(actions);
+          list.appendChild(card);
+        }
+      }
+
+      async function loadScheduledTasks() {
+        if (!token() || !scheduledTasksOn()) return;
+        const seq = ++schedState.readSeq;
+        schedState.loading = true;
+        renderScheduledPanel();
+        const cwd = activePanelWorkspaceCwd();
+        const qs = cwd ? '?workspace=' + encodeURIComponent(cwd) : '';
+        try {
+          const res = await fetch('/rc/scheduled-tasks' + qs, {
+            headers: panelAuthHeaders(false),
+          });
+          const body = await res.json().catch(() => null);
+          if (seq !== schedState.readSeq) return;
+          schedState.loading = false;
+          if (!res.ok || !body || !Array.isArray(body.tasks)) {
+            setSchedNote(
+              describeFailure(res, body, 'loading scheduled tasks'),
+            );
+            renderScheduledPanel();
+            return;
+          }
+          schedState.tasks = body.tasks;
+          setSchedNote('');
+          renderScheduledPanel();
+        } catch (e) {
+          if (seq !== schedState.readSeq) return;
+          schedState.loading = false;
+          setSchedNote(failureOf(e, 'loading scheduled tasks'));
+          renderScheduledPanel();
+        }
+      }
+
+      async function toggleScheduledTask(task, nextEnabled) {
+        schedState.busyId = task.id;
+        renderScheduledPanel();
+        const cwd = activePanelWorkspaceCwd();
+        const payload = { enabled: nextEnabled };
+        if (cwd) payload.workspace = cwd;
+        try {
+          const res = await fetch(
+            '/rc/scheduled-tasks/' + encodeURIComponent(task.id),
+            {
+              method: 'PATCH',
+              headers: panelAuthHeaders(true),
+              body: JSON.stringify(payload),
+            },
+          );
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            setSchedNote(describeFailure(res, body, 'updating scheduled task'));
+          } else {
+            setSchedNote(nextEnabled ? 'Task enabled.' : 'Task paused.');
+            await loadScheduledTasks();
+          }
+        } catch (e) {
+          setSchedNote(failureOf(e, 'updating scheduled task'));
+        } finally {
+          schedState.busyId = null;
+          renderScheduledPanel();
+        }
+      }
+
+      async function runScheduledTaskNow(task) {
+        schedState.busyId = task.id;
+        renderScheduledPanel();
+        const cwd = activePanelWorkspaceCwd();
+        const payload = cwd ? { workspace: cwd } : {};
+        try {
+          const res = await fetch(
+            '/rc/scheduled-tasks/' + encodeURIComponent(task.id) + '/run',
+            {
+              method: 'POST',
+              headers: panelAuthHeaders(true),
+              body: JSON.stringify(payload),
+            },
+          );
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            setSchedNote(describeFailure(res, body, 'running scheduled task'));
+          } else {
+            setSchedNote('Triggered manual run.');
+            await loadScheduledTasks();
+          }
+        } catch (e) {
+          setSchedNote(failureOf(e, 'running scheduled task'));
+        } finally {
+          schedState.busyId = null;
+          renderScheduledPanel();
+        }
+      }
+
+      async function deleteScheduledTaskItem(task) {
+        schedState.busyId = task.id;
+        schedState.confirmDeleteId = null;
+        renderScheduledPanel();
+        const cwd = activePanelWorkspaceCwd();
+        const qs = cwd ? '?workspace=' + encodeURIComponent(cwd) : '';
+        try {
+          const res = await fetch(
+            '/rc/scheduled-tasks/' + encodeURIComponent(task.id) + qs,
+            {
+              method: 'DELETE',
+              headers: panelAuthHeaders(false),
+            },
+          );
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            setSchedNote(describeFailure(res, body, 'deleting scheduled task'));
+          } else {
+            setSchedNote('Scheduled task deleted.');
+            await loadScheduledTasks();
+          }
+        } catch (e) {
+          setSchedNote(failureOf(e, 'deleting scheduled task'));
+        } finally {
+          schedState.busyId = null;
+          renderScheduledPanel();
+        }
+      }
+
+      $('sched-refresh').addEventListener('click', () => {
+        void loadScheduledTasks();
+      });
+
+      $('sched-presets').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-cron]');
+        if (!btn) return;
+        $('sched-cron').value = btn.dataset.cron || '';
+        $('sched-cron').focus();
+      });
+
+      $('sched-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const name = $('sched-name').value.trim();
+        const cron = $('sched-cron').value.trim();
+        const prompt = $('sched-prompt').value.trim();
+        const recurring = $('sched-recurring').checked;
+        if (!cron || !prompt) {
+          setSchedNote('Cron expression and prompt are required.');
+          return;
+        }
+        const submitBtn = $('sched-submit');
+        submitBtn.disabled = true;
+        const cwd = activePanelWorkspaceCwd();
+        const payload = { cron, prompt, recurring };
+        if (name) payload.name = name;
+        if (cwd) payload.workspace = cwd;
+        try {
+          const res = await fetch('/rc/scheduled-tasks', {
+            method: 'POST',
+            headers: panelAuthHeaders(true),
+            body: JSON.stringify(payload),
+          });
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            setSchedNote(describeFailure(res, body, 'creating scheduled task'));
+            return;
+          }
+          $('sched-name').value = '';
+          $('sched-cron').value = '';
+          $('sched-prompt').value = '';
+          $('sched-recurring').checked = true;
+          setSchedNote('Scheduled task created.');
+          await loadScheduledTasks();
+        } catch (err) {
+          setSchedNote(failureOf(err, 'creating scheduled task'));
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+
+      // Pull requests triage & inline merge panel (#320)
+      const prsState = {
+        loading: false,
+        prs: [],
+        fleet: null,
+        fleetBusy: false,
+        expandedNumber: null,
+        details: {},
+        selectedMethod: {},
+        confirmMergeNumber: null,
+        actionBusyNumber: null,
+        note: '',
+        readSeq: 0,
+      };
+
+      function setPrsNote(text) {
+        prsState.note = text || '';
+        const el = $('prs-note');
+        el.textContent = prsState.note;
+        el.hidden = !prsState.note;
+      }
+
+      function makeBadge(text, cls) {
+        const span = document.createElement('span');
+        span.className = 'pr-badge' + (cls ? ' ' + cls : '');
+        span.textContent = text;
+        return span;
+      }
+
+      function renderPrFleetBanner() {
+        const banner = $('prs-fleet-banner');
+        const fleet = prsState.fleet;
+        if (!fleet) {
+          banner.hidden = true;
+          return;
+        }
+        banner.hidden = false;
+        const running = Array.isArray(fleet.running) ? fleet.running.length : 0;
+        const queued = Array.isArray(fleet.queued) ? fleet.queued.length : 0;
+        const maxRounds =
+          typeof fleet.maxConcurrentRounds === 'number'
+            ? fleet.maxConcurrentRounds
+            : 2;
+        $('prs-fleet-title').textContent = fleet.paused
+          ? 'Autofix PR fleet (paused)'
+          : 'Autofix PR fleet (active)';
+        $('prs-fleet-meta').textContent =
+          'Running: ' +
+          running +
+          '/' +
+          maxRounds +
+          ' | Queued: ' +
+          queued;
+        const btn = $('prs-fleet-toggle');
+        btn.textContent = fleet.paused ? 'Resume fleet' : 'Pause fleet';
+        btn.disabled = prsState.fleetBusy;
+      }
+
+      function renderPrsPanel() {
+        renderPrFleetBanner();
+        const list = $('prs-list');
+        const empty = $('prs-empty');
+        list.textContent = '';
+
+        const valEl = $('more-prs-val');
+        if (valEl) {
+          valEl.textContent =
+            prsState.prs.length > 0 ? String(prsState.prs.length) : '';
+        }
+
+        if (prsState.loading && prsState.prs.length === 0) {
+          const p = document.createElement('div');
+          p.className = 'pr-meta';
+          p.textContent = 'Loading pull requests...';
+          list.appendChild(p);
+          empty.hidden = true;
+          return;
+        }
+        empty.hidden = prsState.prs.length > 0;
+
+        for (const pr of prsState.prs) {
+          const card = document.createElement('div');
+          card.className = 'pr-card';
+          const isExpanded = prsState.expandedNumber === pr.number;
+
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'pr-card-btn';
+          toggleBtn.setAttribute('aria-expanded', String(isExpanded));
+
+          const head = document.createElement('div');
+          head.className = 'pr-head';
+          const title = document.createElement('div');
+          title.className = 'pr-title';
+          title.textContent = '#' + pr.number + ' ' + (pr.title || '');
+          head.appendChild(title);
+          toggleBtn.appendChild(head);
+
+          const meta = document.createElement('div');
+          meta.className = 'pr-meta';
+          const author = pr.author ? '@' + pr.author : 'unknown';
+          const branch =
+            pr.headRefName && pr.baseRefName
+              ? pr.headRefName + ' -> ' + pr.baseRefName
+              : pr.headRefName || '';
+          meta.textContent = branch ? author + ' | ' + branch : author;
+          toggleBtn.appendChild(meta);
+
+          const badges = document.createElement('div');
+          badges.className = 'pr-badges';
+          if (pr.isDraft) badges.appendChild(makeBadge('Draft', 'warn'));
+          if (pr.state && pr.state !== 'open') {
+            badges.appendChild(
+              makeBadge(pr.state, pr.state === 'merged' ? 'ok' : ''),
+            );
+          }
+          if (pr.reviewDecision === 'APPROVED') {
+            badges.appendChild(makeBadge('Approved', 'ok'));
+          } else if (pr.reviewDecision === 'CHANGES_REQUESTED') {
+            badges.appendChild(makeBadge('Changes requested', 'bad'));
+          }
+          if (pr.checks && typeof pr.checks === 'object') {
+            const c = pr.checks;
+            if (c.failing > 0) {
+              badges.appendChild(makeBadge(c.failing + ' failing', 'bad'));
+            } else if (c.pending > 0) {
+              badges.appendChild(makeBadge(c.pending + ' pending', 'warn'));
+            } else if (c.passing > 0) {
+              badges.appendChild(makeBadge(c.passing + ' passing', 'ok'));
+            }
+          }
+          if (badges.childElementCount > 0) toggleBtn.appendChild(badges);
+
+          toggleBtn.addEventListener('click', () => {
+            if (prsState.expandedNumber === pr.number) {
+              prsState.expandedNumber = null;
+              prsState.confirmMergeNumber = null;
+              renderPrsPanel();
+            } else {
+              prsState.expandedNumber = pr.number;
+              prsState.confirmMergeNumber = null;
+              renderPrsPanel();
+              void loadPrDetail(pr.number, false);
+            }
+          });
+          card.appendChild(toggleBtn);
+
+          if (isExpanded) {
+            card.appendChild(renderPrDetailNode(pr));
+          }
+          list.appendChild(card);
+        }
+      }
+
+      function renderPrDetailNode(pr) {
+        const box = document.createElement('div');
+        box.className = 'pr-detail';
+        const detail = prsState.details[pr.number];
+        if (!detail || detail.loading) {
+          const loading = document.createElement('div');
+          loading.className = 'pr-meta';
+          loading.textContent = 'Loading PR decision and merge info...';
+          box.appendChild(loading);
+          return box;
+        }
+        if (detail.error) {
+          const errEl = document.createElement('div');
+          errEl.className = 'pr-meta';
+          errEl.textContent = detail.error;
+          box.appendChild(errEl);
+          return box;
+        }
+
+        const dec = detail.decision && detail.decision.decision;
+        const mi = detail.mergeInfo;
+        const headSha =
+          (mi && mi.headSha) || (dec && dec.headSha) || undefined;
+        const busy = prsState.actionBusyNumber === pr.number;
+
+        const summaryBadges = document.createElement('div');
+        summaryBadges.className = 'pr-badges';
+        const mergeable = (mi && mi.mergeable) || (dec && dec.mergeable);
+        const mergeState =
+          (mi && mi.mergeStateStatus) || (dec && dec.mergeStateStatus);
+        if (mergeable) {
+          summaryBadges.appendChild(
+            makeBadge(
+              'Mergeable: ' + mergeable,
+              mergeable === 'mergeable'
+                ? 'ok'
+                : mergeable === 'conflicting'
+                  ? 'bad'
+                  : 'warn',
+            ),
+          );
+        }
+        if (mergeState) {
+          summaryBadges.appendChild(
+            makeBadge(
+              'State: ' + mergeState,
+              mergeState === 'clean'
+                ? 'ok'
+                : mergeState === 'dirty' || mergeState === 'blocked'
+                  ? 'bad'
+                  : 'warn',
+            ),
+          );
+        }
+        if (dec && dec.checks) {
+          const c = dec.checks;
+          const checkCls =
+            c.overall === 'passing'
+              ? 'ok'
+              : c.overall === 'failing'
+                ? 'bad'
+                : c.overall === 'pending'
+                  ? 'warn'
+                  : '';
+          summaryBadges.appendChild(
+            makeBadge(
+              'Checks: ' +
+                c.passingCount +
+                ' pass / ' +
+                c.failingCount +
+                ' fail / ' +
+                c.pendingCount +
+                ' pending',
+              checkCls,
+            ),
+          );
+        }
+        if (dec && dec.verification) {
+          const v = dec.verification;
+          const vCls =
+            v.status === 'passed'
+              ? 'ok'
+              : v.status === 'failed'
+                ? 'bad'
+                : 'warn';
+          summaryBadges.appendChild(makeBadge('Verify: ' + v.status, vCls));
+        }
+        if (summaryBadges.childElementCount > 0) {
+          box.appendChild(summaryBadges);
+        }
+
+        if (dec && dec.checks && Array.isArray(dec.checks.items)) {
+          const failedNames = dec.checks.items
+            .filter((item) => item && item.status === 'failing')
+            .map((item) => item.name)
+            .slice(0, 5);
+          if (failedNames.length > 0) {
+            const failLine = document.createElement('div');
+            failLine.className = 'pr-meta';
+            failLine.textContent = 'Failing: ' + failedNames.join(', ');
+            box.appendChild(failLine);
+          }
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'pr-actions';
+
+        const rerunBtn = document.createElement('button');
+        rerunBtn.type = 'button';
+        rerunBtn.textContent = 'Rerun failed checks';
+        rerunBtn.disabled = busy;
+        rerunBtn.addEventListener('click', () => {
+          void runPrAction(
+            pr.number,
+            'rerun-failed-checks',
+            headSha ? { expectedHeadSha: headSha } : {},
+            'Requested rerun of failed checks.',
+          );
+        });
+        actions.appendChild(rerunBtn);
+
+        const updateBtn = document.createElement('button');
+        updateBtn.type = 'button';
+        updateBtn.textContent = 'Update branch';
+        updateBtn.disabled = busy;
+        updateBtn.addEventListener('click', () => {
+          void runPrAction(
+            pr.number,
+            'update-branch',
+            headSha ? { expectedHeadSha: headSha } : {},
+            'Branch update requested.',
+          );
+        });
+        actions.appendChild(updateBtn);
+
+        const autoMergeAllowed = !!(
+          (mi && mi.autoMergeAllowed) ||
+          (dec && dec.autoMergeAllowed)
+        );
+        const autoMergeActive = !!(
+          (mi && mi.autoMergeRequest) ||
+          (dec && dec.autoMergeRequest)
+        );
+
+        const allowedMethods =
+          (mi &&
+            Array.isArray(mi.allowedMergeMethods) &&
+            mi.allowedMergeMethods.length > 0 &&
+            mi.allowedMergeMethods) ||
+          (dec &&
+            Array.isArray(dec.allowedMergeMethods) &&
+            dec.allowedMergeMethods.length > 0 &&
+            dec.allowedMergeMethods) || ['squash', 'merge', 'rebase'];
+
+        const chosenMethod =
+          prsState.selectedMethod[pr.number] &&
+          allowedMethods.includes(prsState.selectedMethod[pr.number])
+            ? prsState.selectedMethod[pr.number]
+            : allowedMethods[0];
+        prsState.selectedMethod[pr.number] = chosenMethod;
+
+        if (autoMergeAllowed || autoMergeActive) {
+          const amBtn = document.createElement('button');
+          amBtn.type = 'button';
+          amBtn.textContent = autoMergeActive
+            ? 'Disable auto-merge'
+            : 'Enable auto-merge';
+          amBtn.disabled = busy;
+          amBtn.addEventListener('click', () => {
+            if (autoMergeActive) {
+              void runPrAction(
+                pr.number,
+                'auto-merge/disable',
+                {},
+                'Auto-merge disabled.',
+              );
+            } else {
+              void runPrAction(
+                pr.number,
+                'auto-merge',
+                {
+                  method: prsState.selectedMethod[pr.number] || chosenMethod,
+                  ...(headSha ? { expectedHeadSha: headSha } : {}),
+                },
+                'Auto-merge enabled.',
+              );
+            }
+          });
+          actions.appendChild(amBtn);
+        }
+
+        box.appendChild(actions);
+
+        const prOpen =
+          (mi ? mi.state === 'open' : pr.state === 'open') &&
+          !(mi ? mi.isDraft : pr.isDraft);
+        if (prOpen) {
+          const mergeRow = document.createElement('div');
+          mergeRow.className = 'pr-merge-row';
+
+          const select = document.createElement('select');
+          select.setAttribute('aria-label', 'Merge method for PR #' + pr.number);
+          for (const m of allowedMethods) {
+            const opt = document.createElement('option');
+            opt.value = m;
+            opt.textContent =
+              m === 'squash'
+                ? 'Squash and merge'
+                : m === 'rebase'
+                  ? 'Rebase and merge'
+                  : 'Create merge commit';
+            if (m === chosenMethod) opt.selected = true;
+            select.appendChild(opt);
+          }
+          select.addEventListener('change', () => {
+            prsState.selectedMethod[pr.number] = select.value;
+          });
+          mergeRow.appendChild(select);
+
+          const mergeBtn = document.createElement('button');
+          mergeBtn.type = 'button';
+          mergeBtn.textContent = 'Merge';
+          mergeBtn.disabled = busy;
+          mergeBtn.addEventListener('click', () => {
+            prsState.confirmMergeNumber = pr.number;
+            renderPrsPanel();
+          });
+          mergeRow.appendChild(mergeBtn);
+          box.appendChild(mergeRow);
+
+          if (prsState.confirmMergeNumber === pr.number) {
+            const confirmBar = document.createElement('div');
+            confirmBar.className = 'pr-confirm-bar';
+            const msg = document.createElement('span');
+            msg.textContent =
+              'Merge PR #' +
+              pr.number +
+              ' using ' +
+              (prsState.selectedMethod[pr.number] || chosenMethod) +
+              '?';
+            confirmBar.appendChild(msg);
+
+            const confirmYes = document.createElement('button');
+            confirmYes.type = 'button';
+            confirmYes.textContent = 'Confirm merge';
+            confirmYes.disabled = busy;
+            confirmYes.addEventListener('click', () => {
+              prsState.confirmMergeNumber = null;
+              void runPrAction(
+                pr.number,
+                'merge',
+                {
+                  method: prsState.selectedMethod[pr.number] || chosenMethod,
+                  ...(headSha ? { expectedHeadSha: headSha } : {}),
+                },
+                'PR #' + pr.number + ' merged.',
+                true,
+              );
+            });
+            const confirmNo = document.createElement('button');
+            confirmNo.type = 'button';
+            confirmNo.textContent = 'Cancel';
+            confirmNo.addEventListener('click', () => {
+              prsState.confirmMergeNumber = null;
+              renderPrsPanel();
+            });
+            confirmBar.appendChild(confirmYes);
+            confirmBar.appendChild(confirmNo);
+            box.appendChild(confirmBar);
+          }
+        }
+
+        return box;
+      }
+
+      async function loadPrFleet() {
+        if (!token() || !prTriageOn()) return;
+        const cwd = activePanelWorkspaceCwd();
+        const qs = cwd ? '?workspace=' + encodeURIComponent(cwd) : '';
+        try {
+          const res = await fetch('/rc/prs/fleet' + qs, {
+            headers: panelAuthHeaders(false),
+          });
+          if (!res.ok) {
+            prsState.fleet = null;
+            renderPrFleetBanner();
+            return;
+          }
+          const body = await res.json().catch(() => null);
+          prsState.fleet = body && typeof body === 'object' ? body : null;
+          renderPrFleetBanner();
+        } catch {
+          prsState.fleet = null;
+          renderPrFleetBanner();
+        }
+      }
+
+      async function loadPrsPanel(refresh) {
+        if (!token() || !prTriageOn()) return;
+        const seq = ++prsState.readSeq;
+        prsState.loading = true;
+        renderPrsPanel();
+        void loadPrFleet();
+        const cwd = activePanelWorkspaceCwd();
+        const params = new URLSearchParams();
+        const st = $('prs-state').value || 'open';
+        params.set('state', st);
+        if (refresh) params.set('refresh', '1');
+        if (cwd) params.set('workspace', cwd);
+        try {
+          const res = await fetch('/rc/prs?' + params.toString(), {
+            headers: panelAuthHeaders(false),
+          });
+          const body = await res.json().catch(() => null);
+          if (seq !== prsState.readSeq) return;
+          prsState.loading = false;
+          if (!res.ok || !body || !Array.isArray(body.pullRequests)) {
+            setPrsNote(describeFailure(res, body, 'loading pull requests'));
+            renderPrsPanel();
+            return;
+          }
+          prsState.prs = body.pullRequests;
+          setPrsNote('');
+          renderPrsPanel();
+        } catch (e) {
+          if (seq !== prsState.readSeq) return;
+          prsState.loading = false;
+          setPrsNote(failureOf(e, 'loading pull requests'));
+          renderPrsPanel();
+        }
+      }
+
+      async function loadPrDetail(prNumber, refresh) {
+        if (!token() || !prTriageOn()) return;
+        prsState.details[prNumber] = { loading: true };
+        renderPrsPanel();
+        const cwd = activePanelWorkspaceCwd();
+        const decParams = new URLSearchParams();
+        const miParams = new URLSearchParams();
+        if (refresh) decParams.set('refresh', '1');
+        if (cwd) {
+          decParams.set('workspace', cwd);
+          miParams.set('workspace', cwd);
+        }
+        const decQs = decParams.toString() ? '?' + decParams.toString() : '';
+        const miQs = miParams.toString() ? '?' + miParams.toString() : '';
+        try {
+          const [decRes, miRes] = await Promise.all([
+            fetch('/rc/prs/' + prNumber + '/decision' + decQs, {
+              headers: panelAuthHeaders(false),
+            }),
+            fetch('/rc/prs/' + prNumber + '/merge-info' + miQs, {
+              headers: panelAuthHeaders(false),
+            }),
+          ]);
+          const decBody = await decRes.json().catch(() => null);
+          const miBody = await miRes.json().catch(() => null);
+          if (!decRes.ok && !miRes.ok) {
+            prsState.details[prNumber] = {
+              loading: false,
+              error: describeFailure(decRes, decBody, 'loading PR details'),
+            };
+          } else {
+            prsState.details[prNumber] = {
+              loading: false,
+              decision: decRes.ok ? decBody : null,
+              mergeInfo: miRes.ok ? miBody : null,
+            };
+          }
+          renderPrsPanel();
+        } catch (e) {
+          prsState.details[prNumber] = {
+            loading: false,
+            error: failureOf(e, 'loading PR details'),
+          };
+          renderPrsPanel();
+        }
+      }
+
+      async function runPrAction(
+        prNumber,
+        actionPath,
+        payload,
+        successMsg,
+        reloadList,
+      ) {
+        prsState.actionBusyNumber = prNumber;
+        renderPrsPanel();
+        const cwd = activePanelWorkspaceCwd();
+        const bodyObj = Object.assign({}, payload || {});
+        if (cwd) bodyObj.workspace = cwd;
+        try {
+          const res = await fetch(
+            '/rc/prs/' + prNumber + '/' + actionPath,
+            {
+              method: 'POST',
+              headers: panelAuthHeaders(true),
+              body: JSON.stringify(bodyObj),
+            },
+          );
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            setPrsNote(describeFailure(res, body, 'PR action ' + actionPath));
+          } else {
+            setPrsNote(successMsg);
+            if (reloadList) {
+              prsState.expandedNumber = null;
+              await loadPrsPanel(true);
+            } else {
+              await loadPrDetail(prNumber, true);
+            }
+          }
+        } catch (e) {
+          setPrsNote(failureOf(e, 'PR action ' + actionPath));
+        } finally {
+          prsState.actionBusyNumber = null;
+          renderPrsPanel();
+        }
+      }
+
+      $('prs-refresh').addEventListener('click', () => {
+        void loadPrsPanel(true);
+      });
+
+      $('prs-state').addEventListener('change', () => {
+        prsState.expandedNumber = null;
+        void loadPrsPanel(false);
+      });
+
+      $('prs-fleet-toggle').addEventListener('click', async () => {
+        if (!prsState.fleet || prsState.fleetBusy) return;
+        const action = prsState.fleet.paused ? 'resume' : 'pause';
+        prsState.fleetBusy = true;
+        renderPrFleetBanner();
+        const cwd = activePanelWorkspaceCwd();
+        try {
+          const res = await fetch('/rc/prs/fleet/' + action, {
+            method: 'POST',
+            headers: panelAuthHeaders(true),
+            body: JSON.stringify(cwd ? { workspace: cwd } : {}),
+          });
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            setPrsNote(describeFailure(res, body, 'toggling PR fleet'));
+          } else {
+            setPrsNote(
+              action === 'pause'
+                ? 'Autofix PR fleet paused.'
+                : 'Autofix PR fleet resumed.',
+            );
+            await loadPrFleet();
+          }
+        } catch (e) {
+          setPrsNote(failureOf(e, 'toggling PR fleet'));
+        } finally {
+          prsState.fleetBusy = false;
+          renderPrFleetBanner();
+        }
+      });
     </script>
   </body>
 </html>

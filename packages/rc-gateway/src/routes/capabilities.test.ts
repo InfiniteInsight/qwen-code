@@ -728,3 +728,41 @@ describe('daemonModelHealth and daemonStorageCleanup (#319)', () => {
     }
   });
 });
+
+describe('scheduledTasks and prTriage (#320)', () => {
+  it('advertises scheduledTasks and prTriage for full audience only', async () => {
+    const owner = await mount({}, true, { id: 'o', scopes: ['owner'] });
+    const reader = await mount({}, true, {
+      id: 'r',
+      scopes: ['session:read'],
+    });
+    const guest = await mount({}, true, {
+      id: 'g',
+      scopes: ['session:read'],
+      sessionLockId: 'sess-1',
+    });
+    try {
+      const ownerBody = await (
+        await fetch(`${owner.base}/rc/capabilities`)
+      ).json();
+      expect(ownerBody.remoteControl.scheduledTasks).toBe(true);
+      expect(ownerBody.remoteControl.prTriage).toBe(true);
+
+      const readerBody = await (
+        await fetch(`${reader.base}/rc/capabilities`)
+      ).json();
+      expect(readerBody.remoteControl.scheduledTasks).toBeUndefined();
+      expect(readerBody.remoteControl.prTriage).toBeUndefined();
+
+      const guestBody = await (
+        await fetch(`${guest.base}/rc/capabilities`)
+      ).json();
+      expect(guestBody.remoteControl.scheduledTasks).toBeUndefined();
+      expect(guestBody.remoteControl.prTriage).toBeUndefined();
+    } finally {
+      await owner.close();
+      await reader.close();
+      await guest.close();
+    }
+  });
+});

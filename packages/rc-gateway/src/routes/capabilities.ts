@@ -288,6 +288,9 @@ export function createCapabilityRoute(deps: {
         ? {
             hostName: deps.hostName ?? hostname(),
             homeDir: deps.homeDir ?? homedir(),
+            // #320: scheduled tasks and PR triage / inline merge routes.
+            scheduledTasks: true,
+            prTriage: true,
           }
         : {}),
       // A host path: owner and write only (#165).

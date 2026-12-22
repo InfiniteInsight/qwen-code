@@ -3888,37 +3888,84 @@ export function createServeApp(
         workspaceTrusted: trusted,
       });
       const watcher = createServeSettingsWatcher(watchedSettings, daemonLog);
+      const snapshotAgentsRouting = () =>
+        JSON.stringify({
+          exploreModel: watchedSettings.merged.agents?.builtin?.exploreModel,
+          modelGrades: watchedSettings.merged.agents?.modelGrades,
+          allowedGrades: watchedSettings.merged.agents?.allowedGrades,
+          preferResidentModel:
+            watchedSettings.merged.agents?.preferResidentModel,
+        });
       let lastModelProviders = JSON.stringify(
         watchedSettings.merged.modelProviders ?? {},
       );
+      let lastAgentsRouting = snapshotAgentsRouting();
+      let lastFastModel = watchedSettings.merged.fastModel ?? '';
       watcher.addChangeListener(async (events) => {
         const nextModelProviders = JSON.stringify(
           watchedSettings.merged.modelProviders ?? {},
         );
-        if (nextModelProviders === lastModelProviders) {
+        const nextAgentsRouting = snapshotAgentsRouting();
+        const nextFastModel = watchedSettings.merged.fastModel ?? '';
+        const modelProvidersChanged = nextModelProviders !== lastModelProviders;
+        const agentsRoutingChanged = nextAgentsRouting !== lastAgentsRouting;
+        const fastModelChanged = nextFastModel !== lastFastModel;
+        if (
+          !modelProvidersChanged &&
+          !agentsRoutingChanged &&
+          !fastModelChanged
+        ) {
           return;
         }
         lastModelProviders = nextModelProviders;
+        lastAgentsRouting = nextAgentsRouting;
+        lastFastModel = nextFastModel;
         const scope = events.some((e) => e.scope === SettingScope.User)
           ? SettingScope.User
           : SettingScope.Workspace;
+        const scopeName = scope === SettingScope.User ? 'user' : 'workspace';
         try {
           const result = await syncModelProvidersRuntime(
             'SettingsWatcher settings.json',
             scope,
           );
+          const changedKinds = [
+            modelProvidersChanged ? 'modelProviders' : null,
+            agentsRoutingChanged ? 'agents' : null,
+            fastModelChanged ? 'fastModel' : null,
+          ]
+            .filter(Boolean)
+            .join(', ');
           daemonLog?.info(
-            `[serve] settings.json modelProviders hot-reload (${scope}): ${result.status}`,
+            `[serve] settings.json ${changedKinds} hot-reload (${scope}): ${result.status}`,
           );
-          broadcastSettingsChanged(
-            'modelProviders',
-            watchedSettings.merged.modelProviders,
-            scope === SettingScope.User ? 'user' : 'workspace',
-            undefined,
-          );
+          if (modelProvidersChanged) {
+            broadcastSettingsChanged(
+              'modelProviders',
+              watchedSettings.merged.modelProviders,
+              scopeName,
+              undefined,
+            );
+          }
+          if (agentsRoutingChanged) {
+            broadcastSettingsChanged(
+              'agents',
+              watchedSettings.merged.agents,
+              scopeName,
+              undefined,
+            );
+          }
+          if (fastModelChanged) {
+            broadcastSettingsChanged(
+              'fastModel',
+              watchedSettings.merged.fastModel,
+              scopeName,
+              undefined,
+            );
+          }
         } catch (err) {
           daemonLog?.warn(
-            `[serve] settings.json modelProviders hot-reload failed: ${
+            `[serve] settings.json hot-reload failed: ${
               err instanceof Error ? err.message : String(err)
             }`,
           );

@@ -37,6 +37,8 @@ import { parseSessionGenerationEvent } from './sessionGenerationEvent.js';
 import * as modelConfigRequests from './model-configuration-requests.js';
 import type * as Cleanup from './cleanup-types.js';
 import type * as StorageInventory from './storage-inventory-types.js';
+import type * as ScheduledTasks from './scheduled-tasks-types.js';
+import type * as AutofixFleet from './autofix-fleet-types.js';
 import * as InboxAgent from './inbox-agent.js';
 import * as Supervisor from './session-supervisor.js';
 import type {
@@ -1946,6 +1948,148 @@ export class DaemonClient {
         body: request,
         mode: 'rest',
         ...(signal ? { signal } : {}),
+      },
+    );
+  }
+
+  /** List durable scheduled tasks for the daemon's primary workspace. */
+  async listScheduledTasks(opts?: {
+    signal?: AbortSignal;
+  }): Promise<ScheduledTasks.DaemonScheduledTaskListResponse> {
+    return await this.jsonRequest<ScheduledTasks.DaemonScheduledTaskListResponse>(
+      '/scheduled-tasks',
+      'GET /scheduled-tasks',
+      { mode: 'rest', ...(opts?.signal ? { signal: opts.signal } : {}) },
+    );
+  }
+
+  /** Create a durable scheduled task for the daemon's primary workspace. */
+  async createScheduledTask(
+    input: ScheduledTasks.DaemonCreateScheduledTaskRequest,
+    opts?: { signal?: AbortSignal },
+  ): Promise<ScheduledTasks.DaemonScheduledTask> {
+    return await this.jsonRequest<ScheduledTasks.DaemonScheduledTask>(
+      '/scheduled-tasks',
+      'POST /scheduled-tasks',
+      {
+        method: 'POST',
+        body: input,
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  }
+
+  /** Update a durable scheduled task on the daemon's primary workspace. */
+  async updateScheduledTask(
+    taskId: string,
+    patch: ScheduledTasks.DaemonUpdateScheduledTaskRequest,
+    opts?: ScheduledTasks.DaemonScheduledTaskRequestOptions,
+  ): Promise<ScheduledTasks.DaemonScheduledTask> {
+    const suffix = scheduledTaskQuerySuffix(opts);
+    return await this.jsonRequest<ScheduledTasks.DaemonScheduledTask>(
+      `/scheduled-tasks/${encodeURIComponent(taskId)}${suffix}`,
+      'PATCH /scheduled-tasks/:id',
+      {
+        method: 'PATCH',
+        body: patch,
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  }
+
+  /** Delete a durable scheduled task on the daemon's primary workspace. */
+  async deleteScheduledTask(
+    taskId: string,
+    opts?: ScheduledTasks.DaemonScheduledTaskRequestOptions,
+  ): Promise<ScheduledTasks.DaemonScheduledTaskDeleteResponse> {
+    const suffix = scheduledTaskQuerySuffix(opts);
+    return await this.jsonRequest<ScheduledTasks.DaemonScheduledTaskDeleteResponse>(
+      `/scheduled-tasks/${encodeURIComponent(taskId)}${suffix}`,
+      'DELETE /scheduled-tasks/:id',
+      {
+        method: 'DELETE',
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  }
+
+  /** Trigger a manual run for a durable scheduled task on the primary workspace. */
+  async runScheduledTask(
+    taskId: string,
+    opts?: ScheduledTasks.DaemonScheduledTaskRequestOptions,
+  ): Promise<ScheduledTasks.DaemonScheduledTaskRunResponse> {
+    const suffix = scheduledTaskQuerySuffix(opts);
+    return await this.jsonRequest<ScheduledTasks.DaemonScheduledTaskRunResponse>(
+      `/scheduled-tasks/${encodeURIComponent(taskId)}/run${suffix}`,
+      'POST /scheduled-tasks/:id/run',
+      {
+        method: 'POST',
+        body: {},
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  }
+
+  /** Inspect the daemon's global autofix PR fleet snapshot. */
+  async getAutofixPrFleet(opts?: {
+    signal?: AbortSignal;
+  }): Promise<AutofixFleet.DaemonAutofixPrFleetSnapshot> {
+    return await this.jsonRequest<AutofixFleet.DaemonAutofixPrFleetSnapshot>(
+      '/autofix-pr/fleet',
+      'GET /autofix-pr/fleet',
+      { mode: 'rest', ...(opts?.signal ? { signal: opts.signal } : {}) },
+    );
+  }
+
+  /** Pause new autofix PR repair rounds across the daemon fleet. */
+  async pauseAutofixPrFleet(opts?: {
+    signal?: AbortSignal;
+  }): Promise<AutofixFleet.DaemonAutofixPrFleetPauseResponse> {
+    return await this.jsonRequest<AutofixFleet.DaemonAutofixPrFleetPauseResponse>(
+      '/autofix-pr/fleet/pause',
+      'POST /autofix-pr/fleet/pause',
+      {
+        method: 'POST',
+        body: {},
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  }
+
+  /** Resume autofix PR repair rounds across the daemon fleet. */
+  async resumeAutofixPrFleet(opts?: {
+    signal?: AbortSignal;
+  }): Promise<AutofixFleet.DaemonAutofixPrFleetResumeResponse> {
+    return await this.jsonRequest<AutofixFleet.DaemonAutofixPrFleetResumeResponse>(
+      '/autofix-pr/fleet/resume',
+      'POST /autofix-pr/fleet/resume',
+      {
+        method: 'POST',
+        body: {},
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  }
+
+  /** Trigger an on-demand post-fix audit on the daemon autofix PR fleet. */
+  async auditAutofixPrFleet(
+    input: AutofixFleet.DaemonAutofixPrFleetAuditRequest,
+    opts?: { signal?: AbortSignal },
+  ): Promise<AutofixFleet.AutofixFleetAuditTriggerResponse> {
+    return await this.jsonRequest<AutofixFleet.AutofixFleetAuditTriggerResponse>(
+      '/autofix-pr/fleet/audit',
+      'POST /autofix-pr/fleet/audit',
+      {
+        method: 'POST',
+        body: input,
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
       },
     );
   }
@@ -11928,6 +12072,88 @@ export class WorkspaceDaemonClient extends WorkspaceSessionHistory {
     );
   }
 
+  listScheduledTasks(opts?: {
+    signal?: AbortSignal;
+  }): Promise<ScheduledTasks.DaemonScheduledTaskListResponse> {
+    return this.client.workspaceJsonRequest<ScheduledTasks.DaemonScheduledTaskListResponse>(
+      this.workspaceSelector,
+      '/scheduled-tasks',
+      'GET /workspaces/:workspace/scheduled-tasks',
+      { mode: 'rest', ...(opts?.signal ? { signal: opts.signal } : {}) },
+    );
+  }
+
+  createScheduledTask(
+    input: ScheduledTasks.DaemonCreateScheduledTaskRequest,
+    opts?: { signal?: AbortSignal },
+  ): Promise<ScheduledTasks.DaemonScheduledTask> {
+    return this.client.workspaceJsonRequest<ScheduledTasks.DaemonScheduledTask>(
+      this.workspaceSelector,
+      '/scheduled-tasks',
+      'POST /workspaces/:workspace/scheduled-tasks',
+      {
+        method: 'POST',
+        body: input,
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  }
+
+  updateScheduledTask(
+    taskId: string,
+    patch: ScheduledTasks.DaemonUpdateScheduledTaskRequest,
+    opts?: ScheduledTasks.DaemonScheduledTaskRequestOptions,
+  ): Promise<ScheduledTasks.DaemonScheduledTask> {
+    const suffix = scheduledTaskQuerySuffix(opts);
+    return this.client.workspaceJsonRequest<ScheduledTasks.DaemonScheduledTask>(
+      this.workspaceSelector,
+      `/scheduled-tasks/${encodeURIComponent(taskId)}${suffix}`,
+      'PATCH /workspaces/:workspace/scheduled-tasks/:id',
+      {
+        method: 'PATCH',
+        body: patch,
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  }
+
+  deleteScheduledTask(
+    taskId: string,
+    opts?: ScheduledTasks.DaemonScheduledTaskRequestOptions,
+  ): Promise<ScheduledTasks.DaemonScheduledTaskDeleteResponse> {
+    const suffix = scheduledTaskQuerySuffix(opts);
+    return this.client.workspaceJsonRequest<ScheduledTasks.DaemonScheduledTaskDeleteResponse>(
+      this.workspaceSelector,
+      `/scheduled-tasks/${encodeURIComponent(taskId)}${suffix}`,
+      'DELETE /workspaces/:workspace/scheduled-tasks/:id',
+      {
+        method: 'DELETE',
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  }
+
+  runScheduledTask(
+    taskId: string,
+    opts?: ScheduledTasks.DaemonScheduledTaskRequestOptions,
+  ): Promise<ScheduledTasks.DaemonScheduledTaskRunResponse> {
+    const suffix = scheduledTaskQuerySuffix(opts);
+    return this.client.workspaceJsonRequest<ScheduledTasks.DaemonScheduledTaskRunResponse>(
+      this.workspaceSelector,
+      `/scheduled-tasks/${encodeURIComponent(taskId)}/run${suffix}`,
+      'POST /workspaces/:workspace/scheduled-tasks/:id/run',
+      {
+        method: 'POST',
+        body: {},
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    );
+  }
+
   private get<T>(path: string, label: string, clientId?: string): Promise<T> {
     return this.client.workspaceJsonRequest<T>(
       this.workspaceSelector,
@@ -11951,6 +12177,15 @@ export class WorkspaceDaemonClient extends WorkspaceSessionHistory {
       { method: 'POST', body, clientId, timeoutMs },
     );
   }
+}
+
+function scheduledTaskQuerySuffix(
+  opts?: ScheduledTasks.DaemonScheduledTaskRequestOptions,
+): string {
+  if (opts?.expectedSessionId === undefined) return '';
+  const params = new URLSearchParams();
+  params.set('expectedSessionId', opts.expectedSessionId ?? '');
+  return `?${params.toString()}`;
 }
 
 // Abort/turn/prompt helpers live in client-utils.ts (size ratchet); the

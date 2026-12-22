@@ -598,13 +598,14 @@ describe('SettingsSchema', () => {
     });
 
     it('should define the built-in Explore model setting', () => {
-      const exploreModel =
-        getSettingsSchema().agents.properties.builtin.properties.exploreModel;
+      const builtin = getSettingsSchema().agents.properties.builtin;
+      const exploreModel = builtin.properties.exploreModel;
 
+      expect(builtin.requiresRestart).toBe(false);
       expect(exploreModel.type).toBe('string');
       expect(exploreModel.category).toBe('Model');
       expect(exploreModel.default).toBe('inherit');
-      expect(exploreModel.requiresRestart).toBe(true);
+      expect(exploreModel.requiresRestart).toBe(false);
       expect(exploreModel.showInDialog).toBe(false);
     });
 
@@ -667,10 +668,21 @@ describe('SettingsSchema', () => {
         type: 'object',
         additionalProperties: { type: 'string' },
       });
-      expect(agents.modelGrades.requiresRestart).toBe(true);
+      expect(agents.modelGrades.requiresRestart).toBe(false);
       expect(agents.allowedGrades.type).toBe('array');
       expect(agents.allowedGrades.items).toEqual({ type: 'string' });
-      expect(agents.allowedGrades.requiresRestart).toBe(true);
+      expect(agents.allowedGrades.requiresRestart).toBe(false);
+    });
+
+    it('should define the preferResidentModel setting', () => {
+      const preferResidentModel =
+        getSettingsSchema().agents.properties.preferResidentModel;
+
+      expect(preferResidentModel.type).toBe('boolean');
+      expect(preferResidentModel.category).toBe('Model');
+      expect(preferResidentModel.default).toBe(false);
+      expect(preferResidentModel.requiresRestart).toBe(false);
+      expect(preferResidentModel.showInDialog).toBe(false);
     });
 
     it('should define visionBridgeTimeoutMs as a restart-required bounded integer', () => {
