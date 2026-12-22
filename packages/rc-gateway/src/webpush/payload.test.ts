@@ -714,6 +714,52 @@ describe('turn-end push payloads (#40)', () => {
     });
   });
 
+  it('maps v0.31.0 / #616 LoopType enum values on turn_error and prompt_failed (#318)', () => {
+    const cases: Array<[string, string]> = [
+      [
+        'chanting_identical_sentences',
+        'Loop protection stopped the turn (repetitive output)',
+      ],
+      [
+        'thought_chanting',
+        'Loop protection stopped the turn (repetitive reasoning)',
+      ],
+      [
+        'stalled_tool_calls',
+        'Loop protection stopped the turn (stalled tool calls)',
+      ],
+      [
+        'empty_task_list_loop',
+        'Loop protection stopped the turn (empty task list loop)',
+      ],
+    ];
+    for (const [loopType, expectedSummary] of cases) {
+      const fromTurnError = buildPayload(
+        {
+          type: 'turn_error',
+          data: { errorKind: 'loop_detected', loopType },
+        },
+        { sessionId: 's1' },
+      );
+      expect(fromTurnError).toMatchObject({
+        kind: 'session.loop_detected',
+        summary: expectedSummary,
+      });
+
+      const fromPromptFailed = buildPayload(
+        {
+          type: 'prompt_failed',
+          data: { reason: 'loop_detected', loopType },
+        },
+        { sessionId: 's1' },
+      );
+      expect(fromPromptFailed).toMatchObject({
+        kind: 'session.loop_detected',
+        summary: expectedSummary,
+      });
+    }
+  });
+
   it('maps non-loop turn_error to session.turn_failed and ignores cancelled turn_error (#306)', () => {
     const err = buildPayload(
       { type: 'turn_error', data: { message: 'raw /secret/path failure' } },

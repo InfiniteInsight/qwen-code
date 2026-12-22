@@ -11,13 +11,14 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import type {
@@ -49,6 +50,7 @@ import type {
 } from '@qwen-code/sdk';
 import type {
   DaemonArchiveSessionsResult,
+  DaemonSessionAgentTaskStatus,
   DaemonSessionBtwResult,
   DaemonSessionConfigOptionResult,
   DaemonSessionContextUsageStatus,
@@ -58,6 +60,7 @@ import type {
   DaemonSessionRecapResult,
   DaemonSessionResourcesStatus,
   DaemonSessionStatsStatus,
+  DaemonSessionTaskLifecycleStatus,
   DaemonSessionTranscriptPage,
   DaemonSessionTranscriptPageOptions,
   DaemonSessionTurnIndexPage,
@@ -83,6 +86,7 @@ import {
   isAntigravityDiskStatusActive,
   isAntigravitySessionOnDisk,
   listAntigravitySessions,
+  listAntigravitySubagentsForParents,
   listExternallyActiveAntigravitySessions,
   readAntigravityAskQuestionAnswers,
   readAntigravitySessionStatuses,
@@ -141,6 +145,18 @@ export const AGY_OPEN_SESSIONS_FILENAME = 'agy-open-sessions.json';
 const AGY_OPEN_SESSIONS_MAX = 32;
 const AGY_HOST_TABS_SYNC_TTL_MS = 2_000;
 const AGY_EXTERNAL_RUNNING_GRACE_MS = 2_000;
+const AGY_MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
+
+function isExcludedBrainArtifactEntry(entry: string): boolean {
+  return (
+    !entry ||
+    entry.startsWith('.') ||
+    entry === 'scratch' ||
+    entry.endsWith('.resolved') ||
+    entry.includes('.resolved.') ||
+    entry.endsWith('.metadata.json')
+  );
+}
 
 export interface AntigravitySyncState {
   sessionId: string;
@@ -1146,11 +1162,38 @@ export class AntigravityBridge {
     type: DaemonEvent['type'],
     data: Record<string, unknown>,
   ): DaemonEvent {
+    const evId = rec.nextEventId++;
+    let eventData = data;
+    if (type === 'session_update') {
+      const rawUpdate = data['update'];
+      if (
+        rawUpdate &&
+        typeof rawUpdate === 'object' &&
+        (rawUpdate as Record<string, unknown>)['sessionUpdate'] ===
+          'user_message_chunk'
+      ) {
+        const upd = rawUpdate as Record<string, unknown>;
+        const prevMeta =
+          upd['_meta'] && typeof upd['_meta'] === 'object'
+            ? (upd['_meta'] as Record<string, unknown>)
+            : {};
+        eventData = {
+          ...data,
+          update: {
+            ...upd,
+            _meta: {
+              ...prevMeta,
+              'qwen.session.recordId': `ev-${String(evId)}`,
+            },
+          },
+        };
+      }
+    }
     const ev: DaemonEvent = {
-      id: rec.nextEventId++,
+      id: evId,
       v: 1,
       type,
-      data: data as DaemonEvent['data'],
+      data: eventData as DaemonEvent['data'],
       _meta: {
         serverTimestamp: Date.now(),
       },
@@ -2425,11 +2468,11 @@ export class AntigravityBridge {
 
   async getSessionTurnIndexPage(
     sessionId: string,
-    _opts?: DaemonSessionTurnIndexPageOptions,
+    opts?: DaemonSessionTurnIndexPageOptions,
   ): Promise<DaemonSessionTurnIndexPage> {
     const rec = await this.ensureSessionLoaded(sessionId);
-    const turns: Array<Record<string, unknown>> = [];
-    let ordinal = 1;
+    const allTurns: Array<Record<string, unknown>> = [];
+    let ordinal = 0;
     for (const ev of rec.events) {
       if (ev.type !== 'session_update') continue;
       const data = ev.data as unknown as Record<string, unknown> | undefined;
@@ -2438,20 +2481,55 @@ export class AntigravityBridge {
       const content = u['content'] as { text?: unknown } | undefined;
       const text = typeof content?.text === 'string' ? content.text.trim() : '';
       if (!text) continue;
-      turns.push({
+      const ts = (ev as { _meta?: { serverTimestamp?: unknown } })._meta
+        ?.serverTimestamp;
+      allTurns.push({
         ordinal: ordinal++,
-        kind: 'user',
+        turnId: `ev-${String(ev.id)}`,
+        kind: 'prompt',
         label: text.slice(0, 120),
-        recordId: `ev-${String(ev.id)}`,
+        ...(typeof ts === 'number' && Number.isFinite(ts)
+          ? { timestamp: new Date(ts).toISOString() }
+          : {}),
       });
     }
+    const parseIntParam = (raw: unknown): number | undefined => {
+      if (raw === undefined) return undefined;
+      if (typeof raw === 'string' && raw.trim() === '') return Number.NaN;
+      return Number(raw);
+    };
+    const parsedStart = parseIntParam(opts?.start);
+    if (
+      parsedStart !== undefined &&
+      (!Number.isInteger(parsedStart) || parsedStart < 0)
+    ) {
+      throw Object.assign(new Error('Invalid start parameter'), {
+        status: 400,
+      });
+    }
+    const parsedLimit = parseIntParam(opts?.limit);
+    if (
+      parsedLimit !== undefined &&
+      (!Number.isInteger(parsedLimit) || parsedLimit < 1)
+    ) {
+      throw Object.assign(new Error('Invalid limit parameter'), {
+        status: 400,
+      });
+    }
+    const start = parsedStart ?? 0;
+    const end =
+      parsedLimit !== undefined
+        ? Math.min(allTurns.length, start + parsedLimit)
+        : allTurns.length;
+    const turns = allTurns.slice(start, end);
     return {
       v: 1,
       sessionId: rec.sessionId,
       snapshot: rec.eventEpoch,
-      totalTurns: turns.length,
+      totalTurns: allTurns.length,
+      start,
       turns,
-      hasMore: false,
+      hasMore: end < allTurns.length,
     } as unknown as DaemonSessionTurnIndexPage;
   }
 
@@ -2740,13 +2818,7 @@ export class AntigravityBridge {
     if (existsSync(brainDir)) {
       try {
         for (const entry of readdirSync(brainDir).sort()) {
-          if (
-            entry.startsWith('.') ||
-            entry === 'scratch' ||
-            entry.endsWith('.resolved') ||
-            entry.includes('.resolved.') ||
-            entry.endsWith('.metadata.json')
-          ) {
+          if (isExcludedBrainArtifactEntry(entry)) {
             continue;
           }
           const fullPath = join(brainDir, entry);
@@ -2765,6 +2837,144 @@ export class AntigravityBridge {
       }
     }
     return { v: 1, sessionId, artifacts };
+  }
+
+  async readSessionArtifactContent(
+    sessionId: string,
+    artifactId: string,
+  ): Promise<string> {
+    if (!isValidSessionId(sessionId)) {
+      throw new UnknownSessionError(sessionId);
+    }
+    await this.ensureSessionLoaded(sessionId);
+    const missingError = () =>
+      Object.assign(new Error('Artifact is missing or has changed.'), {
+        status: 404,
+        body: {
+          error: 'artifact_snapshot_unavailable',
+          message: 'Artifact is missing or has changed.',
+        },
+      });
+    if (
+      typeof artifactId !== 'string' ||
+      artifactId.length === 0 ||
+      artifactId.includes('/') ||
+      artifactId.includes('\\') ||
+      artifactId.includes('\0') ||
+      artifactId.includes('..') ||
+      isExcludedBrainArtifactEntry(artifactId)
+    ) {
+      throw missingError();
+    }
+    const brainDir = resolve(this.appDataDir, 'brain', sessionId);
+    if (!existsSync(brainDir)) {
+      throw missingError();
+    }
+    let realBrainDir: string;
+    try {
+      realBrainDir = realpathSync(brainDir);
+    } catch {
+      throw missingError();
+    }
+    const candidate = resolve(brainDir, artifactId);
+    if (
+      !candidate.startsWith(`${brainDir}${sep}`) ||
+      !existsSync(candidate)
+    ) {
+      throw missingError();
+    }
+    let realCandidate: string;
+    let st: ReturnType<typeof statSync>;
+    try {
+      realCandidate = realpathSync(candidate);
+      if (!realCandidate.startsWith(`${realBrainDir}${sep}`)) {
+        throw missingError();
+      }
+      st = statSync(realCandidate);
+    } catch (err) {
+      if ((err as { status?: unknown }).status === 404) throw err;
+      throw missingError();
+    }
+    if (!st.isFile()) {
+      throw missingError();
+    }
+    if (st.size > AGY_MAX_ARTIFACT_BYTES) {
+      throw Object.assign(
+        new Error('Artifact exceeds maximum readable size.'),
+        {
+          status: 413,
+          body: {
+            error: 'artifact_too_large',
+            message: 'Artifact exceeds maximum readable size.',
+          },
+        },
+      );
+    }
+    try {
+      return readFileSync(realCandidate, 'utf8');
+    } catch {
+      throw missingError();
+    }
+  }
+
+  async sessionAgents(sessionId: string): Promise<DaemonSessionAgentsStatus> {
+    const now = Date.now();
+    const subs = listAntigravitySubagentsForParents(
+      [sessionId],
+      this.appDataDir,
+    );
+    const tasks: DaemonSessionAgentTaskStatus[] = subs.map((sub) => {
+      const subRec = this.sessions.get(sub.sessionId);
+      const hasPendingQuestion =
+        Boolean(subRec?.pendingQuestions.size) ||
+        Boolean(subRec?.pendingPermissions.size) ||
+        hasPendingAntigravityAskQuestionOnDisk(sub.sessionId, this.appDataDir);
+      const rawStatus = (sub.status ?? '').toUpperCase();
+      let status: DaemonSessionTaskLifecycleStatus;
+      if (hasPendingQuestion) {
+        status = 'paused';
+      } else if (
+        subRec?.hasActivePrompt ||
+        isAntigravityDiskStatusActive(sub.status)
+      ) {
+        status = 'running';
+      } else if (rawStatus.includes('FAIL') || rawStatus.includes('ERROR')) {
+        status = 'failed';
+      } else if (rawStatus.includes('CANCEL')) {
+        status = 'cancelled';
+      } else {
+        status = 'completed';
+      }
+      const parsedMs = Date.parse(sub.updatedAt);
+      const updatedMs = Number.isFinite(parsedMs) ? parsedMs : now;
+      const isTerminal =
+        status === 'completed' ||
+        status === 'failed' ||
+        status === 'cancelled';
+      const label = sub.title ?? `subagent ${sub.sessionId.slice(0, 8)}`;
+      const description = sub.preview ?? label;
+      const model = subRec?.models.currentModelId || undefined;
+      return {
+        kind: 'agent',
+        id: sub.sessionId,
+        label,
+        description,
+        status,
+        startTime: updatedMs,
+        ...(isTerminal ? { endTime: updatedMs } : {}),
+        runtimeMs: status === 'running' ? Math.max(0, now - updatedMs) : 0,
+        subagentType: sub.agentName ?? sub.title ?? 'antigravity',
+        ...(model ? { model } : {}),
+        ...(sub.preview ? { prompt: sub.preview } : {}),
+        isBackgrounded: false,
+      };
+    });
+    return {
+      v: 1,
+      sessionId,
+      now,
+      tasks,
+    };
   }
 
   getLiveSessionsForWorkspace(
@@ -3083,7 +3293,9 @@ export function createCompositeSessionDaemon(
           clientOrOptions,
         );
       }
-      throw new Error('Config option unsupported');
+      throw Object.assign(new Error('Config option unsupported'), {
+        status: 404,
+      });
     },
 
     async updateSessionMetadata(sessionId, metadata, clientId) {
@@ -3124,12 +3336,7 @@ export function createCompositeSessionDaemon(
     // Auxiliary read endpoints polled by the chat UI for active sessions:
     async sessionAgents(sessionId, clientId) {
       if (antigravity.ownsSession(sessionId)) {
-        return emptyStatus({
-          v: 1,
-          sessionId,
-          now: Date.now(),
-          tasks: [],
-        } as unknown as DaemonSessionAgentsStatus);
+        return antigravity.sessionAgents(sessionId);
       }
       return qwenDaemon.sessionAgents(sessionId, clientId);
     },
@@ -3209,6 +3416,13 @@ export function createCompositeSessionDaemon(
         return antigravity.listSessionArtifacts(sessionId);
       }
       return qwenDaemon.listSessionArtifacts(sessionId, clientId);
+    },
+
+    async readSessionArtifactContent(sessionId, artifactId, opts) {
+      if (antigravity.ownsSession(sessionId)) {
+        return antigravity.readSessionArtifactContent(sessionId, artifactId);
+      }
+      return qwenDaemon.readSessionArtifactContent(sessionId, artifactId, opts);
     },
 
     async listSessionSources(sessionId, clientId) {
@@ -3324,19 +3538,30 @@ export function createCompositeSessionDaemon(
       const agyLive = antigravity.getLiveSessionsForWorkspace(
         opts?.includeAllAntigravity ? undefined : workspaceCwd,
       );
-      const base = (await qwenDaemon.peekSessionLiveState?.(workspaceCwd)) as
-        | Record<string, unknown>
-        | undefined;
-      if (base && typeof base === 'object' && Array.isArray(base['sessions'])) {
-        return {
-          ...base,
-          sessions: [...(base['sessions'] as unknown[]), ...agyLive],
-        };
+      try {
+        const base = (await qwenDaemon.peekSessionLiveState?.(workspaceCwd)) as
+          | Record<string, unknown>
+          | undefined;
+        if (
+          base &&
+          typeof base === 'object' &&
+          Array.isArray(base['sessions'])
+        ) {
+          return {
+            ...base,
+            sessions: [...(base['sessions'] as unknown[]), ...agyLive],
+          };
+        }
+        if (agyLive.length > 0) {
+          return { sessions: agyLive, pooled: true };
+        }
+        return base;
+      } catch (err) {
+        if (agyLive.length > 0) {
+          return { sessions: agyLive, pooled: true };
+        }
+        throw err;
       }
-      if (agyLive.length > 0) {
-        return { sessions: agyLive, pooled: true };
-      }
-      return base;
     },
 
     async archiveSessionsData(sessionIds, clientId, workspaceCwd) {

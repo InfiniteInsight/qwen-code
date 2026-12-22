@@ -30,6 +30,7 @@ export interface AntigravitySessionSummary {
   cwd?: string;
   workspaceCwds: string[];
   status?: string;
+  agentName?: string;
   spawnedBy?: string;
   archived?: boolean;
 }
@@ -623,6 +624,9 @@ export function listAntigravitySubagentsForParents(
         workspaceCwds,
         ...(typeof row.status === 'string' && row.status.trim()
           ? { status: row.status.trim() }
+          : {}),
+        ...(typeof row.agent_name === 'string' && row.agent_name.trim()
+          ? { agentName: row.agent_name.trim() }
           : {}),
         ...(spawnedBy ? { spawnedBy } : {}),
       });

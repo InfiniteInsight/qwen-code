@@ -373,4 +373,29 @@ describe('GET /session/:id/artifacts/:artifactId/content', () => {
       code: 'daemon_unavailable',
     });
   });
+
+  it('relays structured 404 artifact_snapshot_unavailable errors from Antigravity bridge (#318)', async () => {
+    const out = await callRoute(
+      createSessionArtifactContentRoute(
+        fakeDaemon('readSessionArtifactContent', {
+          thrown: Object.assign(
+            new Error('Artifact is missing or has changed.'),
+            {
+              status: 404,
+              body: {
+                error: 'artifact_snapshot_unavailable',
+                message: 'Artifact is missing or has changed.',
+              },
+            },
+          ),
+        }),
+      ),
+      { id: SID, artifactId: 'missing.md' },
+    );
+    expect(out.status).toBe(404);
+    expect(out.body).toEqual({
+      error: 'artifact_snapshot_unavailable',
+      message: 'Artifact is missing or has changed.',
+    });
+  });
 });
