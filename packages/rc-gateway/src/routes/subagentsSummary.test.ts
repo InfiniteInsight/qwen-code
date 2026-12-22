@@ -332,4 +332,52 @@ describe('subagentsSummary (#315)', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('retains Antigravity live state and subagents when peekSessionLiveState isolates a Qwen error (#318)', async () => {
+    const summary = await collectSubagentsSummary({
+      daemon: {
+        peekAllPooledWorkspaces: () => ['/work/a'],
+        peekSessionLiveState: vi.fn(async () => ({
+          sessions: [
+            {
+              sessionId: 'agy-parent-live',
+              cwd: '/work/a',
+              displayName: 'AGY Parent',
+              engine: 'antigravity',
+              hasActivePrompt: true,
+            },
+          ],
+          pooled: true,
+        })),
+        getSessionLiveState: vi.fn(),
+        sessionAgents: vi.fn(),
+      },
+      listAntigravitySubagents: (parentIds) => {
+        expect(parentIds).toEqual(['agy-parent-live']);
+        return [
+          {
+            sessionId: 'agy-sub-1',
+            title: 'Research worker',
+            preview: 'Checking parity',
+            stepCount: 3,
+            updatedAt: '2026-12-20T16:04:00.000Z',
+            cwd: '/work/a',
+            workspaceCwds: ['/work/a'],
+            status: 'CASCADE_RUN_STATUS_RUNNING',
+            spawnedBy: 'agy-parent-live',
+          },
+        ];
+      },
+      hasPendingAntigravityQuestion: () => false,
+      now: () => 1797865200000,
+    });
+    expect(summary.total).toBe(1);
+    expect(summary.counts.active).toBe(1);
+    expect(summary.items[0]).toMatchObject({
+      id: 'agy-sub-1',
+      parentSessionId: 'agy-parent-live',
+      engine: 'antigravity',
+      status: 'active',
+    });
+  });
 });

@@ -132,4 +132,41 @@ describe('createConfigOptionRoute', () => {
     expect(captured.status).toBe(404);
     expect(captured.body['code']).toBe('session_not_found');
   });
+
+  it('echoes effective value returned by daemon when mapped (e.g. max -> xhigh) (#318)', async () => {
+    daemon.setSessionConfigOption.mockResolvedValue({
+      configId: 'reasoning_effort',
+      value: 'xhigh',
+      configOptions: [{ id: 'reasoning_effort', currentValue: 'xhigh' }],
+      persisted: false,
+    });
+    const req = {
+      params: { id: 'abcdef1234567890abcdef1234567890' },
+      body: { configId: 'reasoning_effort', value: 'max' },
+      rcClient: { id: 'test-token', scopes: ['session-write'] },
+    } as unknown as Parameters<ReturnType<typeof createConfigOptionRoute>>[0];
+    await createConfigOptionRoute(daemon)(req, makeResponder(), vi.fn());
+    expect(captured.status).toBe(200);
+    expect(captured.body).toEqual({
+      sessionId: 'abcdef1234567890abcdef1234567890',
+      configId: 'reasoning_effort',
+      value: 'xhigh',
+      configOptions: [{ id: 'reasoning_effort', currentValue: 'xhigh' }],
+      persisted: false,
+    });
+  });
+
+  it('maps a 404 from setSessionConfigOption to 502 config_option_unsupported (#318)', async () => {
+    daemon.setSessionConfigOption.mockRejectedValue(
+      Object.assign(new Error('Config option unsupported'), { status: 404 }),
+    );
+    const req = {
+      params: { id: 'abcdef1234567890abcdef1234567890' },
+      body: { configId: 'reasoning_effort', value: 'high' },
+      rcClient: { id: 'test-token', scopes: ['session-write'] },
+    } as unknown as Parameters<ReturnType<typeof createConfigOptionRoute>>[0];
+    await createConfigOptionRoute(daemon)(req, makeResponder(), vi.fn());
+    expect(captured.status).toBe(502);
+    expect(captured.body['code']).toBe('config_option_unsupported');
+  });
 });

@@ -4,9 +4,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -1494,6 +1500,351 @@ describe('AntigravityBridge & createCompositeSessionDaemon', () => {
     expect(live.find((s) => s['sessionId'] === SUB_TRACKED)).toMatchObject({
       sessionId: SUB_TRACKED,
       parentSessionId: 'agent:research',
+    });
+  });
+
+  it('returns 0-based turnId entries with start/limit slicing and recordId metadata on user_message_chunk (#318)', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    extraTurnsOnDisk.push(
+      { user: 'Second prompt', agent: 'Second reply' },
+      { user: 'Third prompt', agent: 'Third reply' },
+    );
+    await bridge.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+
+    const page = (await bridge.getSessionTurnIndexPage(
+      EXISTING_SID,
+    )) as unknown as {
+      v: number;
+      sessionId: string;
+      totalTurns: number;
+      start: number;
+      hasMore: boolean;
+      turns: Array<Record<string, unknown>>;
+    };
+    expect(page.v).toBe(1);
+    expect(page.sessionId).toBe(EXISTING_SID);
+    expect(page.totalTurns).toBe(3);
+    expect(page.start).toBe(0);
+    expect(page.hasMore).toBe(false);
+    expect(page.turns).toHaveLength(3);
+    expect(page.turns.map((t) => t['ordinal'])).toEqual([0, 1, 2]);
+    expect(page.turns.map((t) => t['kind'])).toEqual([
+      'prompt',
+      'prompt',
+      'prompt',
+    ]);
+    expect(page.turns.map((t) => t['label'])).toEqual([
+      'Hello Antigravity',
+      'Second prompt',
+      'Third prompt',
+    ]);
+    for (const t of page.turns) {
+      expect(typeof t['turnId']).toBe('string');
+      expect(String(t['turnId'])).toMatch(/^ev-\d+$/);
+    }
+
+    // Verify transcript user_message_chunk frames carry matching qwen.session.recordId
+    const transcript = (await bridge.getSessionTranscriptPage(
+      EXISTING_SID,
+    )) as unknown as {
+      events: Array<{
+        id: number;
+        type: string;
+        data?: { update?: Record<string, unknown> };
+      }>;
+    };
+    const userRecordIds = transcript.events
+      .filter(
+        (ev) =>
+          ev.type === 'session_update' &&
+          ev.data?.update?.['sessionUpdate'] === 'user_message_chunk',
+      )
+      .map(
+        (ev) =>
+          (ev.data?.update?.['_meta'] as Record<string, unknown> | undefined)?.[
+            'qwen.session.recordId'
+          ],
+      );
+    expect(userRecordIds).toEqual(page.turns.map((t) => t['turnId']));
+
+    // Verify start/limit slicing (including string params relayed by Express route)
+    const slice1 = (await bridge.getSessionTurnIndexPage(EXISTING_SID, {
+      start: '1' as unknown as number,
+      limit: '1' as unknown as number,
+    })) as unknown as {
+      totalTurns: number;
+      start: number;
+      hasMore: boolean;
+      turns: Array<Record<string, unknown>>;
+    };
+    expect(slice1.totalTurns).toBe(3);
+    expect(slice1.start).toBe(1);
+    expect(slice1.hasMore).toBe(true);
+    expect(slice1.turns).toHaveLength(1);
+    expect(slice1.turns[0]).toMatchObject({
+      ordinal: 1,
+      kind: 'prompt',
+      label: 'Second prompt',
+    });
+
+    const slice2 = (await bridge.getSessionTurnIndexPage(EXISTING_SID, {
+      start: 2,
+      limit: 5,
+    })) as unknown as {
+      start: number;
+      hasMore: boolean;
+      turns: Array<Record<string, unknown>>;
+    };
+    expect(slice2.start).toBe(2);
+    expect(slice2.hasMore).toBe(false);
+    expect(slice2.turns).toHaveLength(1);
+    expect(slice2.turns[0]?.['ordinal']).toBe(2);
+
+    await expect(
+      bridge.getSessionTurnIndexPage(EXISTING_SID, { start: -1 }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      bridge.getSessionTurnIndexPage(EXISTING_SID, { limit: 0 }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('reads Antigravity brain artifacts via composite daemon and blocks traversal/symlinks/missing/oversized (#318)', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    const brainDir = join(appDataDir, 'brain', EXISTING_SID);
+    mkdirSync(join(brainDir, 'scratch'), { recursive: true });
+    writeFileSync(join(brainDir, 'plan.md'), '# Plan\n\nShip parity fixes.\n');
+    writeFileSync(join(brainDir, '.hidden.md'), 'secret');
+    writeFileSync(join(brainDir, 'plan.md.resolved'), 'resolved');
+    writeFileSync(join(brainDir, 'plan.md.metadata.json'), '{}');
+    const outsideFile = join(appDataDir, 'outside-secret.txt');
+    writeFileSync(outsideFile, 'outside-secret');
+    symlinkSync(outsideFile, join(brainDir, 'escape.md'));
+    // Oversized file (> 5 MiB)
+    writeFileSync(
+      join(brainDir, 'huge.md'),
+      Buffer.alloc(5 * 1024 * 1024 + 16, 0x61),
+    );
+
+    const qwenReadArtifact = vi.fn(async () => 'from-qwen');
+    const qwenStub = {
+      readSessionArtifactContent: qwenReadArtifact,
+    } as unknown as SessionDaemon;
+    const composite = createCompositeSessionDaemon(qwenStub, bridge);
+
+    await composite.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+    const listed = await composite.listSessionArtifacts(EXISTING_SID);
+    const ids = (listed as { artifacts: Array<{ id: string }> }).artifacts.map(
+      (a) => a.id,
+    );
+    expect(ids).toContain('plan.md');
+    expect(ids).not.toContain('.hidden.md');
+    expect(ids).not.toContain('plan.md.resolved');
+    expect(ids).not.toContain('plan.md.metadata.json');
+
+    const content = await composite.readSessionArtifactContent(
+      EXISTING_SID,
+      'plan.md',
+    );
+    expect(content).toBe('# Plan\n\nShip parity fixes.\n');
+    expect(qwenReadArtifact).not.toHaveBeenCalled();
+
+    // Missing, traversal, hidden/excluded, directory, and escaping symlink -> clean 404
+    for (const badId of [
+      'missing.md',
+      '../outside-secret.txt',
+      'scratch/file.md',
+      'scratch',
+      '.hidden.md',
+      'plan.md.resolved',
+      'plan.md.metadata.json',
+      'escape.md',
+    ]) {
+      await expect(
+        composite.readSessionArtifactContent(EXISTING_SID, badId),
+      ).rejects.toMatchObject({
+        status: 404,
+        body: {
+          error: 'artifact_snapshot_unavailable',
+          message: 'Artifact is missing or has changed.',
+        },
+      });
+    }
+
+    // Oversized artifact -> 413
+    await expect(
+      composite.readSessionArtifactContent(EXISTING_SID, 'huge.md'),
+    ).rejects.toMatchObject({ status: 413 });
+
+    // Non-Antigravity session delegates to qwenDaemon
+    const qwenSid = '99999999-9999-4999-8999-999999999999';
+    expect(
+      await composite.readSessionArtifactContent(qwenSid, 'art-1'),
+    ).toBe('from-qwen');
+    expect(qwenReadArtifact).toHaveBeenCalledWith(qwenSid, 'art-1', undefined);
+  });
+
+  it('throws status 404 when composite setSessionConfigOption falls back to qwenDaemon lacking it (#318)', async () => {
+    const qwenStub = {} as unknown as SessionDaemon;
+    const composite = createCompositeSessionDaemon(qwenStub, bridge);
+
+    // Antigravity session maps max -> xhigh consistently
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    await composite.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+    const agyRes = (await composite.setSessionConfigOption!(
+      EXISTING_SID,
+      'reasoning_effort',
+      'max',
+    )) as unknown as {
+      value: string;
+      configOptions: Array<{ id: string; currentValue: string }>;
+    };
+    expect(agyRes.value).toBe('xhigh');
+    expect(agyRes.configOptions[0]?.currentValue).toBe('xhigh');
+
+    // Non-Antigravity session when qwenDaemon lacks setSessionConfigOption -> status 404
+    const qwenSid = '88888888-8888-4888-8888-888888888888';
+    await expect(
+      composite.setSessionConfigOption!(qwenSid, 'reasoning_effort', 'high'),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('isolates transient Qwen errors in composite peekSessionLiveState when Antigravity sessions are live (#318)', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    const qwenStub = {
+      peekSessionLiveState: vi.fn(async () => {
+        throw new Error('qwen daemon transient outage');
+      }),
+    } as unknown as SessionDaemon;
+    const composite = createCompositeSessionDaemon(qwenStub, bridge);
+
+    // When no Antigravity sessions are live, error propagates
+    await expect(composite.peekSessionLiveState!(cwd)).rejects.toThrow(
+      'qwen daemon transient outage',
+    );
+
+    // When an Antigravity session is open, transient Qwen failure still returns agyLive
+    await composite.resumeSession(EXISTING_SID, { workspaceCwd: cwd });
+    const peeked = (await composite.peekSessionLiveState!(cwd)) as {
+      sessions: Array<Record<string, unknown>>;
+      pooled: boolean;
+    };
+    expect(peeked.pooled).toBe(true);
+    expect(peeked.sessions).toEqual([
+      expect.objectContaining({
+        sessionId: EXISTING_SID,
+        engine: 'antigravity',
+      }),
+    ]);
+  });
+
+  it('populates per-session sessionAgents for Antigravity parent sessions from child conversations (#318)', async () => {
+    const cwd = '/home/evan/projects/Claude-Remote-Rescue';
+    const SUB_RUN = '11111111-aaaa-4111-8111-111111111111';
+    const SUB_DONE = '22222222-bbbb-4222-8222-222222222222';
+    const SUB_FAIL = '33333333-cccc-4333-8333-333333333333';
+    const SUB_CANCEL = '44444444-dddd-4444-8444-444444444444';
+    for (const sid of [SUB_RUN, SUB_DONE, SUB_FAIL, SUB_CANCEL]) {
+      writeFileSync(join(appDataDir, 'conversations', `${sid}.db`), 'sqlite');
+    }
+    const db = new Database(join(appDataDir, 'conversation_summaries.db'));
+    const insert = db.prepare(
+      `INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time,
+        workspace_uris, status, agent_name, parent_conversation_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    insert.run(
+      SUB_RUN,
+      'Deep Dive',
+      'Investigating auth flow',
+      5,
+      '2026-12-20T16:05:00.000Z',
+      JSON.stringify([`file://${cwd}`]),
+      'CASCADE_RUN_STATUS_RUNNING',
+      'researcher',
+      EXISTING_SID,
+    );
+    insert.run(
+      SUB_DONE,
+      'Finished Audit',
+      'All checks green',
+      8,
+      '2026-12-20T16:04:00.000Z',
+      JSON.stringify([`file://${cwd}`]),
+      'CASCADE_RUN_STATUS_IDLE',
+      '',
+      EXISTING_SID,
+    );
+    insert.run(
+      SUB_FAIL,
+      'Build Runner',
+      'Compilation failed',
+      2,
+      '2026-12-20T16:03:00.000Z',
+      JSON.stringify([`file://${cwd}`]),
+      'CASCADE_RUN_STATUS_FAILED',
+      'builder',
+      EXISTING_SID,
+    );
+    insert.run(
+      SUB_CANCEL,
+      'Cancelled Task',
+      'User stopped',
+      1,
+      '2026-12-20T16:02:00.000Z',
+      JSON.stringify([`file://${cwd}`]),
+      'CASCADE_RUN_STATUS_CANCELLED',
+      'worker',
+      EXISTING_SID,
+    );
+    db.close();
+
+    const qwenAgents = vi.fn();
+    const qwenStub = {
+      sessionAgents: qwenAgents,
+    } as unknown as SessionDaemon;
+    const composite = createCompositeSessionDaemon(qwenStub, bridge);
+
+    const roster = await composite.sessionAgents(EXISTING_SID);
+    expect(qwenAgents).not.toHaveBeenCalled();
+    expect(roster.v).toBe(1);
+    expect(roster.sessionId).toBe(EXISTING_SID);
+    expect(typeof roster.now).toBe('number');
+    expect(roster.tasks).toHaveLength(4);
+
+    const byId = new Map(roster.tasks.map((t) => [t.id, t]));
+    expect(byId.get(SUB_RUN)).toMatchObject({
+      kind: 'agent',
+      id: SUB_RUN,
+      label: 'Deep Dive',
+      description: 'Investigating auth flow',
+      prompt: 'Investigating auth flow',
+      subagentType: 'researcher',
+      status: 'running',
+      isBackgrounded: false,
+    });
+    expect(byId.get(SUB_RUN)?.endTime).toBeUndefined();
+
+    expect(byId.get(SUB_DONE)).toMatchObject({
+      kind: 'agent',
+      id: SUB_DONE,
+      label: 'Finished Audit',
+      description: 'All checks green',
+      subagentType: 'Finished Audit',
+      status: 'completed',
+      endTime: Date.parse('2026-12-20T16:04:00.000Z'),
+    });
+    expect(byId.get(SUB_FAIL)).toMatchObject({
+      kind: 'agent',
+      id: SUB_FAIL,
+      status: 'failed',
+      subagentType: 'builder',
+    });
+    expect(byId.get(SUB_CANCEL)).toMatchObject({
+      kind: 'agent',
+      id: SUB_CANCEL,
+      status: 'cancelled',
+      subagentType: 'worker',
     });
   });
 });

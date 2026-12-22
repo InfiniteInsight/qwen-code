@@ -242,4 +242,44 @@ describe('GET /session/:id/turn-index', () => {
     expect(detail.entries).toBeUndefined();
     expect(JSON.stringify(entries[0])).not.toContain(SECRET_LABEL);
   });
+
+  it('relays 0-based turnId entries and start/limit slicing for non-Qwen bridges (#318)', async () => {
+    let seenOpts: Record<string, unknown> | undefined;
+    const daemon = {
+      getSessionTurnIndexPage: async (
+        _id: string,
+        opts?: Record<string, unknown>,
+      ) => {
+        seenOpts = opts;
+        return {
+          v: 1,
+          sessionId: SID,
+          snapshot: 'ep-1',
+          totalTurns: 3,
+          start: 1,
+          turns: [
+            {
+              ordinal: 1,
+              turnId: 'ev-3',
+              kind: 'prompt',
+              label: 'second turn',
+            },
+          ],
+          hasMore: true,
+        };
+      },
+    } as unknown as SessionDaemon;
+    const out = await callRoute(daemon, undefined, { id: SID }, {
+      start: '1',
+      limit: '1',
+    });
+    expect(seenOpts).toEqual({ start: '1', limit: '1' });
+    expect(out.status).toBe(200);
+    expect(out.body).toMatchObject({
+      start: 1,
+      totalTurns: 3,
+      hasMore: true,
+      turns: [{ ordinal: 1, turnId: 'ev-3', kind: 'prompt' }],
+    });
+  });
 });

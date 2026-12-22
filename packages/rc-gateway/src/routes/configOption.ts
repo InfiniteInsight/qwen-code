@@ -154,10 +154,15 @@ async function handleConfigOption(
       value,
       persist ? { persist: true } : undefined,
     );
+    const resultValue = (result as { value?: unknown } | undefined)?.value;
+    const effectiveValue =
+      typeof resultValue === 'string' && resultValue.length > 0
+        ? resultValue
+        : value;
     res.status(200).json({
       sessionId,
       configId: 'reasoning_effort',
-      value,
+      value: effectiveValue,
       configOptions: Array.isArray(result?.configOptions)
         ? result.configOptions
         : [],
