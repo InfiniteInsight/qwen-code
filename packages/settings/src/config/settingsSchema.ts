@@ -4096,7 +4096,7 @@ const SETTINGS_SCHEMA = {
         type: 'object',
         label: 'Built-in Agents',
         category: 'Advanced',
-        requiresRestart: true,
+        requiresRestart: false,
         default: {},
         description: 'Settings for built-in subagents.',
         showInDialog: false,
@@ -4105,7 +4105,7 @@ const SETTINGS_SCHEMA = {
             type: 'string',
             label: 'Explore Model',
             category: 'Model',
-            requiresRestart: true,
+            requiresRestart: false,
             default: 'inherit' as string,
             description:
               'Model selector for the built-in Explore subagent. Use "inherit" for the main session model, "fast" for fastModel, a model ID, or an authType:model-id selector. Custom same-name agents are unaffected.',
@@ -4158,7 +4158,7 @@ const SETTINGS_SCHEMA = {
         type: 'object',
         label: 'Model Grades',
         category: 'Model',
-        requiresRestart: true,
+        requiresRestart: false,
         default: undefined as Record<string, string> | undefined,
         description:
           'Maps semantic model grade names exposed to the Agent tool to concrete model selectors.',
@@ -4173,12 +4173,22 @@ const SETTINGS_SCHEMA = {
         type: 'array',
         label: 'Allowed Model Grades',
         category: 'Model',
-        requiresRestart: true,
+        requiresRestart: false,
         default: undefined as string[] | undefined,
         description:
           'Optional whitelist of model grade names the Agent tool may use.',
         showInDialog: false,
         items: { type: 'string' },
+      },
+      preferResidentModel: {
+        type: 'boolean',
+        label: 'Prefer Resident Model',
+        category: 'Model',
+        requiresRestart: false,
+        default: false,
+        description:
+          'When true, subagents targeting a non-resident model on a llama-swap endpoint fall back to an already-loaded model instead of triggering a VRAM eviction.',
+        showInDialog: false,
       },
       defaultBackground: {
         type: 'boolean',

@@ -23,6 +23,12 @@ describe('Session.reloadModelProvidersFromDisk auxiliary model sync', () => {
     (mockSettings as { merged: Record<string, unknown> }).merged = {
       fastModel: 'openai:qwen3-coder-flash\0https://models.example/v1',
       compactionModel: 'openai:qwen-plus',
+      agents: {
+        builtin: { exploreModel: 'inherit' },
+        modelGrades: { small: 'fast' },
+        allowedGrades: ['small'],
+        preferResidentModel: true,
+      },
       imageModel: '',
       modelProviders: {},
     };
@@ -36,13 +42,21 @@ describe('Session.reloadModelProvidersFromDisk auxiliary model sync', () => {
     expect(mockConfig.setCompactionModel).toHaveBeenCalledWith(
       'openai:qwen-plus',
     );
+    expect(mockConfig.setAgentsModelSettings).toHaveBeenCalledWith({
+      builtin: { exploreModel: 'inherit' },
+      modelGrades: { small: 'fast' },
+      allowedGrades: ['small'],
+      preferResidentModel: true,
+    });
 
     vi.mocked(mockConfig.setFastModel).mockClear();
     vi.mocked(mockConfig.setCompactionModel).mockClear();
+    vi.mocked(mockConfig.setAgentsModelSettings).mockClear();
 
     (mockSettings as { merged: Record<string, unknown> }).merged = {
       fastModel: undefined,
       compactionModel: undefined,
+      agents: undefined,
       imageModel: '',
       modelProviders: {},
     };
@@ -51,6 +65,7 @@ describe('Session.reloadModelProvidersFromDisk auxiliary model sync', () => {
 
     expect(mockConfig.setFastModel).toHaveBeenCalledWith(undefined);
     expect(mockConfig.setCompactionModel).toHaveBeenCalledWith(undefined);
+    expect(mockConfig.setAgentsModelSettings).toHaveBeenCalledWith(undefined);
   });
 
   it('still applies fastModel and compactionModel even if setImageModel rejects', async () => {
