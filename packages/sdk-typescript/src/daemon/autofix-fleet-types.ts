@@ -56,3 +56,51 @@ export interface AutofixFleetAuditTriggerResponse {
   auditSessionId?: string;
   prKey: string;
 }
+
+export interface AutofixFleetRunningEntry {
+  prKey: string;
+  sessionId: string;
+  workspaceCwd: string;
+  startedAt: string;
+  collisionGroupKey?: string;
+}
+
+export interface AutofixFleetQueuedEntry {
+  prKey: string;
+  sessionId: string;
+  workspaceCwd: string;
+  enqueuedAt: string;
+  reason: string;
+  collisionGroupKey?: string;
+}
+
+export interface DaemonAutofixPrFleetSnapshot {
+  v: 1;
+  paused: boolean;
+  maxConcurrentRounds: number;
+  centralDriverEnabled: boolean;
+  running: AutofixFleetRunningEntry[];
+  queued: AutofixFleetQueuedEntry[];
+  strictSupported?: boolean;
+  auditing?: AutofixFleetAuditEntry[];
+  auditStates?: Record<string, AutofixFleetAuditEntry>;
+  collisionGroups?: AutofixFleetCollisionGroupSummary[];
+}
+
+export interface DaemonAutofixPrFleetPauseResponse {
+  ok: true;
+  paused: true;
+}
+
+export interface DaemonAutofixPrFleetResumeResponse {
+  ok: true;
+  paused: false;
+}
+
+export interface DaemonAutofixPrFleetAuditRequest {
+  sessionId: string;
+  prKey: string;
+  workspaceId?: string;
+  workspaceCwd?: string;
+  force?: boolean;
+}

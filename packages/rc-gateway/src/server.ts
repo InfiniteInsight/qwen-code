@@ -298,6 +298,8 @@ import type { UiPrefsStore } from './uiPrefsStore.js';
 import { createHostActionRoutes } from './routes/hostActions.js';
 import type { HostActions } from './hostActions.js';
 import { createGitHubRoutes, type GitHubRouteDeps } from './routes/github.js';
+import { createScheduledTaskRoutes } from './routes/scheduledTasks.js';
+import { createPrTriageRoutes } from './routes/prTriage.js';
 import { createRoutingRouter } from './routes/routing.js';
 import { createSearchRoute, type RankedSearch } from './routes/search.js';
 import { versionCheckMiddleware } from './middleware/versionCheck.js';
@@ -2758,6 +2760,142 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
       githubRoutes.cloneStatus,
     );
   }
+
+  // Scheduled tasks CRUD (#320) - OWNER-scoped because durable cron tasks
+  // execute prompts with workspace tool access.
+  const scheduledTaskRoutes = createScheduledTaskRoutes(deps.daemon, audit);
+  app.get(
+    '/rc/scheduled-tasks',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    scheduledTaskRoutes.list,
+  );
+  app.post(
+    '/rc/scheduled-tasks',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    scheduledTaskRoutes.create,
+  );
+  app.patch(
+    '/rc/scheduled-tasks/:id',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    scheduledTaskRoutes.update,
+  );
+  app.delete(
+    '/rc/scheduled-tasks/:id',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    scheduledTaskRoutes.remove,
+  );
+  app.post(
+    '/rc/scheduled-tasks/:id/run',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    scheduledTaskRoutes.run,
+  );
+
+  // GitHub PR triage, inline merge, and autofix fleet controls (#320) -
+  // OWNER-scoped like /rc/github/*. Fleet routes mount before /:number/*.
+  const prTriageRoutes = createPrTriageRoutes(deps.daemon, audit);
+  app.get(
+    '/rc/prs/fleet',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.fleetStatus,
+  );
+  app.post(
+    '/rc/prs/fleet/pause',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.fleetPause,
+  );
+  app.post(
+    '/rc/prs/fleet/resume',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.fleetResume,
+  );
+  app.get(
+    '/rc/prs',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.list,
+  );
+  app.get(
+    '/rc/prs/:number/decision',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.decision,
+  );
+  app.get(
+    '/rc/prs/:number/merge-info',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.mergeInfo,
+  );
+  app.post(
+    '/rc/prs/:number/merge',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.merge,
+  );
+  app.post(
+    '/rc/prs/:number/auto-merge',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.enableAutoMerge,
+  );
+  app.post(
+    '/rc/prs/:number/auto-merge/disable',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.disableAutoMerge,
+  );
+  app.post(
+    '/rc/prs/:number/update-branch',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.updateBranch,
+  );
+  app.post(
+    '/rc/prs/:number/rerun-failed-checks',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.rerunFailedChecks,
+  );
 
   // POST /session/:id/approval-mode - WRITE is the floor (plan/default);
   // the in-handler OWNER gate escalates for power modes (auto-edit/auto/
