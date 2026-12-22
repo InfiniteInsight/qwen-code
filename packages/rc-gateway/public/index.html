@@ -512,6 +512,134 @@
       #model-picker-dialog::backdrop {
         background: rgba(0, 0, 0, 0.55);
       }
+      #model-picker-rows .mp-row {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        width: 100%;
+        text-align: left;
+        border: none;
+        border-bottom: 1px solid var(--g1-line);
+        background: none;
+        color: inherit;
+        padding: 0.55rem 1rem;
+        cursor: pointer;
+        font: inherit;
+      }
+      #model-picker-rows .mp-row:hover {
+        background: var(--g1-on);
+      }
+      #model-picker-rows .mp-row-main {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      #model-picker-rows .mp-name {
+        overflow-wrap: anywhere;
+      }
+      #model-picker-rows .mp-badges {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      #model-picker-rows .mp-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        line-height: 1.4;
+        border: 1px solid var(--g1-edge);
+        color: var(--g1-ink-mid);
+        background: var(--g1-band);
+        white-space: nowrap;
+      }
+      #model-picker-rows .mp-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex: 0 0 auto;
+        background: var(--g1-dot-dim);
+      }
+      #model-picker-rows .mp-health-healthy {
+        color: #7ee787;
+        border-color: rgba(63, 185, 80, 0.45);
+        background: rgba(63, 185, 80, 0.12);
+      }
+      #model-picker-rows .mp-health-healthy .mp-dot {
+        background: var(--g1-dot-idle);
+      }
+      #model-picker-rows .mp-health-degraded {
+        color: #e3b341;
+        border-color: rgba(210, 153, 34, 0.5);
+        background: rgba(210, 153, 34, 0.14);
+      }
+      #model-picker-rows .mp-health-degraded .mp-dot {
+        background: var(--g1-warn);
+      }
+      #model-picker-rows .mp-health-unhealthy {
+        color: #ff7b72;
+        border-color: rgba(248, 81, 73, 0.5);
+        background: rgba(248, 81, 73, 0.14);
+      }
+      #model-picker-rows .mp-health-unhealthy .mp-dot {
+        background: var(--g1-dot-off);
+      }
+      #model-picker-rows .mp-residency-loaded {
+        color: #7ee787;
+        border-color: rgba(63, 185, 80, 0.35);
+      }
+      #model-picker-rows .mp-residency-loaded .mp-dot {
+        background: var(--g1-dot-idle);
+      }
+      #model-picker-rows .mp-residency-unloaded {
+        color: var(--g1-ink-lo);
+      }
+      #model-picker-rows .mp-subline {
+        font-size: 0.75rem;
+        color: var(--g1-ink-lo);
+        padding-left: 1.1rem;
+        overflow-wrap: anywhere;
+      }
+      .storage-dirs {
+        margin: 8px 0;
+        font-family: ui-monospace, monospace;
+        font-size: 0.82rem;
+        line-height: 1.5;
+      }
+      .storage-dir-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 2px 0;
+        border-bottom: 1px solid var(--g1-line);
+      }
+      .storage-meta-list {
+        margin: 8px 0;
+        font-size: 0.85rem;
+        line-height: 1.45;
+        color: var(--g1-ink);
+      }
+      .storage-cats {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+        margin: 8px 0;
+      }
+      .storage-result-box {
+        margin-top: 8px;
+        padding: 8px 10px;
+        border: 1px solid var(--g1-line);
+        border-radius: 6px;
+        background: var(--g1-raise);
+        font-size: 0.84rem;
+        line-height: 1.45;
+      }
       /* #177. Every Operations, Settings and Diagnostics card is a band in
          g1's sense: the band ground under the line rule. #187 (h1): a card is
          a section of a panel screen now, always open under its own heading,
@@ -6400,6 +6528,56 @@
                 (not loaded)
               </div>
             </section>
+            <section id="daemon-storage" class="ops-card" hidden>
+              <h2>Storage &amp; cleanup</h2>
+              <div class="ops-note">
+                (daemon disk usage under ~/.qwen and manual cleanup; requires owner scope)
+              </div>
+              <div id="daemon-storage-summary" class="ops-note">(not loaded)</div>
+              <div id="daemon-storage-dirs" class="storage-dirs"></div>
+              <div id="daemon-storage-meta" class="storage-meta-list"></div>
+              <div class="storage-cats">
+                <label
+                  ><input
+                    type="checkbox"
+                    class="storage-cat-cb"
+                    value="tool-results"
+                    checked
+                  />
+                  tool-results</label
+                >
+                <label
+                  ><input
+                    type="checkbox"
+                    class="storage-cat-cb"
+                    value="updates"
+                    checked
+                  />
+                  updates</label
+                >
+                <label
+                  ><input
+                    type="checkbox"
+                    class="storage-cat-cb"
+                    value="agent-worktrees"
+                    checked
+                  />
+                  agent-worktrees</label
+                >
+              </div>
+              <div>
+                <button type="button" id="daemon-storage-refresh">Refresh</button>
+                <button type="button" id="daemon-cleanup-dryrun">
+                  Preview cleanup (dry run)
+                </button>
+                <button type="button" id="daemon-cleanup-run">Run cleanup</button>
+              </div>
+              <div
+                id="daemon-cleanup-result"
+                class="ops-note"
+                role="status"
+              ></div>
+            </section>
             <section id="watch-stream" class="ops-card">
               <h2>Stream</h2>
               <div class="ops-note">
@@ -9432,6 +9610,10 @@
         }
         if (key === 'trust') {
           void loadWorkspaceConfigApprovals(false);
+        }
+        if (key === 'diag') {
+          syncDaemonStorageCard();
+          if (canUseDaemonStorageCleanup()) void loadDaemonStorage();
         }
         if (key === 'scheduled') {
           if (!scheduledTasksOn()) {
@@ -13946,11 +14128,180 @@
         }
       });
 
-      // Model picker (footer model name, issue #52): tapping the name opens
-      // a <dialog> listing ctxInfo.availableModels, current one marked.
-      // Picking a row closes the dialog and fires the switch; picking the
-      // current model, Cancel, Escape, or a tap on the backdrop just closes
-      // it with no change.
+      // Model picker (footer model name, issue #52) + model health badges (#319):
+      // tapping the name opens a <dialog> listing ctxInfo.availableModels,
+      // current one marked. When owner/capable, best-effort fetches
+      // GET /rc/daemon/model-health (and /rc/llama-swap residency) so rows show
+      // compact health and residency pills without blocking dialog open.
+      let modelHealthRoutes = [];
+      let modelLlamaSwapModels = [];
+      let modelPickerFetchGen = 0;
+
+      function canReadDaemonModelHealth() {
+        const rc = caps && caps.remoteControl;
+        return !!(
+          rc &&
+          rc.daemonModelHealth === true &&
+          rc.ownerScope === true
+        );
+      }
+
+      function findModelHealthRoute(model, routes) {
+        if (!model || !Array.isArray(routes) || routes.length === 0) return null;
+        const modelId = typeof model.modelId === 'string' ? model.modelId : '';
+        const authType = typeof model.authType === 'string' ? model.authType : '';
+        const name = typeof model.name === 'string' ? model.name : '';
+        if (modelId && authType) {
+          const exactAuth = routes.find(
+            (r) => r && r.modelId === modelId && r.authType === authType,
+          );
+          if (exactAuth) return exactAuth;
+        }
+        const byId = modelId
+          ? routes.filter((r) => r && r.modelId === modelId)
+          : [];
+        if (byId.length > 0) {
+          const preferred = byId.find((r) => r.status && r.status !== 'unknown');
+          return preferred || byId[0];
+        }
+        if (name && name !== modelId) {
+          const byName = routes.filter((r) => r && r.modelId === name);
+          if (byName.length === 1) return byName[0];
+        }
+        return null;
+      }
+
+      function formatModelHealthBadge(route) {
+        if (!route || typeof route !== 'object') return null;
+        const status = typeof route.status === 'string' ? route.status : '';
+        if (
+          status !== 'healthy' &&
+          status !== 'degraded' &&
+          status !== 'unhealthy'
+        ) {
+          return null;
+        }
+        const parts = [status];
+        const tps =
+          typeof route.outputTokensPerSec === 'number' &&
+          Number.isFinite(route.outputTokensPerSec) &&
+          route.outputTokensPerSec > 0
+            ? route.outputTokensPerSec
+            : typeof route.generationTokensPerSec === 'number' &&
+                Number.isFinite(route.generationTokensPerSec) &&
+                route.generationTokensPerSec > 0
+              ? route.generationTokensPerSec
+              : null;
+        if (tps !== null) {
+          const formattedTps =
+            tps >= 10 ? String(Math.round(tps)) : tps.toFixed(1);
+          parts.push(formattedTps + ' tok/s');
+        }
+        const ttft =
+          typeof route.ttftP50Ms === 'number' &&
+          Number.isFinite(route.ttftP50Ms) &&
+          route.ttftP50Ms > 0
+            ? route.ttftP50Ms
+            : null;
+        if (ttft !== null) {
+          const formattedTtft =
+            ttft >= 1000
+              ? (ttft / 1000).toFixed(1) + 's TTFT'
+              : Math.round(ttft) + 'ms TTFT';
+          parts.push(formattedTtft);
+        }
+        const detailParts = [];
+        if (
+          typeof route.errorRate === 'number' &&
+          Number.isFinite(route.errorRate) &&
+          route.errorRate > 0
+        ) {
+          const pct = Math.round(route.errorRate * 100);
+          detailParts.push(pct + '% error rate');
+        }
+        if (typeof route.note === 'string' && route.note.trim()) {
+          detailParts.push(route.note.trim());
+        } else if (
+          route.lastError &&
+          typeof route.lastError === 'object' &&
+          typeof route.lastError.message === 'string' &&
+          route.lastError.message.trim()
+        ) {
+          detailParts.push(route.lastError.message.trim());
+        } else if (
+          route.lastError &&
+          typeof route.lastError === 'object' &&
+          typeof route.lastError.failureReason === 'string' &&
+          route.lastError.failureReason.trim()
+        ) {
+          detailParts.push(route.lastError.failureReason.trim());
+        }
+        return {
+          status,
+          label: parts.join(' · '),
+          detail: detailParts.join(' - '),
+        };
+      }
+
+      function findLlamaSwapResidency(model, swapModels) {
+        if (!model || !Array.isArray(swapModels) || swapModels.length === 0) {
+          return null;
+        }
+        const modelId = typeof model.modelId === 'string' ? model.modelId : '';
+        const name = typeof model.name === 'string' ? model.name : '';
+        const match = swapModels.find((sm) => {
+          if (!sm || typeof sm !== 'object') return false;
+          if (sm.id === modelId || (name && sm.id === name)) return true;
+          if (Array.isArray(sm.aliases)) {
+            return (
+              (modelId && sm.aliases.includes(modelId)) ||
+              (name && sm.aliases.includes(name))
+            );
+          }
+          return false;
+        });
+        return match ? { loaded: !!match.loaded } : null;
+      }
+
+      async function fetchModelPickerMetadata(gen) {
+        if (!token()) return;
+        const dlg = $('model-picker-dialog');
+        const filterInput = $('model-picker-filter');
+        const rc = caps && caps.remoteControl;
+        const isOwner = !!(rc && rc.ownerScope === true);
+        const rerenderIfOpen = () => {
+          if (gen === modelPickerFetchGen && dlg && dlg.open) {
+            renderModelPickerRows(filterInput ? filterInput.value : '');
+          }
+        };
+        if (canReadDaemonModelHealth()) {
+          fetch('/rc/daemon/model-health', {
+            headers: { Authorization: 'Bearer ' + token() },
+          })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+              if (data && Array.isArray(data.routes)) {
+                modelHealthRoutes = data.routes;
+                rerenderIfOpen();
+              }
+            })
+            .catch(() => {});
+        }
+        if (isOwner) {
+          fetch('/rc/llama-swap', {
+            headers: { Authorization: 'Bearer ' + token() },
+          })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+              if (data && data.available && Array.isArray(data.models)) {
+                modelLlamaSwapModels = data.models;
+                rerenderIfOpen();
+              }
+            })
+            .catch(() => {});
+        }
+      }
+
       function openModelPicker() {
         if (!ctxInfo || !ctxInfo.availableModels || ctxInfo.availableModels.length === 0) {
           return;
@@ -13961,6 +14312,8 @@
         renderModelPickerRows('');
         dlg.showModal();
         filterInput.focus();
+        modelPickerFetchGen += 1;
+        void fetchModelPickerMetadata(modelPickerFetchGen);
       }
 
       // Renders #model-picker-rows filtered by a case-insensitive substring
@@ -13971,7 +14324,7 @@
       function renderModelPickerRows(query) {
         const dlg = $('model-picker-dialog');
         const rows = $('model-picker-rows');
-        rows.innerHTML = '';
+        rows.textContent = '';
         const needle = query.trim().toLowerCase();
         const matches = ctxInfo.availableModels.filter(
           (m) =>
@@ -13990,17 +14343,64 @@
         for (const m of matches) {
           const row = document.createElement('button');
           row.type = 'button';
+          row.className = 'mp-row';
           const current = m.modelId === ctxInfo.currentModelId;
-          row.textContent = (current ? '✓ ' : '   ') + m.name;
-          row.style.display = 'block';
-          row.style.width = '100%';
-          row.style.textAlign = 'left';
-          row.style.border = 'none';
-          row.style.background = 'none';
-          row.style.padding = '0.5rem 1rem';
-          row.style.cursor = 'pointer';
-          row.style.font = 'inherit';
-          if (current) row.style.fontWeight = '600';
+          const main = document.createElement('div');
+          main.className = 'mp-row-main';
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'mp-name';
+          nameSpan.textContent = (current ? '✓ ' : '   ') + m.name;
+          if (current) nameSpan.style.fontWeight = '600';
+          main.appendChild(nameSpan);
+
+          const residency = findLlamaSwapResidency(m, modelLlamaSwapModels);
+          const healthRoute = findModelHealthRoute(m, modelHealthRoutes);
+          const health = formatModelHealthBadge(healthRoute);
+          if (residency || health) {
+            const badges = document.createElement('span');
+            badges.className = 'mp-badges';
+            if (residency) {
+              const rPill = document.createElement('span');
+              rPill.className =
+                'mp-pill ' +
+                (residency.loaded
+                  ? 'mp-residency-loaded'
+                  : 'mp-residency-unloaded');
+              const rDot = document.createElement('span');
+              rDot.className = 'mp-dot';
+              rPill.appendChild(rDot);
+              const rTxt = document.createElement('span');
+              rTxt.textContent = residency.loaded ? 'loaded' : 'unloaded';
+              rPill.appendChild(rTxt);
+              badges.appendChild(rPill);
+            }
+            if (health) {
+              const hPill = document.createElement('span');
+              hPill.className = 'mp-pill mp-health-' + health.status;
+              if (health.detail) hPill.title = health.detail;
+              const hDot = document.createElement('span');
+              hDot.className = 'mp-dot';
+              hPill.appendChild(hDot);
+              const hTxt = document.createElement('span');
+              hTxt.textContent = health.label;
+              hPill.appendChild(hTxt);
+              badges.appendChild(hPill);
+            }
+            main.appendChild(badges);
+          }
+          row.appendChild(main);
+
+          if (
+            health &&
+            health.detail &&
+            (health.status === 'degraded' || health.status === 'unhealthy')
+          ) {
+            const sub = document.createElement('div');
+            sub.className = 'mp-subline';
+            sub.textContent = health.detail;
+            row.appendChild(sub);
+          }
+
           row.addEventListener('click', () => {
             dlg.close();
             if (!current) void switchModel(m.modelId);
@@ -18568,7 +18968,16 @@
         const models = st.models || {};
         const availableModels = (models.availableModels || [])
           .filter((m) => m && typeof m.modelId === 'string')
-          .map((m) => ({ modelId: m.modelId, name: clean(m.name || m.modelId) }));
+          .map((m) => ({
+            modelId: m.modelId,
+            name: clean(m.name || m.modelId),
+            authType:
+              typeof m.authType === 'string'
+                ? m.authType
+                : m._meta && typeof m._meta.authType === 'string'
+                  ? m._meta.authType
+                  : '',
+          }));
         const currentModelId =
           typeof models.currentModelId === 'string' ? models.currentModelId : '';
         const current = availableModels.find((m) => m.modelId === currentModelId);
@@ -24315,6 +24724,8 @@
         // issue #33: the overlays section shares the same gate.
         renderPermOverlaysSection();
         if (permRulesGate()) void loadPermOverlays(false);
+        // #319: show owner-only daemon storage & cleanup card in Diagnostics.
+        syncDaemonStorageCard();
       }
 
       function compareSemver(a, b) {
@@ -42070,6 +42481,292 @@
         }
         renderRows(out, rows);
       };
+
+      // #319: Diagnostics Storage & cleanup card (owner-only).
+      function canUseDaemonStorageCleanup() {
+        const rc = caps && caps.remoteControl;
+        return !!(
+          rc &&
+          rc.daemonStorageCleanup === true &&
+          rc.ownerScope === true
+        );
+      }
+
+      function syncDaemonStorageCard() {
+        const sec = $('daemon-storage');
+        if (!sec) return;
+        sec.hidden = !canUseDaemonStorageCleanup();
+      }
+
+      function formatStorageBytes(bytes) {
+        const n = typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+        if (n < 1024) return Math.round(n) + ' B';
+        const kib = n / 1024;
+        if (kib < 1024) return kib.toFixed(kib >= 100 ? 0 : 1) + ' KiB';
+        const mib = kib / 1024;
+        if (mib < 1024) return mib.toFixed(mib >= 100 ? 0 : 1) + ' MiB';
+        const gib = mib / 1024;
+        return gib.toFixed(gib >= 100 ? 0 : 2) + ' GiB';
+      }
+
+      function formatStorageTimestamp(iso) {
+        if (typeof iso !== 'string' || !iso) return '(never)';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return iso;
+        return d.toLocaleString();
+      }
+
+      function getSelectedCleanupCategories() {
+        const nodes = document.querySelectorAll('.storage-cat-cb');
+        const out = [];
+        for (const el of nodes) {
+          if (el && el.checked && typeof el.value === 'string' && el.value) {
+            out.push(el.value);
+          }
+        }
+        return out;
+      }
+
+      function setStorageCleanupBusy(busy) {
+        const refreshBtn = $('daemon-storage-refresh');
+        const dryBtn = $('daemon-cleanup-dryrun');
+        const runBtn = $('daemon-cleanup-run');
+        if (refreshBtn) refreshBtn.disabled = busy;
+        if (dryBtn) dryBtn.disabled = busy;
+        if (runBtn) runBtn.disabled = busy;
+      }
+
+      function renderDaemonStorageData(inventory, cleanupStatusResp) {
+        const summaryEl = $('daemon-storage-summary');
+        const dirsEl = $('daemon-storage-dirs');
+        const metaEl = $('daemon-storage-meta');
+        if (!summaryEl || !dirsEl || !metaEl) return;
+        dirsEl.textContent = '';
+        metaEl.textContent = '';
+
+        if (inventory && typeof inventory === 'object') {
+          const sum = inventory.reclaimableSummary || {};
+          const topBytes = Number(sum.topLevelDirsBytes || 0);
+          const wtReclaim = Number(sum.reclaimableWorktreeBytes || 0);
+          const largeCount = Array.isArray(inventory.largeTranscripts)
+            ? inventory.largeTranscripts.length
+            : 0;
+          summaryEl.textContent =
+            '~/.qwen total: ' +
+            formatStorageBytes(topBytes) +
+            ' | reclaimable worktrees: ' +
+            formatStorageBytes(wtReclaim) +
+            ' | large transcripts: ' +
+            largeCount +
+            (inventory.truncated ? ' (scan truncated)' : '');
+
+          const dirs = Array.isArray(inventory.topLevelDirs)
+            ? inventory.topLevelDirs
+            : [];
+          const existingDirs = dirs
+            .filter((d) => d && d.exists)
+            .sort((a, b) => Number(b.bytes || 0) - Number(a.bytes || 0));
+          for (const d of existingDirs) {
+            const row = document.createElement('div');
+            row.className = 'storage-dir-row';
+            const left = document.createElement('span');
+            left.textContent = String(d.name || '');
+            const right = document.createElement('span');
+            right.textContent =
+              formatStorageBytes(d.bytes) +
+              ' (' +
+              Number(d.files || 0) +
+              ' files)';
+            row.appendChild(left);
+            row.appendChild(right);
+            dirsEl.appendChild(row);
+          }
+
+          const wtLine = document.createElement('div');
+          wtLine.textContent =
+            'Worktrees: ' +
+            Number(sum.worktreeCount || 0) +
+            ' total (' +
+            Number(sum.inUseWorktreeCount || 0) +
+            ' in use), ' +
+            formatStorageBytes(sum.totalWorktreeBytes) +
+            ' total, ' +
+            formatStorageBytes(sum.reclaimableWorktreeBytes) +
+            ' reclaimable';
+          metaEl.appendChild(wtLine);
+
+          const trLine = document.createElement('div');
+          trLine.textContent =
+            'Large transcripts: ' +
+            largeCount +
+            ' (' +
+            formatStorageBytes(sum.largeTranscriptsBytes) +
+            ') | Backups: ' +
+            formatStorageBytes(sum.backupBytes);
+          metaEl.appendChild(trLine);
+        }
+
+        if (cleanupStatusResp && cleanupStatusResp.cleanupStatus) {
+          const cs = cleanupStatusResp.cleanupStatus;
+          const last = cs.lastRun;
+          const lastLine = document.createElement('div');
+          if (last) {
+            lastLine.textContent =
+              'Last cleanup (' +
+              String(last.reason || 'manual') +
+              '): ' +
+              formatStorageTimestamp(last.finishedAt || last.startedAt) +
+              ' - ' +
+              Number(last.totalRemoved || 0) +
+              ' removed, ' +
+              formatStorageBytes(last.totalReclaimedBytes) +
+              ' reclaimed' +
+              (cs.running ? ' [running now]' : '');
+          } else {
+            lastLine.textContent =
+              'Last cleanup: none recorded' +
+              (cs.running ? ' [running now]' : '');
+          }
+          metaEl.appendChild(lastLine);
+        }
+      }
+
+      function renderDaemonCleanupResult(result) {
+        const el = $('daemon-cleanup-result');
+        if (!el) return;
+        el.textContent = '';
+        if (!result || !result.cleanup) return;
+        const c = result.cleanup;
+        const box = document.createElement('div');
+        box.className = 'storage-result-box';
+        const head = document.createElement('div');
+        head.style.fontWeight = '600';
+        head.textContent =
+          (c.dryRun ? 'Dry-run preview: ' : 'Cleanup complete: ') +
+          Number(c.totalRemoved || 0) +
+          ' item' +
+          (Number(c.totalRemoved || 0) === 1 ? '' : 's') +
+          (c.dryRun ? ' would be removed, ' : ' removed, ') +
+          formatStorageBytes(c.totalReclaimedBytes) +
+          (c.dryRun ? ' reclaimable' : ' reclaimed') +
+          (Number(c.totalErrors || 0) > 0
+            ? ' (' + Number(c.totalErrors) + ' errors)'
+            : '');
+        box.appendChild(head);
+        const cats = Array.isArray(c.categories) ? c.categories : [];
+        for (const cat of cats) {
+          const line = document.createElement('div');
+          let text =
+            String(cat.category || '') +
+            ': ' +
+            Number(cat.removed || 0) +
+            ' items, ' +
+            formatStorageBytes(cat.reclaimedBytes);
+          if (cat.skipped) {
+            text += ' (skipped' + (cat.skipReason ? ': ' + cat.skipReason : '') + ')';
+          } else if (Number(cat.errors || 0) > 0) {
+            text += ' (' + Number(cat.errors) + ' errors)';
+          }
+          line.textContent = text;
+          box.appendChild(line);
+        }
+        el.appendChild(box);
+      }
+
+      async function loadDaemonStorage() {
+        if (!token() || !canUseDaemonStorageCleanup()) return;
+        const summaryEl = $('daemon-storage-summary');
+        const dirsEl = $('daemon-storage-dirs');
+        const metaEl = $('daemon-storage-meta');
+        if (summaryEl) summaryEl.textContent = 'loading\u2026';
+        setStorageCleanupBusy(true);
+        try {
+          const [invRes, statusRes] = await Promise.all([
+            rcCall('/rc/daemon/storage/inventory'),
+            rcCall('/rc/daemon/cleanup'),
+          ]);
+          if (!invRes.ok && !statusRes.ok) {
+            if (dirsEl) dirsEl.textContent = '';
+            if (metaEl) metaEl.textContent = '';
+            if (summaryEl) {
+              summaryEl.textContent =
+                'storage read failed: ' + rcDetail(invRes);
+            }
+            return;
+          }
+          renderDaemonStorageData(
+            invRes.ok ? invRes.body : null,
+            statusRes.ok ? statusRes.body : null,
+          );
+          if (!invRes.ok && summaryEl) {
+            summaryEl.textContent =
+              'storage inventory unavailable: ' + rcDetail(invRes);
+          }
+        } finally {
+          setStorageCleanupBusy(false);
+        }
+      }
+
+      async function runDaemonCleanupAction(dryRun) {
+        if (!token()) return setStatus('pair first');
+        const resultEl = $('daemon-cleanup-result');
+        const categories = getSelectedCleanupCategories();
+        if (categories.length === 0) {
+          if (resultEl) {
+            resultEl.textContent = 'Select at least one cleanup category.';
+          }
+          return;
+        }
+        if (!dryRun) {
+          const ok = window.confirm(
+            'Run daemon cleanup for: ' +
+              categories.join(', ') +
+              '? This deletes old cached files and reclaimable artifacts.',
+          );
+          if (!ok) return;
+        }
+        if (resultEl) {
+          resultEl.textContent = dryRun
+            ? 'Running dry-run preview\u2026'
+            : 'Running cleanup\u2026';
+        }
+        setStorageCleanupBusy(true);
+        try {
+          const r = await rcCall('/rc/daemon/cleanup', {
+            method: 'POST',
+            body: JSON.stringify({ dryRun: !!dryRun, categories }),
+          });
+          if (!r.ok) {
+            if (r.status === 409) {
+              if (resultEl) {
+                resultEl.textContent =
+                  'Cleanup is already running on the daemon. Try again shortly.';
+              }
+            } else if (resultEl) {
+              resultEl.textContent = 'Cleanup failed: ' + rcDetail(r);
+            }
+            return;
+          }
+          renderDaemonCleanupResult(r.body);
+          if (!dryRun) {
+            await loadDaemonStorage();
+          }
+        } finally {
+          setStorageCleanupBusy(false);
+        }
+      }
+
+      if ($('daemon-storage-refresh')) {
+        $('daemon-storage-refresh').onclick = () => void loadDaemonStorage();
+      }
+      if ($('daemon-cleanup-dryrun')) {
+        $('daemon-cleanup-dryrun').onclick = () =>
+          void runDaemonCleanupAction(true);
+      }
+      if ($('daemon-cleanup-run')) {
+        $('daemon-cleanup-run').onclick = () =>
+          void runDaemonCleanupAction(false);
+      }
 
       $('inv-load').onclick = async () => {
         if (!token()) return setStatus('pair first');

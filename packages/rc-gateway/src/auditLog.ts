@@ -266,6 +266,8 @@ export type AuditAction =
   | 'routing_workspace_held'
   | 'workspace_config_approved'
   | 'session_daemon_restarted'
+  // #319: daemon storage cleanup run (dry-run or live).
+  | 'daemon_cleanup'
   // #320: scheduled tasks and PR triage / inline merge actions.
   | 'scheduled_task_created'
   | 'scheduled_task_updated'
@@ -460,6 +462,7 @@ const AUDIT_ACTIONS_LIST = [
   'routing_workspace_held',
   'workspace_config_approved',
   'session_daemon_restarted',
+  'daemon_cleanup',
   'scheduled_task_created',
   'scheduled_task_updated',
   'scheduled_task_deleted',

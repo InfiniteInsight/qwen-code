@@ -157,6 +157,12 @@ import { createPeersRoute } from './routes/peers.js';
 import type { BrowsePeers } from './routes/peers.js';
 import { createGpuRoute } from './routes/gpu.js';
 import { createLlamaSwapRoute } from './routes/llamaSwap.js';
+import { createDaemonModelHealthRoute } from './routes/daemonModelHealth.js';
+import {
+  createDaemonCleanupRunRoute,
+  createDaemonCleanupStatusRoute,
+  createDaemonStorageInventoryRoute,
+} from './routes/daemonStorage.js';
 import {
   createIdleToggleRoute,
   createIdleStatusRoute,
@@ -2687,6 +2693,30 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
       createLlamaSwapRoute(deps.llamaSwapProbe),
     );
   }
+
+  // #319: process-global daemon model health, storage inventory, and cleanup
+  // control routes. OWNER-only; relays to the primary/default daemon.
+  app.get(
+    '/rc/daemon/model-health',
+    requireScope(OWNER, audit),
+    createDaemonModelHealthRoute(deps.daemon),
+  );
+  app.get(
+    '/rc/daemon/storage/inventory',
+    requireScope(OWNER, audit),
+    createDaemonStorageInventoryRoute(deps.daemon),
+  );
+  app.get(
+    '/rc/daemon/cleanup',
+    requireScope(OWNER, audit),
+    createDaemonCleanupStatusRoute(deps.daemon),
+  );
+  app.post(
+    '/rc/daemon/cleanup',
+    requireScope(OWNER, audit),
+    express.json(),
+    createDaemonCleanupRunRoute(deps.daemon, audit),
+  );
 
   // GET /rc/host/actions and POST /rc/host/actions/:name/start (#192):
   // gateway-global, OWNER-scoped, no session lock and no daemon call, like

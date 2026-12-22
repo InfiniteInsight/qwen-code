@@ -36,6 +36,7 @@ import { WorkspaceSessionHistory } from './session-portability/workspace-session
 import { parseSessionGenerationEvent } from './sessionGenerationEvent.js';
 import * as modelConfigRequests from './model-configuration-requests.js';
 import type * as Cleanup from './cleanup-types.js';
+import type * as StorageInventory from './storage-inventory-types.js';
 import type * as ScheduledTasks from './scheduled-tasks-types.js';
 import type * as AutofixFleet from './autofix-fleet-types.js';
 import * as InboxAgent from './inbox-agent.js';
@@ -1900,6 +1901,26 @@ export class DaemonClient {
   ): Promise<InboxAgent.DaemonInboxAutopilotResult> {
     return this.jsonRequest(
       ...InboxAgent.setInboxAutopilotRequest(request, signal),
+    );
+  }
+
+  /** Read a bounded inventory of daemon storage and reclaimable disk usage. */
+  async getDaemonStorageInventory(
+    options?: StorageInventory.DaemonStorageInventoryOptions,
+  ): Promise<StorageInventory.DaemonStorageInventory> {
+    const params = new URLSearchParams();
+    if (options?.topN !== undefined) {
+      params.set('topN', String(options.topN));
+    }
+    if (options?.maxDurationMs !== undefined) {
+      params.set('maxDurationMs', String(options.maxDurationMs));
+    }
+    const query = params.toString();
+    const suffix = query ? `?${query}` : '';
+    return await this.jsonRequest<StorageInventory.DaemonStorageInventory>(
+      `/daemon/storage/inventory${suffix}`,
+      'GET /daemon/storage/inventory',
+      { mode: 'rest', ...(options?.signal ? { signal: options.signal } : {}) },
     );
   }
 

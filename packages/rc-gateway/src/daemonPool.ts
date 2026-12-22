@@ -98,6 +98,12 @@ import {
   type DaemonWriteMemoryRequest,
   type DaemonWriteMemoryResult,
   type DaemonReloadResponse,
+  type DaemonModelHealthResponse,
+  type DaemonStorageInventory,
+  type DaemonStorageInventoryOptions,
+  type DaemonCleanupStatusResponse,
+  type DaemonCleanupRunRequest,
+  type DaemonCleanupRunResponse,
 } from '@qwen-code/sdk/daemon';
 import {
   requireWorkspaceCwd,
@@ -1373,6 +1379,25 @@ export interface SessionDaemon {
     sessionId: string,
     opts?: DaemonRestartOptions,
   ): Promise<DaemonRestartResult>;
+
+  // -- Daemon-global model health, storage inventory, and cleanup (#319) --
+  // Optional so lightweight test fakes need not implement them; signatures
+  // match `DaemonClient` verbatim (D61) so a bare `DaemonClient` structurally
+  // satisfies `SessionDaemon`.
+  daemonModelHealth?(options?: {
+    refresh?: boolean;
+    signal?: AbortSignal;
+  }): Promise<DaemonModelHealthResponse>;
+  getDaemonStorageInventory?(
+    options?: DaemonStorageInventoryOptions,
+  ): Promise<DaemonStorageInventory>;
+  getDaemonCleanupStatus?(
+    signal?: AbortSignal,
+  ): Promise<DaemonCleanupStatusResponse>;
+  runDaemonCleanup?(
+    request?: DaemonCleanupRunRequest,
+    signal?: AbortSignal,
+  ): Promise<DaemonCleanupRunResponse>;
 
   // -- Scheduled tasks (#320) -------------------------------------------
   // Optional per D61 so stubs and older clients keep compiling cleanly.
@@ -4201,6 +4226,40 @@ export class DaemonPool implements SessionDaemon {
 
   capabilities(): Promise<DaemonCapabilities> {
     return this.withDefaultDeathTrigger((client) => client.capabilities());
+  }
+
+  daemonModelHealth(options?: {
+    refresh?: boolean;
+    signal?: AbortSignal;
+  }): Promise<DaemonModelHealthResponse> {
+    return this.withDefaultDeathTrigger((client) =>
+      client.daemonModelHealth(options),
+    );
+  }
+
+  getDaemonStorageInventory(
+    options?: DaemonStorageInventoryOptions,
+  ): Promise<DaemonStorageInventory> {
+    return this.withDefaultDeathTrigger((client) =>
+      client.getDaemonStorageInventory(options),
+    );
+  }
+
+  getDaemonCleanupStatus(
+    signal?: AbortSignal,
+  ): Promise<DaemonCleanupStatusResponse> {
+    return this.withDefaultDeathTrigger((client) =>
+      client.getDaemonCleanupStatus(signal),
+    );
+  }
+
+  runDaemonCleanup(
+    request?: DaemonCleanupRunRequest,
+    signal?: AbortSignal,
+  ): Promise<DaemonCleanupRunResponse> {
+    return this.withDefaultDeathTrigger((client) =>
+      client.runDaemonCleanup(request, signal),
+    );
   }
 
   async listWorkspaceSessions(

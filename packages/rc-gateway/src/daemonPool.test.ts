@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   DaemonPool,
   DefaultDaemonUnavailableError,
@@ -3238,6 +3238,115 @@ describe('DaemonPool reconciles with sessions the daemon reaped (#154)', () => {
 
     releaseSpawnB();
     await pendingB;
+  });
+});
+
+describe('DaemonPool daemon-global model health, storage inventory, and cleanup (#319)', () => {
+  it('delegates all 4 daemon-global methods to the default daemon', async () => {
+    const healthResp = {
+      v: 1 as const,
+      generatedAt: 1000,
+      windowMs: 60_000,
+      activeSessionWindowMs: 60_000,
+      routes: [],
+    };
+    const inventoryResp = {
+      generatedAt: '2026-12-22T00:00:00.000Z',
+      truncated: false,
+      qwenHome: '/home/user/.qwen',
+      topLevelDirs: [],
+      worktrees: [],
+      largeTranscripts: [],
+      backups: [],
+      reclaimableSummary: {
+        totalWorktreeBytes: 0,
+        reclaimableWorktreeBytes: 0,
+        inUseWorktreeBytes: 0,
+        worktreeCount: 0,
+        inUseWorktreeCount: 0,
+        topLevelDirsBytes: 0,
+        largeTranscriptsBytes: 0,
+        backupBytes: 0,
+      },
+    };
+    const cleanupStatusResp = {
+      categories: ['tool-results' as const, 'updates' as const, 'agent-worktrees' as const],
+      cleanupStatus: {
+        enabled: true,
+        running: false,
+        intervalMs: 86_400_000,
+        lastRun: null,
+      },
+    };
+    const cleanupRunResp = {
+      cleanup: {
+        dryRun: true,
+        reason: 'manual' as const,
+        startedAt: '2026-12-22T00:00:00.000Z',
+        finishedAt: '2026-12-22T00:00:01.000Z',
+        durationMs: 1000,
+        totalRemoved: 1,
+        totalReclaimedBytes: 512,
+        totalErrors: 0,
+        categories: [],
+      },
+      cleanupStatus: cleanupStatusResp.cleanupStatus,
+    };
+
+    const defaultDaemon = {
+      ...fakeClient('/home/evan'),
+      daemonModelHealth: vi.fn(async () => healthResp),
+      getDaemonStorageInventory: vi.fn(async () => inventoryResp),
+      getDaemonCleanupStatus: vi.fn(async () => cleanupStatusResp),
+      runDaemonCleanup: vi.fn(async () => cleanupRunResp),
+    } as unknown as DaemonClient;
+
+    const pool = new DaemonPool({
+      defaultDaemon,
+      defaultWorkspaceCwd: '/home/evan',
+      spawn: async (cwd) => ({
+        client: fakeClient(cwd),
+        stop: async () => {},
+        workspaceCwd: cwd,
+      }),
+    });
+
+    const ac = new AbortController();
+    await expect(
+      pool.daemonModelHealth({ refresh: true, signal: ac.signal }),
+    ).resolves.toEqual(healthResp);
+    expect(defaultDaemon.daemonModelHealth).toHaveBeenCalledWith({
+      refresh: true,
+      signal: ac.signal,
+    });
+
+    await expect(
+      pool.getDaemonStorageInventory({
+        topN: 5,
+        maxDurationMs: 2000,
+        signal: ac.signal,
+      }),
+    ).resolves.toEqual(inventoryResp);
+    expect(defaultDaemon.getDaemonStorageInventory).toHaveBeenCalledWith({
+      topN: 5,
+      maxDurationMs: 2000,
+      signal: ac.signal,
+    });
+
+    await expect(pool.getDaemonCleanupStatus(ac.signal)).resolves.toEqual(
+      cleanupStatusResp,
+    );
+    expect(defaultDaemon.getDaemonCleanupStatus).toHaveBeenCalledWith(ac.signal);
+
+    await expect(
+      pool.runDaemonCleanup({ dryRun: true, categories: ['updates'] }, ac.signal),
+    ).resolves.toEqual(cleanupRunResp);
+    expect(defaultDaemon.runDaemonCleanup).toHaveBeenCalledWith(
+      { dryRun: true, categories: ['updates'] },
+      ac.signal,
+    );
+
+    await pool.stopAll();
   });
 });
 
