@@ -265,7 +265,9 @@ export type AuditAction =
   | 'policy_workspace_held'
   | 'routing_workspace_held'
   | 'workspace_config_approved'
-  | 'session_daemon_restarted';
+  | 'session_daemon_restarted'
+  // #319: daemon storage cleanup run (dry-run or live).
+  | 'daemon_cleanup';
 
 const AUDIT_ACTIONS_LIST = [
   'pairing_redeemed',
@@ -448,6 +450,7 @@ const AUDIT_ACTIONS_LIST = [
   'routing_workspace_held',
   'workspace_config_approved',
   'session_daemon_restarted',
+  'daemon_cleanup',
 ] as const satisfies readonly AuditAction[];
 
 type MissingAuditActions = Exclude<

@@ -30,6 +30,15 @@ export type {
   DaemonInboxUndoResult,
 } from './inbox-agent.js';
 export type {
+  DaemonStorageInventory,
+  DaemonStorageInventoryBackupFile,
+  DaemonStorageInventoryOptions,
+  DaemonStorageInventoryReclaimableSummary,
+  DaemonStorageInventoryTopLevelDir,
+  DaemonStorageInventoryTranscript,
+  DaemonStorageInventoryWorktree,
+} from './storage-inventory-types.js';
+export type {
   DaemonCleanupCategory,
   DaemonCleanupCategoryReport,
   DaemonCleanupLastRunSummary,

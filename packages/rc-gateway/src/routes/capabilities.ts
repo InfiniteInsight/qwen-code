@@ -397,6 +397,13 @@ export function createCapabilityRoute(deps: {
       githubClone: deps.githubClone === true,
       // #242: the OWNER /rc/workspace-config-approvals routes are mounted.
       workspaceConfigApprovals: deps.workspaceConfigApprovals === true,
+      // #319: OWNER daemon model-health and storage-cleanup routes are mounted.
+      ...(audience === 'full'
+        ? {
+            daemonModelHealth: true,
+            daemonStorageCleanup: true,
+          }
+        : {}),
     };
     if (deps.costTracking) {
       remoteControl.costTracking = {
