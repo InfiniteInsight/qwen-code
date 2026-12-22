@@ -47,6 +47,12 @@ export {
   QWEN_OAUTH_MODELS,
 } from './constants.js';
 
+export {
+  probeResidentModels,
+  clearResidentModelProbeCache,
+  type ResidentModelProbeOptions,
+} from './resident-model-probe.js';
+
 // Model configuration resolver
 export {
   resolveModelConfig,

@@ -105,4 +105,80 @@ describe('createServeApp settings.json modelProviders hot-reload', () => {
       await lifecycle?.close();
     }
   });
+
+  it('hot-reloads and broadcasts settings_changed for agents when exploreModel, modelGrades, or preferResidentModel change on disk', async () => {
+    const publishWorkspaceEvent = vi.fn();
+    const bridge = {
+      sessionCount: 0,
+      listSessions: () => [],
+      publishWorkspaceEvent,
+      async shutdown() {},
+      killAllSync() {},
+    } as unknown as AcpSessionBridge;
+
+    const daemonLog = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      debug: vi.fn(),
+    };
+    const app = createServeApp(
+      {
+        hostname: '127.0.0.1',
+        port: 4170,
+        mode: 'http-bridge',
+        workspace,
+      },
+      daemonLog as unknown as Parameters<typeof createServeApp>[1],
+      {
+        bridge,
+        primaryWorkspaceTrusted: true,
+        watchSettingsOnDisk: true,
+      },
+    );
+    const lifecycle = getServeAppLifecycle(app);
+
+    try {
+      await new Promise((r) => setTimeout(r, 150));
+      const updatedAgents = {
+        builtin: { exploreModel: 'inherit' },
+        modelGrades: { fast: 'm1' },
+        allowedGrades: ['fast'],
+        preferResidentModel: true,
+      };
+      await fs.writeFile(
+        path.join(qwenHome, 'settings.json'),
+        JSON.stringify({
+          modelProviders: { openai: [{ id: 'm1' }] },
+          agents: updatedAgents,
+        }),
+        'utf8',
+      );
+
+      await vi.waitFor(
+        () => {
+          expect(publishWorkspaceEvent).toHaveBeenCalledWith(
+            expect.objectContaining({
+              type: 'settings_changed',
+              data: expect.objectContaining({
+                key: 'agents',
+                value: expect.objectContaining(updatedAgents),
+              }),
+            }),
+          );
+        },
+        { timeout: 5000 },
+      );
+      expect(publishWorkspaceEvent).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'settings_changed',
+          data: expect.objectContaining({
+            key: 'modelProviders',
+          }),
+        }),
+      );
+    } finally {
+      await lifecycle?.close();
+    }
+  });
 });

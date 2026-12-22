@@ -49,6 +49,7 @@ import * as fs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import * as path from 'node:path';
 import process from 'node:process';
+import { isDeepStrictEqual } from 'node:util';
 
 // Types
 import type {
@@ -973,6 +974,12 @@ export interface AgentsCollabSettings {
   modelGrades?: Record<string, string>;
   /** Optional whitelist of model grades exposed to the Agent tool. */
   allowedGrades?: string[];
+  /**
+   * When true, subagents targeting a non-resident model on a llama-swap
+   * endpoint fall back to an already-loaded model instead of triggering a
+   * VRAM eviction.
+   */
+  preferResidentModel?: boolean;
   /** Default background mode for top-level regular subagents (default: true). */
   defaultBackground?: boolean;
   /**
@@ -3157,7 +3164,7 @@ export class Config {
     (manager: TeamManager | null) => void
   >();
   private teamContext: TeamContext | null = null;
-  private readonly agentsSettings: AgentsCollabSettings;
+  private agentsSettings: AgentsCollabSettings;
   private readonly worktreeSettings: WorktreeSettings;
   private readonly maxToolCallsPerTurn: number;
   private readonly skipStartupContext: boolean;
@@ -10061,6 +10068,56 @@ export class Config {
 
   getAgentsSettings(): AgentsCollabSettings {
     return this.agentsSettings;
+  }
+
+  /**
+   * Hot-reload subagent routing settings (`builtin.exploreModel`,
+   * `modelGrades`, `allowedGrades`, `preferResidentModel`) without disturbing
+   * startup-scoped runtime fields (`arena`, `maxParallelAgents`,
+   * `maxParallelAgentsByModel`, etc.). Notifies `SubagentManager` listeners
+   * when `modelGrades` or `allowedGrades` change so `AgentTool` rebuilds its
+   * `model` enum and refreshes tool declarations.
+   */
+  setAgentsModelSettings(
+    agents:
+      | Pick<
+          AgentsCollabSettings,
+          'builtin' | 'modelGrades' | 'allowedGrades' | 'preferResidentModel'
+        >
+      | undefined,
+  ): void {
+    const gradesChanged =
+      !isDeepStrictEqual(
+        this.agentsSettings.modelGrades,
+        agents?.modelGrades,
+      ) ||
+      !isDeepStrictEqual(
+        this.agentsSettings.allowedGrades,
+        agents?.allowedGrades,
+      );
+
+    let nextBuiltin = this.agentsSettings.builtin;
+    if (agents?.builtin?.exploreModel !== undefined) {
+      nextBuiltin = {
+        ...this.agentsSettings.builtin,
+        exploreModel: agents.builtin.exploreModel,
+      };
+    } else if (this.agentsSettings.builtin) {
+      const { exploreModel: _dropped, ...rest } = this.agentsSettings.builtin;
+      nextBuiltin = Object.keys(rest).length > 0 ? rest : undefined;
+    }
+
+    this.agentsSettings = {
+      ...this.agentsSettings,
+      builtin: nextBuiltin,
+      modelGrades: agents?.modelGrades,
+      allowedGrades: agents?.allowedGrades,
+      preferResidentModel: agents?.preferResidentModel,
+    };
+
+    if (gradesChanged) {
+      this.subagentManager?.notifySettingsChanged();
+    }
   }
 
   // ─── Team Manager ──────────────────────────────────────────

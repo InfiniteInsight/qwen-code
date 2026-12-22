@@ -203,6 +203,7 @@ beforeEach(() => {
     setImageModel: vi.fn(),
     setFastModel: vi.fn(),
     setCompactionModel: vi.fn(),
+    setAgentsModelSettings: vi.fn(),
     refreshAuth: vi.fn().mockResolvedValue(undefined),
     getWorkspaceContext: vi.fn().mockReturnValue({}),
     getDebugMode: vi.fn().mockReturnValue(false),
@@ -286,6 +287,7 @@ function makeInnerConfig() {
     setImageModel: vi.fn(),
     setFastModel: vi.fn(),
     setCompactionModel: vi.fn(),
+    setAgentsModelSettings: vi.fn(),
     refreshAuth: vi.fn().mockResolvedValue(undefined),
     getModel: vi.fn().mockReturnValue('m'),
     storage: {

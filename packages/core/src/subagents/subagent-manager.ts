@@ -49,12 +49,15 @@ import type { Config, MCPServerConfig } from '../config/config.js';
 import { APPROVAL_MODES, deriveConfig } from '../config/config.js';
 import type { HookDefinition, HookEventName } from '../hooks/types.js';
 import type { RuntimeContentGeneratorView } from '../agents/runtime/agent-context.js';
+import type { AuthType } from '../core/contentGenerator.js';
 import type { ReasoningEffort } from '../core/reasoning-effort.js';
 import {
+  buildAgentContentGeneratorConfig,
   createRuntimeContentGeneratorView,
   resolveAgentReasoningTier,
   type AuthOverrides,
 } from '../models/content-generator-config.js';
+import { probeResidentModels } from '../models/resident-model-probe.js';
 import { createDebugLogger } from '../utils/debugLogger.js';
 import { normalizeContent } from '../utils/textUtils.js';
 import {
@@ -167,6 +170,10 @@ export class SubagentManager {
     return () => {
       this.changeListeners.delete(listener);
     };
+  }
+
+  notifySettingsChanged(): void {
+    this.notifyChangeListeners();
   }
 
   private notifyChangeListeners(): void {
@@ -1170,13 +1177,24 @@ export class SubagentManager {
       // ContentGenerator + view so the subagent talks to the right API with
       // its own settings without affecting the parent process. The view is
       // applied via AsyncLocalStorage when the agent runs.
-      const runtimeView = await this.buildRuntimeContentGeneratorView(
+      const {
+        view: runtimeView,
+        effectiveModelId,
+        fellBack,
+      } = await this.buildRuntimeContentGeneratorView(
         config,
         runtimeContext,
         modelConfig.model,
         options?.runtimeAuthOverrides,
         modelConfig.reasoningEffort,
       );
+      if (fellBack) {
+        if (effectiveModelId !== undefined) {
+          modelConfig.model = effectiveModelId;
+        } else {
+          delete modelConfig.model;
+        }
+      }
 
       const skillsAvailable = toolConfigAllowsSkill(
         toolConfig,
@@ -1476,28 +1494,170 @@ export class SubagentManager {
    * (inherit or explicit) gets that, regardless of whether a runtime
    * view is built here.
    */
+  /**
+   * When `agents.preferResidentModel` is enabled and a subagent targets a
+   * concrete model on a llama-swap endpoint where that model is not currently
+   * loaded, avoid triggering a VRAM eviction:
+   * - Prefer inheriting the parent's model when the parent is already resident
+   *   on that endpoint or uses a different endpoint.
+   * - Otherwise, route to another configured general-purpose model on the same
+   *   `authType` that is currently resident.
+   */
+  async resolveResidentModelFallback(
+    subagentName: string,
+    base: Config,
+    modelId: string,
+    authOverrides: AuthOverrides,
+    options?: { silent?: boolean },
+  ): Promise<{ modelId: string | undefined; fellBack: boolean }> {
+    if (base.getAgentsSettings?.().preferResidentModel !== true) {
+      return { modelId, fellBack: false };
+    }
+
+    let targetBaseUrl: string | undefined;
+    let targetApiKey: string | undefined;
+    try {
+      const targetConfig = buildAgentContentGeneratorConfig(
+        base,
+        modelId,
+        authOverrides,
+      );
+      targetBaseUrl = targetConfig.baseUrl;
+      targetApiKey = targetConfig.apiKey;
+    } catch {
+      return { modelId, fellBack: false };
+    }
+
+    if (!targetBaseUrl) {
+      return { modelId, fellBack: false };
+    }
+
+    const residentSet = await probeResidentModels(targetBaseUrl, {
+      apiKey: targetApiKey,
+    });
+    if (residentSet === null || residentSet.has(modelId)) {
+      return { modelId, fellBack: false };
+    }
+
+    const parentConfig = base.getContentGeneratorConfig();
+    const parentModel = base.getModel?.() || parentConfig.model;
+    const normalizeUrl = (url: string | undefined): string | undefined => {
+      const trimmed = url?.trim().replace(/\/+$/, '');
+      return trimmed || undefined;
+    };
+    const normalizedTargetBaseUrl = normalizeUrl(targetBaseUrl);
+    const normalizedParentBaseUrl = normalizeUrl(parentConfig.baseUrl);
+    const parentUsesDifferentEndpoint =
+      (normalizedParentBaseUrl !== undefined &&
+        normalizedParentBaseUrl !== normalizedTargetBaseUrl) ||
+      (normalizedParentBaseUrl === undefined &&
+        parentConfig.authType !== authOverrides.authType);
+
+    if (
+      (parentModel && residentSet.has(parentModel)) ||
+      parentUsesDifferentEndpoint
+    ) {
+      if (!options?.silent) {
+        debugLogger.info(
+          `Subagent "${subagentName}": requested model "${modelId}" is not resident on ${targetBaseUrl}; inheriting parent model "${parentModel ?? 'default'}" to avoid VRAM eviction.`,
+        );
+      }
+      return { modelId: undefined, fellBack: true };
+    }
+
+    const authType = authOverrides.authType as AuthType | undefined;
+    const configuredModels =
+      base.getAllConfiguredModels?.(authType ? [authType] : undefined) ?? [];
+    const residentCandidate = configuredModels.find((candidate) => {
+      if (!residentSet.has(candidate.id)) return false;
+      if (
+        candidate.fastOnly ||
+        candidate.visionOnly ||
+        candidate.voiceOnly ||
+        candidate.imageOnly
+      ) {
+        return false;
+      }
+      const resolved = base
+        .getModelsConfig?.()
+        ?.getResolvedModel(
+          candidate.authType,
+          candidate.id,
+          candidate.registryBaseUrl ?? candidate.baseUrl,
+        );
+      if (resolved?.realtimeOnly || resolved?.videoOnly) {
+        return false;
+      }
+      return true;
+    });
+
+    if (residentCandidate) {
+      if (!options?.silent) {
+        debugLogger.info(
+          `Subagent "${subagentName}": requested model "${modelId}" is not resident on ${targetBaseUrl}; routing to resident model "${residentCandidate.id}" to avoid VRAM eviction.`,
+        );
+      }
+      return { modelId: residentCandidate.id, fellBack: true };
+    }
+
+    return { modelId, fellBack: false };
+  }
+
   private async buildRuntimeContentGeneratorView(
     config: SubagentConfig,
     base: Config,
     fallbackModelId?: string,
     runtimeAuthOverrides?: AuthOverrides,
     reasoningEffort?: ReasoningEffort,
-  ): Promise<RuntimeContentGeneratorView | undefined> {
+  ): Promise<{
+    view?: RuntimeContentGeneratorView;
+    effectiveModelId?: string;
+    fellBack: boolean;
+  }> {
     const route = this.resolveModelRoute(
       config,
       base,
       runtimeAuthOverrides?.authType,
     );
-    const modelId = route?.modelId ?? fallbackModelId;
-    if (!modelId && reasoningEffort === undefined) {
-      return undefined;
+    const requestedModelId = route?.modelId ?? fallbackModelId;
+    if (!requestedModelId && reasoningEffort === undefined) {
+      return { view: undefined, effectiveModelId: undefined, fellBack: false };
     }
+
+    const authType =
+      route?.authType ??
+      runtimeAuthOverrides?.authType ??
+      base.getContentGeneratorConfig().authType;
+    const initialAuthOverrides: AuthOverrides = route
+      ? { authType: authType as string }
+      : {
+          ...runtimeAuthOverrides,
+          authType: authType as string,
+        };
+
+    let effectiveModelId = requestedModelId;
+    let fellBack = false;
+    if (requestedModelId) {
+      const residentResult = await this.resolveResidentModelFallback(
+        config.name,
+        base,
+        requestedModelId,
+        initialAuthOverrides,
+      );
+      effectiveModelId = residentResult.modelId;
+      fellBack = residentResult.fellBack;
+    }
+
+    if (!effectiveModelId && reasoningEffort === undefined) {
+      return { view: undefined, effectiveModelId: undefined, fellBack };
+    }
+
     // An effort-only request would otherwise share the session's generator.
     // Give the agent its own only when the tier can land on the session's
     // model: a tier it cannot take (toggle-only, thinking off) changes nothing,
     // and a generator per dispatch would be pure cost.
     if (
-      !modelId &&
+      !effectiveModelId &&
       reasoningEffort !== undefined &&
       resolveAgentReasoningTier(
         base,
@@ -1505,53 +1665,47 @@ export class SubagentManager {
         reasoningEffort,
       ) === undefined
     ) {
-      return undefined;
+      return { view: undefined, effectiveModelId: undefined, fellBack };
     }
 
-    const authType =
-      route?.authType ??
-      runtimeAuthOverrides?.authType ??
-      base.getContentGeneratorConfig().authType;
-    const authOverrides: AuthOverrides = route
-      ? { authType: authType as string }
-      : {
-          ...runtimeAuthOverrides,
-          authType: authType as string,
-        };
+    const effectiveAuthOverrides: AuthOverrides =
+      fellBack && effectiveModelId === undefined
+        ? { authType: base.getContentGeneratorConfig().authType as string }
+        : initialAuthOverrides;
 
     let view: RuntimeContentGeneratorView;
     try {
       view = await createRuntimeContentGeneratorView(
         base,
         base,
-        modelId,
-        authOverrides,
+        effectiveModelId,
+        effectiveAuthOverrides,
         {
           reasoningEffort,
           // A tier alone is no reason to log in: a headless dispatch must
           // never open an interactive device flow for it.
-          ...(modelId ? {} : { requireCachedCredentials: true }),
+          ...(effectiveModelId ? {} : { requireCachedCredentials: true }),
         },
       );
     } catch (error) {
-      if (modelId) throw error;
+      if (effectiveModelId) throw error;
       // Effort-only: the agent still runs, on the session's generator and
       // effort, rather than failing the dispatch over a cosmetic option.
       debugLogger.warn(
         `Subagent "${config.name}" could not get its own ContentGenerator for reasoningEffort=${reasoningEffort} (${error instanceof Error ? error.message : String(error)}); it runs on the session's generator and effort.`,
       );
-      return undefined;
+      return { view: undefined, effectiveModelId: undefined, fellBack };
     }
 
     const landed = view.contentGeneratorConfig.reasoning;
     debugLogger.info(
-      `Created per-agent ContentGenerator for subagent "${config.name}": authType=${authType}, model=${view.contentGeneratorConfig.model}` +
+      `Created per-agent ContentGenerator for subagent "${config.name}": authType=${effectiveAuthOverrides.authType}, model=${view.contentGeneratorConfig.model}` +
         (reasoningEffort !== undefined
           ? `, reasoningEffort=${landed ? (landed.effort ?? 'none') : 'none'} (requested ${reasoningEffort})`
           : ''),
     );
 
-    return view;
+    return { view, effectiveModelId, fellBack };
   }
 
   private resolveModelOverride(
