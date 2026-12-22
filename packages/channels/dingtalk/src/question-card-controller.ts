@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  ChannelUserInputRequestContext,
-  UserInputPresentationResult,
+import {
+  formatChannelRecommendedLabel,
+  type ChannelUserInputRequestContext,
+  type UserInputPresentationResult,
 } from '@qwen-code/channel-base';
 import {
   QUESTION_CARD_TEMPLATE_ID,
@@ -455,7 +456,7 @@ export class QuestionCardController {
             options: [
               ...question.options.map((option) => ({
                 value: option.label,
-                text: option.label,
+                text: this.formatOptionLabel(option.label, option.recommended),
               })),
               { value: OTHER_OPTION_VALUE, text: 'Other' },
             ],
@@ -472,12 +473,23 @@ export class QuestionCardController {
     };
   }
 
+  private formatOptionLabel(label: string, recommended?: boolean): string {
+    return formatChannelRecommendedLabel(
+      label,
+      recommended,
+      '(Recommended)',
+      ' ',
+    );
+  }
+
   private fallbackText(context: ChannelUserInputRequestContext): string {
     const questions = context.questions
       .map(
         (question) =>
           `- ${question.question}: ${question.options
-            .map((option) => option.label)
+            .map((option) =>
+              this.formatOptionLabel(option.label, option.recommended),
+            )
             .join(', ')}`,
       )
       .join('\n');

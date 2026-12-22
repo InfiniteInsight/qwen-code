@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "outDir": "dist",
-    "lib": ["DOM", "DOM.Iterable", "ES2023"],
+    "lib": ["DOM", "DOM.Iterable", "DOM.AsyncIterable", "ES2023"],
     "composite": true,
     "types": ["node", "vitest/globals"],
     "paths": {

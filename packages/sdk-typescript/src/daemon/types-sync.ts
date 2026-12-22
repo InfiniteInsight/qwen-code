@@ -17,14 +17,30 @@ import type {
   BridgePendingUserQuestionInteraction,
 } from '@qwen-code/acp-bridge/bridgeTypes';
 import type {
+  ServeHookEntry,
   ServeSubagentAbandonResult,
   ServeSubagentControlRefusalCode,
   ServeSubagentPauseRefusalCode,
   ServeSubagentPauseResult,
   ServeSubagentResumeResult,
+  ServeWorkspaceMcpServerStatus,
   ServeWorkspaceSkillsStatus,
 } from '@qwen-code/acp-bridge/status';
+import type { TranscriptTimingMeta as BridgeTranscriptTimingMeta } from '@qwen-code/acp-bridge/transcriptReplay';
 import type {
+  DaemonTranscriptTimingMeta as ProtocolDaemonTranscriptTimingMeta,
+  DaemonTranscriptToolPhaseBreakdown as ProtocolDaemonTranscriptToolPhaseBreakdown,
+} from '@qwen-code/sdk-protocol';
+import type {
+  DaemonTranscriptTimingMeta as DaemonEntryTranscriptTimingMeta,
+  DaemonTranscriptToolPhaseBreakdown as DaemonEntryTranscriptToolPhaseBreakdown,
+} from './index.js';
+import type {
+  DaemonTranscriptTimingMeta as DaemonUiTranscriptTimingMeta,
+  DaemonTranscriptToolPhaseBreakdown as DaemonUiTranscriptToolPhaseBreakdown,
+} from './ui/index.js';
+import type {
+  DaemonHookEntry,
   DaemonPendingInteractionOption,
   DaemonPendingPermissionInteraction,
   DaemonPendingUserQuestion,
@@ -34,6 +50,7 @@ import type {
   DaemonSubagentPauseOutcome,
   DaemonSubagentPauseRefusalCode,
   DaemonSubagentResumeOutcome,
+  DaemonWorkspaceMcpServerStatus,
   DaemonWorkspaceSkillsStatus,
 } from './types.js';
 
@@ -66,7 +83,13 @@ type PendingPermissionInteractionStaysInSync = Assert<
   >
 >;
 type PendingUserQuestionStaysInSync = Assert<
-  MutuallyAssignable<BridgePendingUserQuestion, DaemonPendingUserQuestion>
+  Equal<BridgePendingUserQuestion, DaemonPendingUserQuestion>
+>;
+type PendingUserQuestionOptionStaysInSync = Assert<
+  Equal<
+    NonNullable<BridgePendingUserQuestion['options']>[number],
+    NonNullable<DaemonPendingUserQuestion['options']>[number]
+  >
 >;
 type PendingUserQuestionInteractionStaysInSync = Assert<
   MutuallyAssignable<
@@ -80,8 +103,18 @@ export const pendingInteractionWireTypesInSync: [
   PendingInteractionOptionStaysInSync,
   PendingPermissionInteractionStaysInSync,
   PendingUserQuestionStaysInSync,
+  PendingUserQuestionOptionStaysInSync,
   PendingUserQuestionInteractionStaysInSync,
-] = [true, true, true, true];
+] = [true, true, true, true, true];
+
+type HookStatusFieldsStaysInSync = Assert<
+  Equal<
+    Pick<ServeHookEntry, 'hookKey' | 'health' | 'muteMessage'>,
+    Pick<DaemonHookEntry, 'hookKey' | 'health' | 'muteMessage'>
+  >
+>;
+
+export const hookStatusWireTypesInSync: [HookStatusFieldsStaysInSync] = [true];
 
 // The subagent control wire types are unions, which `MutuallyAssignable`
 // would distribute over; the tuple wrap compares each union as a whole.
@@ -139,3 +172,70 @@ export const skillsSnapshotWireTypesInSync: [
   SkillsSnapshotKeysInSync,
   SkillsSnapshotOptionalityInSync,
 ] = [true, true, true];
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+type TimingMetaDaemonUiInSync = Assert<
+  Equal<ProtocolDaemonTranscriptTimingMeta, DaemonUiTranscriptTimingMeta>
+>;
+type TimingMetaDaemonEntryInSync = Assert<
+  Equal<ProtocolDaemonTranscriptTimingMeta, DaemonEntryTranscriptTimingMeta>
+>;
+type ToolPhaseBreakdownDaemonUiInSync = Assert<
+  Equal<
+    ProtocolDaemonTranscriptToolPhaseBreakdown,
+    DaemonUiTranscriptToolPhaseBreakdown
+  >
+>;
+type ToolPhaseBreakdownDaemonEntryInSync = Assert<
+  Equal<
+    ProtocolDaemonTranscriptToolPhaseBreakdown,
+    DaemonEntryTranscriptToolPhaseBreakdown
+  >
+>;
+type BridgeTimingMetaAssignableToProtocol = Assert<
+  BridgeTranscriptTimingMeta extends ProtocolDaemonTranscriptTimingMeta
+    ? true
+    : false
+>;
+type TimingMetaLegacyFieldsMatchBridge = Assert<
+  Equal<
+    Omit<ProtocolDaemonTranscriptTimingMeta, 'traceId' | 'phaseBreakdown'>,
+    Mutable<BridgeTranscriptTimingMeta>
+  >
+>;
+
+export const transcriptTimingWireTypesInSync: [
+  TimingMetaDaemonUiInSync,
+  TimingMetaDaemonEntryInSync,
+  ToolPhaseBreakdownDaemonUiInSync,
+  ToolPhaseBreakdownDaemonEntryInSync,
+  BridgeTimingMetaAssignableToProtocol,
+  TimingMetaLegacyFieldsMatchBridge,
+] = [true, true, true, true, true, true];
+
+type McpServerStatusObservabilityInSync = Assert<
+  Equal<
+    Pick<
+      ServeWorkspaceMcpServerStatus,
+      | 'configOrigin'
+      | 'source'
+      | 'removable'
+      | 'transportState'
+      | 'entryCount'
+      | 'entrySummary'
+    >,
+    Pick<
+      DaemonWorkspaceMcpServerStatus,
+      | 'configOrigin'
+      | 'source'
+      | 'removable'
+      | 'transportState'
+      | 'entryCount'
+      | 'entrySummary'
+    >
+  >
+>;
+
+export const mcpServerStatusWireTypesInSync: [
+  McpServerStatusObservabilityInSync,
+] = [true];

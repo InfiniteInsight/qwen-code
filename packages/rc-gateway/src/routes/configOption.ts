@@ -8,7 +8,7 @@ import type { RequestHandler } from 'express';
 import type {
   DaemonSessionConfigOptionResult,
   ReasoningSelection,
-} from '@qwen-code/sdk';
+} from '@qwen-code/sdk/daemon';
 import type { AuditRecorder } from '../auditLog.js';
 import { OWNER, hasScope } from '../scopes.js';
 import { isValidSessionId } from '../sessions/chatsPath.js';

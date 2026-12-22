@@ -52,6 +52,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('./session/DaemonSessionProvider.js', () => ({
   useDaemonConnection: () => mocks.connection,
+  useDaemonPromptSettled: () => {},
   useDaemonTranscriptStore: () => mocks.store,
 }));
 
@@ -136,7 +137,7 @@ describe('useDaemonFollowupSuggestion (#455)', () => {
       root.render(<HookHost enabled={true} />);
     });
     expect(result?.followupState.suggestion).toBeNull();
-    expect(getSidechannelFollowupSuggestion()).toBeUndefined();
+    expect(getSidechannelFollowupSuggestion('sess-1')).toBeUndefined();
 
     // Re-entering the same session with the same promptId should still display a new suggestion.
     mocks.connection.sessionId = 'sess-1';

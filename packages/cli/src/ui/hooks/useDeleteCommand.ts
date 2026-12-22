@@ -25,6 +25,8 @@ export interface UseDeleteCommandOptions {
    * `config.getSessionId()`).
    */
   activeSessionId?: string;
+  /** Called after session logs are purged so cached ↑-history can refresh. */
+  onSessionsDeleted?: () => void;
 }
 
 export interface UseDeleteCommandResult {
@@ -48,7 +50,8 @@ export function useDeleteCommand(
     setIsDeleteDialogOpen(false);
   }, []);
 
-  const { config, addItem, logger, activeSessionId } = options ?? {};
+  const { config, addItem, logger, activeSessionId, onSessionsDeleted } =
+    options ?? {};
 
   const isDeletingManyRef = useRef(false);
 
@@ -70,8 +73,9 @@ export function useDeleteCommand(
           // eslint-disable-next-line no-console
           console.error('Failed to purge deleted sessions from log:', error);
         });
+      onSessionsDeleted?.();
     },
-    [logger],
+    [logger, onSessionsDeleted],
   );
 
   const handleDelete = useCallback(
