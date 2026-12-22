@@ -2394,6 +2394,11 @@
             "type": "string"
           }
         },
+        "preferResidentModel": {
+          "description": "When true, subagents targeting a non-resident model on a llama-swap endpoint fall back to an already-loaded model instead of triggering a VRAM eviction.",
+          "type": "boolean",
+          "default": false
+        },
         "defaultBackground": {
           "description": "Run top-level regular subagents in the background by default. Set to false to return their results inline in the foreground. The explicit run_in_background argument and agent-definition background field take precedence over this setting.",
           "type": "boolean",
