@@ -265,7 +265,19 @@ export type AuditAction =
   | 'policy_workspace_held'
   | 'routing_workspace_held'
   | 'workspace_config_approved'
-  | 'session_daemon_restarted';
+  | 'session_daemon_restarted'
+  // #320: scheduled tasks and PR triage / inline merge actions.
+  | 'scheduled_task_created'
+  | 'scheduled_task_updated'
+  | 'scheduled_task_deleted'
+  | 'scheduled_task_triggered'
+  | 'pr_merged'
+  | 'pr_auto_merge_enabled'
+  | 'pr_auto_merge_disabled'
+  | 'pr_branch_updated'
+  | 'pr_checks_rerun'
+  | 'pr_fleet_paused'
+  | 'pr_fleet_resumed';
 
 const AUDIT_ACTIONS_LIST = [
   'pairing_redeemed',
@@ -448,6 +460,17 @@ const AUDIT_ACTIONS_LIST = [
   'routing_workspace_held',
   'workspace_config_approved',
   'session_daemon_restarted',
+  'scheduled_task_created',
+  'scheduled_task_updated',
+  'scheduled_task_deleted',
+  'scheduled_task_triggered',
+  'pr_merged',
+  'pr_auto_merge_enabled',
+  'pr_auto_merge_disabled',
+  'pr_branch_updated',
+  'pr_checks_rerun',
+  'pr_fleet_paused',
+  'pr_fleet_resumed',
 ] as const satisfies readonly AuditAction[];
 
 type MissingAuditActions = Exclude<

@@ -101,12 +101,41 @@ import {
 } from '@qwen-code/sdk/daemon';
 import {
   requireWorkspaceCwd,
+  fetchWorkspaceGitHubPrDecision,
+  getWorkspaceGitHubPrMergeInfo,
+  mergeWorkspaceGitHubPr,
+  enableWorkspaceGitHubPrAutoMerge,
+  disableWorkspaceGitHubPrAutoMerge,
+  updateWorkspaceGitHubPrBranch,
+  rerunWorkspaceGitHubPrFailedChecks,
   type DaemonWorkspaceFileWriteRequest,
   type DaemonWorkspaceFileWriteResult,
   type DaemonWorkspaceFileEditRequest,
   type DaemonWorkspaceFileEditResult,
   type DaemonWorkspaceFileUploadRequest,
   type DaemonWorkspaceFileUploadResult,
+  type DaemonScheduledTask,
+  type DaemonScheduledTaskListResponse,
+  type DaemonCreateScheduledTaskRequest,
+  type DaemonUpdateScheduledTaskRequest,
+  type DaemonScheduledTaskDeleteResponse,
+  type DaemonScheduledTaskRunResponse,
+  type DaemonScheduledTaskRequestOptions,
+  type DaemonAutofixPrFleetSnapshot,
+  type DaemonAutofixPrFleetPauseResponse,
+  type DaemonAutofixPrFleetResumeResponse,
+  type DaemonGitHubPullRequestList,
+  type DaemonGitHubPullRequestsQuery,
+  type DaemonGitHubPrDecisionResponse,
+  type DaemonWorkspacePrDecisionOptions,
+  type DaemonWorkspacePrSelectorOptions,
+  type DaemonSessionPrMergeInfo,
+  type DaemonSessionPrMergeMethod,
+  type DaemonSessionPrMergeResult,
+  type DaemonSessionPrEnableAutoMergeResult,
+  type DaemonSessionPrDisableAutoMergeResult,
+  type DaemonSessionPrUpdateBranchResult,
+  type DaemonWorkspacePrRerunResult,
 } from '@qwen-code/sdk/daemon';
 import type { AuditRecorder } from './auditLog.js';
 import { asDaemonHttpError, isSessionLevelGone } from './daemonHttpError.js';
@@ -179,6 +208,220 @@ async function primaryWorkspaceOf(client: PrimaryWorkspaceDeleteClient) {
   return primary
     ? client.workspaceById(primary.id)
     : client.workspaceByCwd(requireWorkspaceCwd(caps));
+}
+
+async function primaryWorkspaceSelectorOf(
+  client: Pick<DaemonClient, 'capabilities'>,
+): Promise<string> {
+  const caps = await client.capabilities();
+  const primary = Array.isArray(caps.workspaces)
+    ? caps.workspaces.find(
+        (w) => w && w.primary === true && typeof w.id === 'string' && w.id,
+      )
+    : undefined;
+  return primary ? primary.id : requireWorkspaceCwd(caps);
+}
+
+/** Input accepted by `mergeWorkspacePullRequest` / `enableWorkspacePullRequestAutoMerge`. */
+export interface WorkspacePullRequestMergeInput {
+  method?: DaemonSessionPrMergeMethod;
+  expectedHeadSha?: string;
+  commitTitle?: string;
+  commitMessage?: string;
+  repo?: string;
+}
+
+/** Input accepted by `updateWorkspacePullRequestBranch`. */
+export interface WorkspacePullRequestUpdateBranchInput {
+  expectedHeadSha?: string;
+  repo?: string;
+}
+
+/** Input accepted by `rerunWorkspacePullRequestFailedChecks`. */
+export interface WorkspacePullRequestRerunInput {
+  expectedHeadSha?: string;
+  runIds?: string[];
+  repo?: string;
+}
+
+/** What the primary-workspace PR triage helpers need from a bare client. */
+export type PrimaryWorkspacePrClient = Pick<
+  DaemonClient,
+  'capabilities' | 'workspaceById' | 'workspaceByCwd' | 'workspaceJsonRequest'
+>;
+
+export async function listWorkspacePullRequestsOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  query?: DaemonGitHubPullRequestsQuery,
+): Promise<DaemonGitHubPullRequestList> {
+  const target = await primaryWorkspaceOf(client);
+  return target.workspaceGitHubPullRequests(query);
+}
+
+export async function getWorkspacePullRequestDecisionOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  opts?: DaemonWorkspacePrDecisionOptions,
+): Promise<DaemonGitHubPrDecisionResponse> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  return fetchWorkspaceGitHubPrDecision(client, selector, prNumber, opts);
+}
+
+export async function getWorkspacePullRequestMergeInfoOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonSessionPrMergeInfo> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  return getWorkspaceGitHubPrMergeInfo(client, selector, prNumber, opts);
+}
+
+async function resolveExpectedHeadSha(
+  client: PrimaryWorkspacePrClient,
+  selector: string,
+  prNumber: number,
+  providedSha: string | undefined,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<{ headSha: string; allowedMergeMethods?: DaemonSessionPrMergeMethod[] }> {
+  if (providedSha) {
+    return { headSha: providedSha };
+  }
+  const info = await getWorkspaceGitHubPrMergeInfo(client, selector, prNumber, opts);
+  if (!info.headSha) {
+    throw new Error('Could not determine PR head SHA');
+  }
+  return {
+    headSha: info.headSha,
+    allowedMergeMethods: info.allowedMergeMethods,
+  };
+}
+
+export async function mergeWorkspacePullRequestOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  input?: WorkspacePullRequestMergeInput,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonSessionPrMergeResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  const resolved = await resolveExpectedHeadSha(
+    client,
+    selector,
+    prNumber,
+    input?.expectedHeadSha,
+    opts,
+  );
+  const method: DaemonSessionPrMergeMethod =
+    input?.method ?? resolved.allowedMergeMethods?.[0] ?? 'squash';
+  return mergeWorkspaceGitHubPr(
+    client,
+    selector,
+    prNumber,
+    {
+      method,
+      expectedHeadSha: resolved.headSha,
+      ...(input?.commitTitle !== undefined ? { commitTitle: input.commitTitle } : {}),
+      ...(input?.commitMessage !== undefined
+        ? { commitMessage: input.commitMessage }
+        : {}),
+      ...(input?.repo !== undefined ? { repo: input.repo } : {}),
+    },
+    opts,
+  );
+}
+
+export async function enableWorkspacePullRequestAutoMergeOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  input?: WorkspacePullRequestMergeInput,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonSessionPrEnableAutoMergeResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  const resolved = await resolveExpectedHeadSha(
+    client,
+    selector,
+    prNumber,
+    input?.expectedHeadSha,
+    opts,
+  );
+  const method: DaemonSessionPrMergeMethod =
+    input?.method ?? resolved.allowedMergeMethods?.[0] ?? 'squash';
+  return enableWorkspaceGitHubPrAutoMerge(
+    client,
+    selector,
+    prNumber,
+    {
+      method,
+      expectedHeadSha: resolved.headSha,
+      ...(input?.commitTitle !== undefined ? { commitTitle: input.commitTitle } : {}),
+      ...(input?.commitMessage !== undefined
+        ? { commitMessage: input.commitMessage }
+        : {}),
+      ...(input?.repo !== undefined ? { repo: input.repo } : {}),
+    },
+    opts,
+  );
+}
+
+export async function disableWorkspacePullRequestAutoMergeOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonSessionPrDisableAutoMergeResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  return disableWorkspaceGitHubPrAutoMerge(client, selector, prNumber, opts);
+}
+
+export async function updateWorkspacePullRequestBranchOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  input?: WorkspacePullRequestUpdateBranchInput,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonSessionPrUpdateBranchResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  const resolved = await resolveExpectedHeadSha(
+    client,
+    selector,
+    prNumber,
+    input?.expectedHeadSha,
+    opts,
+  );
+  return updateWorkspaceGitHubPrBranch(
+    client,
+    selector,
+    prNumber,
+    {
+      expectedHeadSha: resolved.headSha,
+      ...(input?.repo !== undefined ? { repo: input.repo } : {}),
+    },
+    opts,
+  );
+}
+
+export async function rerunWorkspacePullRequestFailedChecksOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  input?: WorkspacePullRequestRerunInput,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonWorkspacePrRerunResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  const resolved = await resolveExpectedHeadSha(
+    client,
+    selector,
+    prNumber,
+    input?.expectedHeadSha,
+    opts,
+  );
+  return rerunWorkspaceGitHubPrFailedChecks(
+    client,
+    selector,
+    prNumber,
+    {
+      expectedHeadSha: resolved.headSha,
+      ...(input?.runIds !== undefined ? { runIds: input.runIds } : {}),
+      ...(input?.repo !== undefined ? { repo: input.repo } : {}),
+    },
+    opts,
+  );
 }
 
 /**
@@ -1130,6 +1373,81 @@ export interface SessionDaemon {
     sessionId: string,
     opts?: DaemonRestartOptions,
   ): Promise<DaemonRestartResult>;
+
+  // -- Scheduled tasks (#320) -------------------------------------------
+  // Optional per D61 so stubs and older clients keep compiling cleanly.
+  listScheduledTasks?(opts?: {
+    signal?: AbortSignal;
+    workspaceCwd?: string;
+  }): Promise<DaemonScheduledTaskListResponse>;
+  createScheduledTask?(
+    input: DaemonCreateScheduledTaskRequest,
+    opts?: { signal?: AbortSignal; workspaceCwd?: string },
+  ): Promise<DaemonScheduledTask>;
+  updateScheduledTask?(
+    taskId: string,
+    patch: DaemonUpdateScheduledTaskRequest,
+    opts?: DaemonScheduledTaskRequestOptions & { workspaceCwd?: string },
+  ): Promise<DaemonScheduledTask>;
+  deleteScheduledTask?(
+    taskId: string,
+    opts?: DaemonScheduledTaskRequestOptions & { workspaceCwd?: string },
+  ): Promise<DaemonScheduledTaskDeleteResponse>;
+  runScheduledTask?(
+    taskId: string,
+    opts?: DaemonScheduledTaskRequestOptions & { workspaceCwd?: string },
+  ): Promise<DaemonScheduledTaskRunResponse>;
+
+  // -- GitHub PR triage, inline merge, and autofix fleet (#320) ---------
+  // Optional per D61: workspace PR helpers live on WorkspaceDaemonClient or
+  // standalone SDK functions rather than DaemonClient directly.
+  listWorkspacePullRequests?(
+    opts?: DaemonGitHubPullRequestsQuery & { workspaceCwd?: string },
+  ): Promise<DaemonGitHubPullRequestList>;
+  getWorkspacePullRequestDecision?(
+    prNumber: number,
+    opts?: DaemonWorkspacePrDecisionOptions & { workspaceCwd?: string },
+  ): Promise<DaemonGitHubPrDecisionResponse>;
+  getWorkspacePullRequestMergeInfo?(
+    prNumber: number,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrMergeInfo>;
+  mergeWorkspacePullRequest?(
+    prNumber: number,
+    input?: WorkspacePullRequestMergeInput,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrMergeResult>;
+  enableWorkspacePullRequestAutoMerge?(
+    prNumber: number,
+    input?: WorkspacePullRequestMergeInput,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrEnableAutoMergeResult>;
+  disableWorkspacePullRequestAutoMerge?(
+    prNumber: number,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrDisableAutoMergeResult>;
+  updateWorkspacePullRequestBranch?(
+    prNumber: number,
+    input?: WorkspacePullRequestUpdateBranchInput,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrUpdateBranchResult>;
+  rerunWorkspacePullRequestFailedChecks?(
+    prNumber: number,
+    input?: WorkspacePullRequestRerunInput,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonWorkspacePrRerunResult>;
+  getAutofixPrFleet?(opts?: {
+    signal?: AbortSignal;
+    workspaceCwd?: string;
+  }): Promise<DaemonAutofixPrFleetSnapshot>;
+  pauseAutofixPrFleet?(opts?: {
+    signal?: AbortSignal;
+    workspaceCwd?: string;
+  }): Promise<DaemonAutofixPrFleetPauseResponse>;
+  resumeAutofixPrFleet?(opts?: {
+    signal?: AbortSignal;
+    workspaceCwd?: string;
+  }): Promise<DaemonAutofixPrFleetResumeResponse>;
 }
 
 export interface DaemonPoolOptions {
@@ -4482,6 +4800,189 @@ export class DaemonPool implements SessionDaemon {
       }
     }
     return res;
+  }
+
+  // -- Scheduled tasks (#320) -------------------------------------------
+
+  listScheduledTasks(opts?: {
+    signal?: AbortSignal;
+    workspaceCwd?: string;
+  }): Promise<DaemonScheduledTaskListResponse> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.listScheduledTasks(rest),
+    );
+  }
+
+  createScheduledTask(
+    input: DaemonCreateScheduledTaskRequest,
+    opts?: { signal?: AbortSignal; workspaceCwd?: string },
+  ): Promise<DaemonScheduledTask> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.createScheduledTask(input, rest),
+    );
+  }
+
+  updateScheduledTask(
+    taskId: string,
+    patch: DaemonUpdateScheduledTaskRequest,
+    opts?: DaemonScheduledTaskRequestOptions & { workspaceCwd?: string },
+  ): Promise<DaemonScheduledTask> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.updateScheduledTask(taskId, patch, rest),
+    );
+  }
+
+  deleteScheduledTask(
+    taskId: string,
+    opts?: DaemonScheduledTaskRequestOptions & { workspaceCwd?: string },
+  ): Promise<DaemonScheduledTaskDeleteResponse> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.deleteScheduledTask(taskId, rest),
+    );
+  }
+
+  runScheduledTask(
+    taskId: string,
+    opts?: DaemonScheduledTaskRequestOptions & { workspaceCwd?: string },
+  ): Promise<DaemonScheduledTaskRunResponse> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.runScheduledTask(taskId, rest),
+    );
+  }
+
+  // -- GitHub PR triage, inline merge, and autofix fleet (#320) ---------
+
+  listWorkspacePullRequests(
+    opts?: DaemonGitHubPullRequestsQuery & { workspaceCwd?: string },
+  ): Promise<DaemonGitHubPullRequestList> {
+    const { workspaceCwd, ...query } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      listWorkspacePullRequestsOnPrimary(client, query),
+    );
+  }
+
+  getWorkspacePullRequestDecision(
+    prNumber: number,
+    opts?: DaemonWorkspacePrDecisionOptions & { workspaceCwd?: string },
+  ): Promise<DaemonGitHubPrDecisionResponse> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      getWorkspacePullRequestDecisionOnPrimary(client, prNumber, selector),
+    );
+  }
+
+  getWorkspacePullRequestMergeInfo(
+    prNumber: number,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrMergeInfo> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      getWorkspacePullRequestMergeInfoOnPrimary(client, prNumber, selector),
+    );
+  }
+
+  mergeWorkspacePullRequest(
+    prNumber: number,
+    input?: WorkspacePullRequestMergeInput,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrMergeResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      mergeWorkspacePullRequestOnPrimary(client, prNumber, input, selector),
+    );
+  }
+
+  enableWorkspacePullRequestAutoMerge(
+    prNumber: number,
+    input?: WorkspacePullRequestMergeInput,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrEnableAutoMergeResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      enableWorkspacePullRequestAutoMergeOnPrimary(
+        client,
+        prNumber,
+        input,
+        selector,
+      ),
+    );
+  }
+
+  disableWorkspacePullRequestAutoMerge(
+    prNumber: number,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrDisableAutoMergeResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      disableWorkspacePullRequestAutoMergeOnPrimary(client, prNumber, selector),
+    );
+  }
+
+  updateWorkspacePullRequestBranch(
+    prNumber: number,
+    input?: WorkspacePullRequestUpdateBranchInput,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrUpdateBranchResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      updateWorkspacePullRequestBranchOnPrimary(
+        client,
+        prNumber,
+        input,
+        selector,
+      ),
+    );
+  }
+
+  rerunWorkspacePullRequestFailedChecks(
+    prNumber: number,
+    input?: WorkspacePullRequestRerunInput,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonWorkspacePrRerunResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      rerunWorkspacePullRequestFailedChecksOnPrimary(
+        client,
+        prNumber,
+        input,
+        selector,
+      ),
+    );
+  }
+
+  getAutofixPrFleet(opts?: {
+    signal?: AbortSignal;
+    workspaceCwd?: string;
+  }): Promise<DaemonAutofixPrFleetSnapshot> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.getAutofixPrFleet(rest),
+    );
+  }
+
+  pauseAutofixPrFleet(opts?: {
+    signal?: AbortSignal;
+    workspaceCwd?: string;
+  }): Promise<DaemonAutofixPrFleetPauseResponse> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.pauseAutofixPrFleet(rest),
+    );
+  }
+
+  resumeAutofixPrFleet(opts?: {
+    signal?: AbortSignal;
+    workspaceCwd?: string;
+  }): Promise<DaemonAutofixPrFleetResumeResponse> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.resumeAutofixPrFleet(rest),
+    );
   }
 
   /** Live pooled daemons (excl. default). */

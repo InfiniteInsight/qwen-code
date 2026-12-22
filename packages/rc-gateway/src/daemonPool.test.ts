@@ -3240,3 +3240,183 @@ describe('DaemonPool reconciles with sessions the daemon reaped (#154)', () => {
     await pendingB;
   });
 });
+
+describe('scheduled tasks and PR triage routing (#320)', () => {
+  it('routes scheduled task CRUD and autofix PR fleet calls to the target workspace daemon', async () => {
+    const calls: Array<{ tag: string; op: string; arg?: unknown }> = [];
+    const makeRichClient = (tag: string) =>
+      ({
+        ...fakeClient(tag),
+        async listScheduledTasks() {
+          calls.push({ tag, op: 'listScheduledTasks' });
+          return { v: 1, tasks: [] };
+        },
+        async createScheduledTask(input: unknown) {
+          calls.push({ tag, op: 'createScheduledTask', arg: input });
+          return {
+            id: 't1',
+            name: null,
+            cron: '0 9 * * *',
+            prompt: 'check',
+            recurring: true,
+            enabled: true,
+            createdAt: 1,
+            lastFiredAt: null,
+            nextRunAt: null,
+            sessionId: null,
+            sessionMode: 'persistent',
+            modelServiceId: null,
+            groupId: null,
+            runs: [],
+            deliveries: [],
+            gate: null,
+            gateStatus: null,
+          };
+        },
+        async updateScheduledTask(id: string, patch: unknown) {
+          calls.push({ tag, op: 'updateScheduledTask', arg: { id, patch } });
+          return { id, enabled: false };
+        },
+        async deleteScheduledTask(id: string) {
+          calls.push({ tag, op: 'deleteScheduledTask', arg: id });
+          return { deleted: true, id };
+        },
+        async runScheduledTask(id: string) {
+          calls.push({ tag, op: 'runScheduledTask', arg: id });
+          return { id };
+        },
+        async getAutofixPrFleet() {
+          calls.push({ tag, op: 'getAutofixPrFleet' });
+          return {
+            v: 1,
+            paused: false,
+            maxConcurrentRounds: 2,
+            centralDriverEnabled: true,
+            running: [],
+            queued: [],
+          };
+        },
+        async pauseAutofixPrFleet() {
+          calls.push({ tag, op: 'pauseAutofixPrFleet' });
+          return { ok: true, paused: true };
+        },
+        async resumeAutofixPrFleet() {
+          calls.push({ tag, op: 'resumeAutofixPrFleet' });
+          return { ok: true, paused: false };
+        },
+        async capabilities() {
+          return {
+            v: 1,
+            mode: 'http-bridge',
+            features: [],
+            modelServices: [],
+            workspaces: [{ id: `ws-${tag}`, primary: true }],
+          };
+        },
+        workspaceById(id: string) {
+          return {
+            async workspaceGitHubPullRequests(query: unknown) {
+              calls.push({
+                tag,
+                op: 'workspaceGitHubPullRequests',
+                arg: { id, query },
+              });
+              return {
+                v: 1,
+                workspaceCwd: tag,
+                available: true,
+                pullRequests: [],
+              };
+            },
+          };
+        },
+        async workspaceJsonRequest(
+          workspaceSelector: string,
+          path: string,
+          _label: string,
+          opts?: { method?: string; body?: unknown },
+        ) {
+          calls.push({
+            tag,
+            op: 'workspaceJsonRequest',
+            arg: { workspaceSelector, path, method: opts?.method, body: opts?.body },
+          });
+          if (path.endsWith('/merge-info')) {
+            return {
+              state: 'open',
+              isDraft: false,
+              headSha: '0123456789abcdef0123456789abcdef01234567',
+              allowedMergeMethods: ['squash'],
+              autoMergeAllowed: true,
+              autoMergeRequest: null,
+            };
+          }
+          if (path.endsWith('/merge')) {
+            return { merged: true, method: 'squash', message: 'Merged' };
+          }
+          return {};
+        },
+      }) as unknown as DaemonClient;
+
+    const pool = new DaemonPool({
+      defaultDaemon: makeRichClient('default'),
+      defaultWorkspaceCwd: '/proj/default',
+      spawn: async (cwd) => ({
+        client: makeRichClient(cwd),
+        stop: async () => {},
+        workspaceCwd: cwd,
+      }),
+    });
+
+    await pool.listScheduledTasks();
+    await pool.createScheduledTask(
+      { cron: '0 9 * * *', prompt: 'check' },
+      { workspaceCwd: '/proj/other' },
+    );
+    await pool.updateScheduledTask(
+      't1',
+      { enabled: false },
+      { workspaceCwd: '/proj/other' },
+    );
+    await pool.runScheduledTask('t1', { workspaceCwd: '/proj/other' });
+    await pool.deleteScheduledTask('t1', { workspaceCwd: '/proj/other' });
+    await pool.getAutofixPrFleet();
+    await pool.pauseAutofixPrFleet();
+    await pool.resumeAutofixPrFleet();
+    await pool.listWorkspacePullRequests({
+      state: 'open',
+      workspaceCwd: '/proj/other',
+    });
+    const merged = await pool.mergeWorkspacePullRequest(
+      7,
+      { method: 'squash' },
+      { workspaceCwd: '/proj/other' },
+    );
+    expect(merged).toEqual({
+      merged: true,
+      method: 'squash',
+      message: 'Merged',
+    });
+
+    expect(calls[0]).toEqual({ tag: 'default', op: 'listScheduledTasks' });
+    expect(calls[1]).toMatchObject({
+      tag: '/proj/other',
+      op: 'createScheduledTask',
+    });
+    expect(calls.some((c) => c.tag === '/proj/other' && c.op === 'workspaceGitHubPullRequests')).toBe(true);
+    // Merge resolved missing headSha via merge-info and then called /merge
+    const mergeReq = calls.find(
+      (c) =>
+        c.tag === '/proj/other' &&
+        c.op === 'workspaceJsonRequest' &&
+        (c.arg as { path: string }).path === '/github/prs/7/merge',
+    );
+    expect(mergeReq).toBeDefined();
+    expect((mergeReq!.arg as { body: Record<string, unknown> }).body).toMatchObject({
+      method: 'squash',
+      expectedHeadSha: '0123456789abcdef0123456789abcdef01234567',
+    });
+
+    await pool.stopAll();
+  });
+});

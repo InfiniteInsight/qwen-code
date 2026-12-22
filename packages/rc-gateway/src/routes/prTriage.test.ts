@@ -1,0 +1,372 @@
+/**
+ * @license
+ * Copyright 2026 Qwen Team
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import type { AddressInfo } from 'node:net';
+import type {
+  DaemonAutofixPrFleetSnapshot,
+  DaemonGitHubPrDecisionResponse,
+  DaemonGitHubPullRequestList,
+  DaemonSessionPrMergeInfo,
+} from '@qwen-code/sdk/daemon';
+import type { AuditEntry, AuditRecorder } from '../auditLog.js';
+import { createPrTriageRoutes, type PrTriageDaemon } from './prTriage.js';
+
+const HEAD_SHA = '0123456789abcdef0123456789abcdef01234567';
+
+const samplePrList: DaemonGitHubPullRequestList = {
+  v: 1,
+  workspaceCwd: '/repo',
+  available: true,
+  pullRequests: [
+    {
+      number: 42,
+      title: 'Fix flaky tests',
+      url: 'https://github.com/org/repo/pull/42',
+      state: 'open',
+      isDraft: false,
+      author: 'alice',
+      headRefName: 'fix/flaky',
+      baseRefName: 'main',
+      updatedAt: '2026-12-22T00:00:00Z',
+    },
+  ],
+};
+
+const sampleDecision: DaemonGitHubPrDecisionResponse = {
+  v: 1,
+  workspaceCwd: '/repo',
+  fetchedAt: 1_700_000_000_000,
+  decision: {
+    viewerPermission: 'write',
+    number: 42,
+    url: 'https://github.com/org/repo/pull/42',
+    title: 'Fix flaky tests',
+    state: 'open',
+    isDraft: false,
+    author: 'alice',
+    headSha: HEAD_SHA,
+    headRefName: 'fix/flaky',
+    baseRefName: 'main',
+    labels: [],
+    mergeable: 'mergeable',
+    mergeStateStatus: 'clean',
+    allowedMergeMethods: ['squash', 'merge'],
+    autoMergeAllowed: true,
+    autoMergeRequest: null,
+    checks: {
+      items: [],
+      overall: 'passing',
+      passingCount: 3,
+      failingCount: 0,
+      pendingCount: 0,
+      skippedCount: 0,
+      totalCount: 3,
+    },
+    approvedBy: ['bob'],
+    approvedByTotal: 1,
+    blockingReviews: [],
+    unresolvedReviewThreads: 0,
+    recentComments: [],
+  },
+};
+
+const sampleMergeInfo: DaemonSessionPrMergeInfo = {
+  state: 'open',
+  isDraft: false,
+  title: 'Fix flaky tests',
+  headSha: HEAD_SHA,
+  headRefName: 'fix/flaky',
+  baseRefName: 'main',
+  mergeable: 'mergeable',
+  mergeStateStatus: 'clean',
+  allowedMergeMethods: ['squash', 'merge'],
+  autoMergeAllowed: true,
+  autoMergeRequest: null,
+};
+
+const sampleFleet: DaemonAutofixPrFleetSnapshot = {
+  v: 1,
+  paused: false,
+  maxConcurrentRounds: 2,
+  centralDriverEnabled: true,
+  running: [],
+  queued: [],
+};
+
+async function mount(daemon: PrTriageDaemon) {
+  const auditRows: AuditEntry[] = [];
+  const audit: AuditRecorder = {
+    record: async (entry) => {
+      auditRows.push(entry);
+    },
+  };
+  const routes = createPrTriageRoutes(daemon, audit);
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    (req as { rcClient?: unknown }).rcClient = {
+      id: 'owner-tok',
+      scopes: ['owner'],
+    };
+    next();
+  });
+  app.get('/rc/prs/fleet', routes.fleetStatus);
+  app.post('/rc/prs/fleet/pause', routes.fleetPause);
+  app.post('/rc/prs/fleet/resume', routes.fleetResume);
+  app.get('/rc/prs', routes.list);
+  app.get('/rc/prs/:number/decision', routes.decision);
+  app.get('/rc/prs/:number/merge-info', routes.mergeInfo);
+  app.post('/rc/prs/:number/merge', routes.merge);
+  app.post('/rc/prs/:number/auto-merge', routes.enableAutoMerge);
+  app.post('/rc/prs/:number/auto-merge/disable', routes.disableAutoMerge);
+  app.post('/rc/prs/:number/update-branch', routes.updateBranch);
+  app.post('/rc/prs/:number/rerun-failed-checks', routes.rerunFailedChecks);
+
+  const server = app.listen(0);
+  await new Promise((r) => server.once('listening', r));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    base: `http://127.0.0.1:${port}`,
+    auditRows,
+    close: () => new Promise((r) => server.close(r)),
+  };
+}
+
+describe('PR triage and inline merge routes (#320)', () => {
+  it('lists PRs and fetches decision and merge-info', async () => {
+    const listWorkspacePullRequests = vi.fn(async () => samplePrList);
+    const getWorkspacePullRequestDecision = vi.fn(async () => sampleDecision);
+    const getWorkspacePullRequestMergeInfo = vi.fn(async () => sampleMergeInfo);
+    const { base, close } = await mount({
+      listWorkspacePullRequests,
+      getWorkspacePullRequestDecision,
+      getWorkspacePullRequestMergeInfo,
+    });
+    try {
+      const listRes = await fetch(
+        `${base}/rc/prs?state=open&refresh=1&workspace=${encodeURIComponent('/repo')}`,
+      );
+      expect(listRes.status).toBe(200);
+      await expect(listRes.json()).resolves.toEqual(samplePrList);
+      expect(listWorkspacePullRequests).toHaveBeenCalledWith({
+        state: 'open',
+        refresh: true,
+        workspaceCwd: '/repo',
+      });
+
+      const decRes = await fetch(`${base}/rc/prs/42/decision?refresh=1`);
+      expect(decRes.status).toBe(200);
+      await expect(decRes.json()).resolves.toEqual(sampleDecision);
+      expect(getWorkspacePullRequestDecision).toHaveBeenCalledWith(42, {
+        refresh: true,
+      });
+
+      const miRes = await fetch(`${base}/rc/prs/42/merge-info`);
+      expect(miRes.status).toBe(200);
+      await expect(miRes.json()).resolves.toEqual(sampleMergeInfo);
+    } finally {
+      await close();
+    }
+  });
+
+  it('strictly validates :number as a positive integer before calling the daemon', async () => {
+    const getWorkspacePullRequestDecision = vi.fn(async () => sampleDecision);
+    const mergeWorkspacePullRequest = vi.fn(async () => ({
+      merged: true,
+      method: 'squash' as const,
+      message: 'Merged',
+    }));
+    const { base, close } = await mount({
+      getWorkspacePullRequestDecision,
+      mergeWorkspacePullRequest,
+    });
+    try {
+      for (const bad of ['0', '-5', '1.5', 'abc', '042', '42a']) {
+        const r1 = await fetch(`${base}/rc/prs/${bad}/decision`);
+        expect(r1.status).toBe(400);
+        expect((await r1.json()).code).toBe('invalid_pr_number');
+
+        const r2 = await fetch(`${base}/rc/prs/${bad}/merge`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ method: 'squash', sha: HEAD_SHA }),
+        });
+        expect(r2.status).toBe(400);
+        expect((await r2.json()).code).toBe('invalid_pr_number');
+      }
+      expect(getWorkspacePullRequestDecision).not.toHaveBeenCalled();
+      expect(mergeWorkspacePullRequest).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
+  it('validates merge payload and audits merge, auto-merge, update-branch, and rerun actions', async () => {
+    const mergeWorkspacePullRequest = vi.fn(async () => ({
+      merged: true,
+      method: 'squash' as const,
+      sha: HEAD_SHA,
+      message: 'Pull request successfully merged',
+    }));
+    const enableWorkspacePullRequestAutoMerge = vi.fn(async () => ({
+      autoMergeEnabled: true,
+      method: 'squash' as const,
+    }));
+    const disableWorkspacePullRequestAutoMerge = vi.fn(async () => ({
+      autoMergeDisabled: true,
+    }));
+    const updateWorkspacePullRequestBranch = vi.fn(async () => ({
+      updated: true,
+      message: 'Updated branch',
+    }));
+    const rerunWorkspacePullRequestFailedChecks = vi.fn(async () => ({
+      headSha: HEAD_SHA,
+      rerunRunIds: ['1001'],
+      skippedRunIds: [],
+      failedRuns: [],
+    }));
+    const { base, auditRows, close } = await mount({
+      mergeWorkspacePullRequest,
+      enableWorkspacePullRequestAutoMerge,
+      disableWorkspacePullRequestAutoMerge,
+      updateWorkspacePullRequestBranch,
+      rerunWorkspacePullRequestFailedChecks,
+    });
+    try {
+      const badMethod = await fetch(`${base}/rc/prs/42/merge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method: 'fast-forward' }),
+      });
+      expect(badMethod.status).toBe(400);
+      expect((await badMethod.json()).code).toBe('invalid_merge_method');
+
+      const badSha = await fetch(`${base}/rc/prs/42/merge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method: 'squash', sha: 'not-a-sha!' }),
+      });
+      expect(badSha.status).toBe(400);
+      expect((await badSha.json()).code).toBe('invalid_sha');
+
+      const mergeRes = await fetch(`${base}/rc/prs/42/merge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method: 'squash',
+          sha: HEAD_SHA,
+          commitTitle: 'Fix flaky tests (#42)',
+          commitMessage: 'Details',
+        }),
+      });
+      expect(mergeRes.status).toBe(200);
+      expect(mergeWorkspacePullRequest).toHaveBeenCalledWith(
+        42,
+        {
+          method: 'squash',
+          expectedHeadSha: HEAD_SHA,
+          commitTitle: 'Fix flaky tests (#42)',
+          commitMessage: 'Details',
+        },
+        {},
+      );
+
+      const amOn = await fetch(`${base}/rc/prs/42/auto-merge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method: 'squash', sha: HEAD_SHA }),
+      });
+      expect(amOn.status).toBe(200);
+
+      const amOff = await fetch(`${base}/rc/prs/42/auto-merge/disable`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(amOff.status).toBe(200);
+
+      const upd = await fetch(`${base}/rc/prs/42/update-branch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sha: HEAD_SHA }),
+      });
+      expect(upd.status).toBe(200);
+
+      const badRuns = await fetch(`${base}/rc/prs/42/rerun-failed-checks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runIds: ['not-numeric'] }),
+      });
+      expect(badRuns.status).toBe(400);
+      expect((await badRuns.json()).code).toBe('invalid_run_ids');
+
+      const rerun = await fetch(`${base}/rc/prs/42/rerun-failed-checks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sha: HEAD_SHA, runIds: ['1001'] }),
+      });
+      expect(rerun.status).toBe(200);
+
+      expect(auditRows.map((a) => a.action)).toEqual([
+        'pr_merged',
+        'pr_auto_merge_enabled',
+        'pr_auto_merge_disabled',
+        'pr_branch_updated',
+        'pr_checks_rerun',
+      ]);
+      expect(auditRows[0]?.target).toBe('42');
+    } finally {
+      await close();
+    }
+  });
+
+  it('exposes autofix PR fleet status, pause, and resume with auditing', async () => {
+    const getAutofixPrFleet = vi.fn(async () => sampleFleet);
+    const pauseAutofixPrFleet = vi.fn(async () => ({
+      ok: true as const,
+      paused: true as const,
+    }));
+    const resumeAutofixPrFleet = vi.fn(async () => ({
+      ok: true as const,
+      paused: false as const,
+    }));
+    const { base, auditRows, close } = await mount({
+      getAutofixPrFleet,
+      pauseAutofixPrFleet,
+      resumeAutofixPrFleet,
+    });
+    try {
+      const s = await fetch(`${base}/rc/prs/fleet`);
+      expect(s.status).toBe(200);
+      await expect(s.json()).resolves.toEqual(sampleFleet);
+
+      const p = await fetch(`${base}/rc/prs/fleet/pause`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(p.status).toBe(200);
+      await expect(p.json()).resolves.toEqual({ ok: true, paused: true });
+
+      const r = await fetch(`${base}/rc/prs/fleet/resume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(r.status).toBe(200);
+      await expect(r.json()).resolves.toEqual({ ok: true, paused: false });
+
+      expect(auditRows.map((a) => a.action)).toEqual([
+        'pr_fleet_paused',
+        'pr_fleet_resumed',
+      ]);
+    } finally {
+      await close();
+    }
+  });
+});

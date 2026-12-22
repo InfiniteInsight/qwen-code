@@ -912,8 +912,27 @@ export type {
   AutofixFleetAuditEntry,
   AutofixFleetAuditTriggerResponse,
   AutofixFleetCollisionGroupSummary,
+  AutofixFleetQueuedEntry,
+  AutofixFleetRunningEntry,
+  DaemonAutofixPrFleetAuditRequest,
+  DaemonAutofixPrFleetPauseResponse,
+  DaemonAutofixPrFleetResumeResponse,
+  DaemonAutofixPrFleetSnapshot,
   PrWatchAuditPhase,
 } from './autofix-fleet-types.js';
+export type {
+  DaemonCreateScheduledTaskRequest,
+  DaemonScheduledTask,
+  DaemonScheduledTaskDeleteResponse,
+  DaemonScheduledTaskDelivery,
+  DaemonScheduledTaskGateStatus,
+  DaemonScheduledTaskLifecycle,
+  DaemonScheduledTaskListResponse,
+  DaemonScheduledTaskRequestOptions,
+  DaemonScheduledTaskRun,
+  DaemonScheduledTaskRunResponse,
+  DaemonUpdateScheduledTaskRequest,
+} from './scheduled-tasks-types.js';
 export type {
   DaemonSessionSearchStreamRequest,
   DaemonSessionSearchStreamEvent,
