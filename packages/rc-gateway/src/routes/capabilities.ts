@@ -311,6 +311,11 @@ export function createCapabilityRoute(deps: {
             // #330: workspace settings mutations and OWNER interactive web terminal.
             workspaceSettingsWrite: true,
             webTerminal: true,
+            // #333: PR discussion/actions, Git remotes, workspace trust grant, and workspace management.
+            prDiscussion: true,
+            workspaceGitRemotes: true,
+            workspaceTrustGrant: true,
+            workspaceManagement: true,
           }
         : {}),
       // A host path: owner and write only (#165).

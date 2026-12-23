@@ -318,7 +318,20 @@ export type AuditAction =
   | 'workspace_setting_updated'
   | 'workspace_setting_unset'
   | 'web_terminal_attached'
-  | 'web_terminal_released';
+  | 'web_terminal_released'
+  // #333: PR discussion/actions, Git remotes, trust grant, and workspace management.
+  | 'pr_comment_posted'
+  | 'pr_review_submitted'
+  | 'pr_state_changed'
+  | 'pr_labels_updated'
+  | 'pr_review_dismissed'
+  | 'workspace_git_remote_added'
+  | 'workspace_git_remote_removed'
+  | 'workspace_trust_granted'
+  | 'workspace_added'
+  | 'workspace_updated'
+  | 'workspace_removed'
+  | 'workspace_order_updated';
 
 const AUDIT_ACTIONS_LIST = [
   'pairing_redeemed',
@@ -547,6 +560,18 @@ const AUDIT_ACTIONS_LIST = [
   'workspace_setting_unset',
   'web_terminal_attached',
   'web_terminal_released',
+  'pr_comment_posted',
+  'pr_review_submitted',
+  'pr_state_changed',
+  'pr_labels_updated',
+  'pr_review_dismissed',
+  'workspace_git_remote_added',
+  'workspace_git_remote_removed',
+  'workspace_trust_granted',
+  'workspace_added',
+  'workspace_updated',
+  'workspace_removed',
+  'workspace_order_updated',
 ] as const satisfies readonly AuditAction[];
 
 type MissingAuditActions = Exclude<

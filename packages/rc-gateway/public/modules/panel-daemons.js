@@ -16,9 +16,12 @@
     $,
     describeFailure,
     failureDetailLine,
+    failureOf,
+    loadWorkspaceList,
     noteConversationSwitch,
     openConversationById,
     openOnDaemonUrl,
+    panelAuthHeaders,
     peerErrorLabel,
     token,
   } = ctx;
@@ -643,6 +646,491 @@
   // the way it once ran as the card's <details> opened.
   $('llama-swap-refresh').onclick = () => void runLlamaSwapRefresh();
 
+  // ===================================================================
+  // Registered workspaces management (#333, OWNER-gated).
+  // ===================================================================
+  const wsManageState = {
+    loading: false,
+    busy: false,
+    workspaces: [],
+    order: [],
+    suggestions: [],
+    renamingCwd: null,
+    confirmRemoveCwd: null,
+    forceRemoveCwd: null,
+    forceRemoveReason: '',
+    note: '',
+    suggestTimer: null,
+    suggestSeq: 0,
+  };
+
+  function workspaceManagementOn() {
+    const rc = ctx.caps && ctx.caps.remoteControl;
+    return !!(rc && rc.workspaceManagement === true && rc.ownerScope === true);
+  }
+
+  function setWsManageNote(text) {
+    wsManageState.note = text || '';
+    const el = $('ws-manage-note');
+    if (!el) return;
+    el.textContent = wsManageState.note;
+    el.hidden = !wsManageState.note;
+  }
+
+  function formatBusyActivity(activity) {
+    if (!activity || typeof activity !== 'object') return '';
+    const parts = [];
+    if (activity.sessions > 0) parts.push(activity.sessions + ' active session(s)');
+    if (activity.activePrompts > 0)
+      parts.push(activity.activePrompts + ' active prompt(s)');
+    if (activity.pendingSessionStarts > 0)
+      parts.push(activity.pendingSessionStarts + ' pending start(s)');
+    if (activity.acpConnections > 0)
+      parts.push(activity.acpConnections + ' ACP connection(s)');
+    if (activity.memoryTasks > 0)
+      parts.push(activity.memoryTasks + ' memory task(s)');
+    if (activity.channelWorkers > 0)
+      parts.push(activity.channelWorkers + ' channel worker(s)');
+    if (activity.voiceSessions > 0)
+      parts.push(activity.voiceSessions + ' voice session(s)');
+    return parts.join(', ');
+  }
+
+  function renderWsSuggestions() {
+    const box = $('ws-manage-suggestions');
+    if (!box) return;
+    box.textContent = '';
+    const items = wsManageState.suggestions;
+    box.hidden = !Array.isArray(items) || items.length === 0;
+    if (box.hidden) return;
+    for (const item of items.slice(0, 12)) {
+      if (!item || typeof item.path !== 'string') continue;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'ws-suggest-chip';
+      chip.textContent = item.name || item.path;
+      chip.title = item.path;
+      chip.addEventListener('click', () => {
+        const input = $('ws-manage-cwd');
+        if (input) {
+          input.value = item.path + '/';
+          input.focus();
+          scheduleWsSuggestions(input.value);
+        }
+      });
+      box.appendChild(chip);
+    }
+  }
+
+  function scheduleWsSuggestions(prefix) {
+    if (wsManageState.suggestTimer) {
+      clearTimeout(wsManageState.suggestTimer);
+      wsManageState.suggestTimer = null;
+    }
+    const val = typeof prefix === 'string' ? prefix.trim() : '';
+    if (!val || !token() || !workspaceManagementOn()) {
+      wsManageState.suggestions = [];
+      renderWsSuggestions();
+      return;
+    }
+    wsManageState.suggestTimer = setTimeout(() => {
+      void fetchWsSuggestions(val);
+    }, 180);
+  }
+
+  async function fetchWsSuggestions(prefix) {
+    const seq = ++wsManageState.suggestSeq;
+    try {
+      const res = await fetch(
+        '/rc/workspaces/suggestions?prefix=' + encodeURIComponent(prefix),
+        { headers: panelAuthHeaders(false) },
+      );
+      const body = await res.json().catch(() => null);
+      if (seq !== wsManageState.suggestSeq) return;
+      if (res.ok && body && Array.isArray(body.suggestions)) {
+        wsManageState.suggestions = body.suggestions;
+      } else {
+        wsManageState.suggestions = [];
+      }
+      renderWsSuggestions();
+    } catch {
+      if (seq !== wsManageState.suggestSeq) return;
+      wsManageState.suggestions = [];
+      renderWsSuggestions();
+    }
+  }
+
+  function orderedWorkspacesList() {
+    const raw = Array.isArray(wsManageState.workspaces)
+      ? wsManageState.workspaces.slice()
+      : [];
+    const order = Array.isArray(wsManageState.order) ? wsManageState.order : [];
+    if (order.length === 0) return raw;
+    const rank = new Map();
+    order.forEach((cwd, idx) => rank.set(cwd, idx));
+    raw.sort((a, b) => {
+      const ra = rank.has(a.cwd) ? rank.get(a.cwd) : Number.MAX_SAFE_INTEGER;
+      const rb = rank.has(b.cwd) ? rank.get(b.cwd) : Number.MAX_SAFE_INTEGER;
+      if (ra !== rb) return ra - rb;
+      return String(a.cwd || '').localeCompare(String(b.cwd || ''));
+    });
+    return raw;
+  }
+
+  function renderWorkspaceManagement() {
+    const sec = $('ws-manage');
+    if (!sec) return;
+    const enabled = workspaceManagementOn();
+    sec.hidden = !enabled;
+    if (!enabled) return;
+
+    const addBtn = $('ws-manage-add-btn');
+    const scratchBtn = $('ws-manage-scratch-btn');
+    if (addBtn) addBtn.disabled = wsManageState.busy;
+    if (scratchBtn) scratchBtn.disabled = wsManageState.busy;
+
+    renderWsSuggestions();
+
+    const list = $('ws-manage-list');
+    const empty = $('ws-manage-empty');
+    if (!list || !empty) return;
+    list.textContent = '';
+
+    const items = orderedWorkspacesList();
+    empty.hidden = items.length > 0;
+    if (items.length === 0) return;
+
+    for (const ws of items) {
+      if (!ws || typeof ws.cwd !== 'string') continue;
+      const row = document.createElement('div');
+      row.className = 'ws-manage-row';
+
+      const info = document.createElement('div');
+      info.className = 'ws-manage-info';
+
+      const titleLine = document.createElement('div');
+      titleLine.className = 'ws-manage-title';
+      const titleStrong = document.createElement('strong');
+      titleStrong.textContent =
+        ws.displayName || ws.cwd.split('/').filter(Boolean).pop() || ws.cwd;
+      titleLine.appendChild(titleStrong);
+
+      if (ws.primary) {
+        const b = document.createElement('span');
+        b.className = 'git-badge ok';
+        b.textContent = 'primary';
+        titleLine.appendChild(b);
+      }
+      if (ws.kind === 'scratch') {
+        const b = document.createElement('span');
+        b.className = 'git-badge warn';
+        b.textContent = 'scratch';
+        titleLine.appendChild(b);
+      }
+      if (ws.trusted === true) {
+        const b = document.createElement('span');
+        b.className = 'git-badge ok';
+        b.textContent = 'trusted';
+        titleLine.appendChild(b);
+      } else if (ws.trusted === false) {
+        const b = document.createElement('span');
+        b.className = 'git-badge warn';
+        b.textContent = 'untrusted';
+        titleLine.appendChild(b);
+      }
+      info.appendChild(titleLine);
+
+      const pathLine = document.createElement('div');
+      pathLine.className = 'ws-manage-path';
+      pathLine.textContent = ws.cwd;
+      info.appendChild(pathLine);
+      row.appendChild(info);
+
+      if (wsManageState.renamingCwd === ws.cwd) {
+        const form = document.createElement('form');
+        form.className = 'ws-manage-inline-form';
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.maxLength = 200;
+        input.value = ws.displayName || '';
+        input.placeholder = 'Display name (blank to clear)';
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'submit';
+        saveBtn.textContent = 'Save';
+        saveBtn.disabled = wsManageState.busy;
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.addEventListener('click', () => {
+          wsManageState.renamingCwd = null;
+          renderWorkspaceManagement();
+        });
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const nextName = input.value.trim();
+          void runUpdateWorkspaceMeta(ws.cwd, nextName || null);
+        });
+        form.appendChild(input);
+        form.appendChild(saveBtn);
+        form.appendChild(cancelBtn);
+        row.appendChild(form);
+      } else {
+        const actions = document.createElement('div');
+        actions.className = 'ws-manage-actions';
+
+        const renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.textContent = 'Rename';
+        renameBtn.disabled = wsManageState.busy;
+        renameBtn.addEventListener('click', () => {
+          wsManageState.renamingCwd = ws.cwd;
+          wsManageState.confirmRemoveCwd = null;
+          wsManageState.forceRemoveCwd = null;
+          renderWorkspaceManagement();
+        });
+        actions.appendChild(renameBtn);
+
+        if (!ws.primary && ws.removable !== false) {
+          if (wsManageState.forceRemoveCwd === ws.cwd) {
+            const busyWarn = document.createElement('div');
+            busyWarn.className = 'ws-manage-busy-note';
+            busyWarn.textContent =
+              wsManageState.forceRemoveReason ||
+              'Workspace is currently busy. Force remove will interrupt active work.';
+            row.appendChild(busyWarn);
+
+            const forceBtn = document.createElement('button');
+            forceBtn.type = 'button';
+            forceBtn.textContent = 'Force remove';
+            forceBtn.disabled = wsManageState.busy;
+            forceBtn.addEventListener('click', () => {
+              void runRemoveWorkspace(ws.cwd, true);
+            });
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.textContent = 'Cancel';
+            cancelBtn.addEventListener('click', () => {
+              wsManageState.forceRemoveCwd = null;
+              wsManageState.forceRemoveReason = '';
+              renderWorkspaceManagement();
+            });
+            actions.appendChild(forceBtn);
+            actions.appendChild(cancelBtn);
+          } else if (wsManageState.confirmRemoveCwd === ws.cwd) {
+            const confirmBtn = document.createElement('button');
+            confirmBtn.type = 'button';
+            confirmBtn.textContent = 'Confirm remove';
+            confirmBtn.disabled = wsManageState.busy;
+            confirmBtn.addEventListener('click', () => {
+              void runRemoveWorkspace(ws.cwd, false);
+            });
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.textContent = 'Cancel';
+            cancelBtn.addEventListener('click', () => {
+              wsManageState.confirmRemoveCwd = null;
+              renderWorkspaceManagement();
+            });
+            actions.appendChild(confirmBtn);
+            actions.appendChild(cancelBtn);
+          } else {
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.textContent = 'Remove';
+            removeBtn.disabled = wsManageState.busy;
+            removeBtn.addEventListener('click', () => {
+              wsManageState.confirmRemoveCwd = ws.cwd;
+              wsManageState.forceRemoveCwd = null;
+              wsManageState.renamingCwd = null;
+              renderWorkspaceManagement();
+            });
+            actions.appendChild(removeBtn);
+          }
+        }
+        row.appendChild(actions);
+      }
+
+      list.appendChild(row);
+    }
+  }
+
+  async function refreshWorkspaceTargetSelectors() {
+    if (typeof loadWorkspaceList === 'function') {
+      await loadWorkspaceList();
+    }
+  }
+
+  async function loadWorkspaceManagement() {
+    renderWorkspaceManagement();
+    if (!token() || !workspaceManagementOn()) return;
+    wsManageState.loading = true;
+    try {
+      const [capsRes, orderRes] = await Promise.all([
+        fetch('/rc/capabilities', { headers: panelAuthHeaders(false) }),
+        fetch('/rc/workspaces/order', { headers: panelAuthHeaders(false) }),
+      ]);
+      const capsBody = await capsRes.json().catch(() => null);
+      const orderBody = await orderRes.json().catch(() => null);
+      if (capsRes.ok && capsBody && capsBody.remoteControl) {
+        ctx.caps = Object.assign({}, ctx.caps || {}, capsBody);
+        const daemonWs =
+          capsBody.remoteControl.daemon &&
+          Array.isArray(capsBody.remoteControl.daemon.workspaces)
+            ? capsBody.remoteControl.daemon.workspaces
+            : [];
+        wsManageState.workspaces = daemonWs;
+      }
+      if (orderRes.ok && orderBody && Array.isArray(orderBody.cwds)) {
+        wsManageState.order = orderBody.cwds;
+      }
+      renderWorkspaceManagement();
+    } catch (e) {
+      setWsManageNote(failureOf(e, 'loading registered workspaces'));
+    } finally {
+      wsManageState.loading = false;
+    }
+  }
+
+  async function runAddWorkspace(payload, successLabel) {
+    if (!token() || wsManageState.busy) return;
+    wsManageState.busy = true;
+    setWsManageNote('');
+    renderWorkspaceManagement();
+    try {
+      const res = await fetch('/rc/workspaces', {
+        method: 'POST',
+        headers: panelAuthHeaders(true),
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setWsManageNote(describeFailure(res, body, 'adding workspace'));
+      } else {
+        if ($('ws-manage-cwd')) $('ws-manage-cwd').value = '';
+        if ($('ws-manage-display-name')) $('ws-manage-display-name').value = '';
+        wsManageState.suggestions = [];
+        setWsManageNote(
+          successLabel + (body && body.cwd ? ': ' + body.cwd : '.'),
+        );
+        await loadWorkspaceManagement();
+        await refreshWorkspaceTargetSelectors();
+      }
+    } catch (e) {
+      setWsManageNote(failureOf(e, 'adding workspace'));
+    } finally {
+      wsManageState.busy = false;
+      renderWorkspaceManagement();
+    }
+  }
+
+  async function runUpdateWorkspaceMeta(workspaceCwd, displayName) {
+    if (!token() || wsManageState.busy) return;
+    wsManageState.busy = true;
+    setWsManageNote('');
+    renderWorkspaceManagement();
+    try {
+      const res = await fetch('/rc/workspaces/meta', {
+        method: 'PATCH',
+        headers: panelAuthHeaders(true),
+        body: JSON.stringify({
+          workspace: workspaceCwd,
+          displayName: displayName,
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setWsManageNote(describeFailure(res, body, 'renaming workspace'));
+      } else {
+        wsManageState.renamingCwd = null;
+        setWsManageNote('Workspace updated.');
+        await loadWorkspaceManagement();
+        await refreshWorkspaceTargetSelectors();
+      }
+    } catch (e) {
+      setWsManageNote(failureOf(e, 'renaming workspace'));
+    } finally {
+      wsManageState.busy = false;
+      renderWorkspaceManagement();
+    }
+  }
+
+  async function runRemoveWorkspace(workspaceCwd, force) {
+    if (!token() || wsManageState.busy) return;
+    wsManageState.busy = true;
+    setWsManageNote('');
+    renderWorkspaceManagement();
+    try {
+      const res = await fetch('/rc/workspaces', {
+        method: 'DELETE',
+        headers: panelAuthHeaders(true),
+        body: JSON.stringify({
+          workspace: workspaceCwd,
+          ...(force ? { force: true } : {}),
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (res.status === 409 && body && body.code === 'workspace_busy' && !force) {
+          const detail = formatBusyActivity(body.activity);
+          wsManageState.confirmRemoveCwd = null;
+          wsManageState.forceRemoveCwd = workspaceCwd;
+          wsManageState.forceRemoveReason =
+            'Workspace is busy' +
+            (detail ? ' (' + detail + ')' : '') +
+            '. Use Force remove to proceed anyway.';
+          setWsManageNote(wsManageState.forceRemoveReason);
+        } else {
+          wsManageState.confirmRemoveCwd = null;
+          wsManageState.forceRemoveCwd = null;
+          wsManageState.forceRemoveReason = '';
+          setWsManageNote(describeFailure(res, body, 'removing workspace'));
+        }
+      } else {
+        wsManageState.confirmRemoveCwd = null;
+        wsManageState.forceRemoveCwd = null;
+        wsManageState.forceRemoveReason = '';
+        setWsManageNote('Workspace removed: ' + workspaceCwd);
+        await loadWorkspaceManagement();
+        await refreshWorkspaceTargetSelectors();
+      }
+    } catch (e) {
+      setWsManageNote(failureOf(e, 'removing workspace'));
+    } finally {
+      wsManageState.busy = false;
+      renderWorkspaceManagement();
+    }
+  }
+
+  const wsCwdInput = $('ws-manage-cwd');
+  if (wsCwdInput) {
+    wsCwdInput.addEventListener('input', () => {
+      scheduleWsSuggestions(wsCwdInput.value);
+    });
+  }
+  const wsAddForm = $('ws-manage-add-form');
+  if (wsAddForm) {
+    wsAddForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const cwd = $('ws-manage-cwd').value.trim();
+      if (!cwd) return;
+      const displayName = $('ws-manage-display-name')
+        ? $('ws-manage-display-name').value.trim()
+        : '';
+      const persist = $('ws-manage-persist')
+        ? $('ws-manage-persist').checked
+        : false;
+      const payload = { cwd: cwd, persist: persist };
+      if (displayName) payload.displayName = displayName;
+      void runAddWorkspace(payload, 'Workspace added');
+    });
+  }
+  const wsScratchBtn = $('ws-manage-scratch-btn');
+  if (wsScratchBtn) {
+    wsScratchBtn.addEventListener('click', () => {
+      void runAddWorkspace({ kind: 'scratch' }, 'Scratch workspace created');
+    });
+  }
+
   // loadDaemonManifest() and the watched-session auto-restore (below)
   // both used to run unconditionally here at script-load. They now run
   // from authGate()'s success branch (see the token() helper, above)
@@ -655,10 +1143,14 @@
     daemonPill,
     healthDotState,
     loadDaemonManifest,
+    loadWorkspaceManagement,
     manifestDaemons,
     pollDaemonHealths,
     relTime,
+    renderWorkspaceManagement,
     runLlamaSwapRefresh,
+    workspaceManagementOn,
+    wsManageState,
   };
   });
 })();

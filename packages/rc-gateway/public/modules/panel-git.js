@@ -262,6 +262,8 @@
     worktreeStatuses: {},
     confirmRemovePath: null,
     forceRemovePath: null,
+    remotes: null,
+    confirmRemoveRemote: null,
     busy: false,
     note: '',
     conflict: null,
@@ -947,9 +949,120 @@
     }
   }
 
+  function renderGitRemotes() {
+    const addCard = $('git-remote-add-card');
+    const isOwner = gitOwnerOn();
+    if (addCard) addCard.hidden = !isOwner;
+    const submitBtn = $('git-remote-add-submit');
+    if (submitBtn) submitBtn.disabled = gitState.busy;
+
+    const list = $('git-remotes-list');
+    const empty = $('git-remotes-empty');
+    if (!list || !empty) return;
+    list.textContent = '';
+
+    const data = gitState.remotes;
+    const items = data && Array.isArray(data.remotes) ? data.remotes : [];
+    empty.hidden = items.length > 0;
+    if (items.length === 0) return;
+
+    for (const rem of items) {
+      if (!rem || typeof rem.name !== 'string') continue;
+      const card = document.createElement('div');
+      card.className = 'git-branch-row git-remote-row';
+
+      const info = document.createElement('div');
+      info.className = 'git-remote-info';
+
+      const head = document.createElement('div');
+      head.className = 'git-remote-head';
+      const nameEl = document.createElement('strong');
+      nameEl.textContent = rem.name;
+      head.appendChild(nameEl);
+
+      if (rem.promisor) {
+        const b = document.createElement('span');
+        b.className = 'git-badge warn';
+        b.textContent = rem.partialCloneFilter
+          ? 'promisor (' + rem.partialCloneFilter + ')'
+          : 'promisor';
+        head.appendChild(b);
+      }
+      if (rem.customRefspec) {
+        const b = document.createElement('span');
+        b.className = 'git-badge';
+        b.textContent = 'custom refspec';
+        head.appendChild(b);
+      }
+      if (typeof rem.extraFetchUrls === 'number' && rem.extraFetchUrls > 0) {
+        const b = document.createElement('span');
+        b.className = 'git-badge';
+        b.textContent = '+' + rem.extraFetchUrls + ' fetch URL';
+        head.appendChild(b);
+      }
+      if (typeof rem.extraPushUrls === 'number' && rem.extraPushUrls > 0) {
+        const b = document.createElement('span');
+        b.className = 'git-badge';
+        b.textContent = '+' + rem.extraPushUrls + ' push URL';
+        head.appendChild(b);
+      }
+      info.appendChild(head);
+
+      const fetchLine = document.createElement('div');
+      fetchLine.className = 'git-item-meta git-remote-url';
+      fetchLine.textContent = 'fetch: ' + (rem.fetchUrl || '');
+      info.appendChild(fetchLine);
+
+      if (rem.pushUrl && rem.pushUrl !== rem.fetchUrl) {
+        const pushLine = document.createElement('div');
+        pushLine.className = 'git-item-meta git-remote-url';
+        pushLine.textContent = 'push: ' + rem.pushUrl;
+        info.appendChild(pushLine);
+      }
+
+      card.appendChild(info);
+
+      if (isOwner) {
+        const actions = document.createElement('div');
+        actions.className = 'git-actions';
+        if (gitState.confirmRemoveRemote === rem.name) {
+          const confirmBtn = document.createElement('button');
+          confirmBtn.type = 'button';
+          confirmBtn.textContent = 'Confirm remove';
+          confirmBtn.disabled = gitState.busy;
+          confirmBtn.addEventListener('click', () => {
+            void runGitRemoveRemote(rem.name);
+          });
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.textContent = 'Cancel';
+          cancelBtn.addEventListener('click', () => {
+            gitState.confirmRemoveRemote = null;
+            renderGitRemotes();
+          });
+          actions.appendChild(confirmBtn);
+          actions.appendChild(cancelBtn);
+        } else {
+          const remBtn = document.createElement('button');
+          remBtn.type = 'button';
+          remBtn.textContent = 'Remove';
+          remBtn.disabled = gitState.busy;
+          remBtn.addEventListener('click', () => {
+            gitState.confirmRemoveRemote = rem.name;
+            renderGitRemotes();
+          });
+          actions.appendChild(remBtn);
+        }
+        card.appendChild(actions);
+      }
+
+      list.appendChild(card);
+    }
+  }
+
   function selectGitSubtab(tab) {
     gitState.subtab = tab;
-    for (const t of ['diff', 'branches', 'log', 'worktrees']) {
+    for (const t of ['diff', 'branches', 'log', 'worktrees', 'remotes']) {
       const btn = $('git-tab-' + t);
       const pane = $('git-pane-' + t);
       if (btn) btn.setAttribute('aria-selected', String(t === tab));
@@ -959,6 +1072,7 @@
     if (tab === 'branches') void loadGitBranches();
     if (tab === 'log') void loadGitLog(true);
     if (tab === 'worktrees') void loadGitWorktrees();
+    if (tab === 'remotes') void loadGitRemotes();
   }
 
   function renderGitPanel() {
@@ -967,6 +1081,7 @@
     renderGitBranches();
     renderGitLog();
     renderGitWorktrees();
+    renderGitRemotes();
   }
 
   async function loadGitStatus() {
@@ -1155,6 +1270,26 @@
     }
   }
 
+  async function loadGitRemotes() {
+    if (!token() || !workspaceGitOn()) return;
+    try {
+      const res = await fetch(
+        '/rc/workspace/git/remotes' + gitQueryString(),
+        { headers: panelAuthHeaders(false) },
+      );
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setGitNote(describeFailure(res, body, 'loading git remotes'));
+        return;
+      }
+      gitState.remotes = body;
+      gitState.confirmRemoveRemote = null;
+      renderGitRemotes();
+    } catch (e) {
+      setGitNote(failureOf(e, 'loading git remotes'));
+    }
+  }
+
   async function loadGitPanel() {
     setGitNote('');
     setGitConflict(null);
@@ -1163,6 +1298,7 @@
     else if (gitState.subtab === 'branches') await loadGitBranches();
     else if (gitState.subtab === 'log') await loadGitLog(true);
     else if (gitState.subtab === 'worktrees') await loadGitWorktrees();
+    else if (gitState.subtab === 'remotes') await loadGitRemotes();
   }
 
   async function runGitCheckout(ref, stash) {
@@ -1410,22 +1546,94 @@
     }
   }
 
+  async function runGitAddRemote(name, url) {
+    if (!token() || gitState.busy) return;
+    gitState.busy = true;
+    setGitNote('');
+    renderGitPanel();
+    const payload = { name: name, url: url };
+    const cwd = gitWorkspaceCwd();
+    if (cwd) payload.workspace = cwd;
+    try {
+      const res = await fetch('/rc/workspace/git/remote', {
+        method: 'POST',
+        headers: panelAuthHeaders(true),
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setGitNote(describeFailure(res, body, 'adding remote ' + name));
+      } else {
+        if ($('git-remote-name')) $('git-remote-name').value = '';
+        if ($('git-remote-url')) $('git-remote-url').value = '';
+        gitState.remotes = body;
+        setGitNote('Remote "' + name + '" added.');
+      }
+    } catch (e) {
+      setGitNote(failureOf(e, 'adding remote ' + name));
+    } finally {
+      gitState.busy = false;
+      renderGitPanel();
+    }
+  }
+
+  async function runGitRemoveRemote(name) {
+    if (!token() || gitState.busy) return;
+    gitState.busy = true;
+    setGitNote('');
+    renderGitPanel();
+    const payload = { name: name };
+    const cwd = gitWorkspaceCwd();
+    if (cwd) payload.workspace = cwd;
+    try {
+      const res = await fetch('/rc/workspace/git/remote/remove', {
+        method: 'POST',
+        headers: panelAuthHeaders(true),
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setGitNote(describeFailure(res, body, 'removing remote ' + name));
+      } else {
+        gitState.confirmRemoveRemote = null;
+        gitState.remotes = body;
+        setGitNote('Remote "' + name + '" removed.');
+      }
+    } catch (e) {
+      setGitNote(failureOf(e, 'removing remote ' + name));
+    } finally {
+      gitState.busy = false;
+      renderGitPanel();
+    }
+  }
+
   $('git-workspace').addEventListener('change', () => {
     gitState.workspace = $('git-workspace').value;
     gitState.expandedFileKey = null;
     gitState.expandedSha = null;
     gitState.confirmRemovePath = null;
     gitState.forceRemovePath = null;
+    gitState.confirmRemoveRemote = null;
     void loadGitPanel();
   });
   $('git-refresh').addEventListener('click', () => {
     void loadGitPanel();
   });
-  for (const tabName of ['diff', 'branches', 'log', 'worktrees']) {
+  for (const tabName of ['diff', 'branches', 'log', 'worktrees', 'remotes']) {
     const tabBtn = $('git-tab-' + tabName);
     if (tabBtn) {
       tabBtn.addEventListener('click', () => selectGitSubtab(tabName));
     }
+  }
+  const remoteAddForm = $('git-remote-add-form');
+  if (remoteAddForm) {
+    remoteAddForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = $('git-remote-name').value.trim();
+      const url = $('git-remote-url').value.trim();
+      if (!name || !url) return;
+      void runGitAddRemote(name, url);
+    });
   }
   $('git-commit-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1475,9 +1683,11 @@
     renderGitBranches,
     renderGitLog,
     renderGitWorktrees,
+    renderGitRemotes,
     syncGitWorkspaceOptions,
     renderGitPanel,
     loadGitPanel,
+    loadGitRemotes,
     offlineCompactState,
     gitState,
   };

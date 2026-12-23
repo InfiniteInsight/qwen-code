@@ -907,12 +907,76 @@
       refresh.textContent = 'refresh';
       refresh.addEventListener('click', () => loadWorkspaceTrust(false));
       row.append(reason, trustBtn, untrustBtn, refresh);
-      body.append(lines, row, status);
+      body.append(lines, row);
+
+      const effTrusted = eff.trusted === true || eff.state === 'trusted';
+      const isOwner = !!(
+        ctx.caps &&
+        ctx.caps.remoteControl &&
+        ctx.caps.remoteControl.ownerScope === true
+      );
+      if (data.folderTrustEnabled && !effTrusted && isOwner) {
+        const grantRow = document.createElement('div');
+        grantRow.className = 'ws-trust-grant-row';
+        const grantBtn = document.createElement('button');
+        grantBtn.type = 'button';
+        grantBtn.id = 'ws-trust-grant-btn';
+        grantBtn.textContent = 'Grant workspace trust';
+        grantBtn.addEventListener('click', () => {
+          void grantTrust(grantBtn);
+        });
+        grantRow.appendChild(grantBtn);
+        body.appendChild(grantRow);
+      }
+      body.append(status);
     } catch (err) {
-      body.innerHTML = '';
+      body.textContent = '';
       status.textContent = 'load failed: ' + err.message;
       body.append(status);
       if (notify) setStatus('workspace trust load failed: ' + err.message);
+    }
+  }
+
+  async function grantTrust(btn) {
+    if (
+      typeof confirm === 'function' &&
+      !confirm(
+        'Grant trust to this workspace in the daemon host trusted-folders file?',
+      )
+    ) {
+      return;
+    }
+    const status = wsSectionStatusEl('ws-trust-status');
+    if (btn) btn.disabled = true;
+    status.textContent = 'granting workspace trust...';
+    try {
+      const res = await fetch('/rc/workspace/trust/grant', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + token(),
+        },
+        body: JSON.stringify(wsTargetBody()),
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        const msg =
+          res.status === 401 || res.status === 403
+            ? 'not authorized - needs an owner token'
+            : (e.error || e.code || 'trust grant failed') +
+              ' (' +
+              res.status +
+              ')';
+        status.textContent = msg;
+        setStatus(msg);
+        return;
+      }
+      status.textContent = 'workspace trust granted';
+      await loadWorkspaceTrust(false);
+    } catch (err) {
+      status.textContent = 'trust grant failed: ' + err.message;
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 

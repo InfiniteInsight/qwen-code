@@ -26,8 +26,13 @@
     return !!(rc && rc.prTriage === true && rc.ownerScope === true);
   }
 
+  function prOwnerOn() {
+    const rc = ctx.caps && ctx.caps.remoteControl;
+    return !!(rc && rc.ownerScope === true);
+  }
 
-  // Pull requests triage & inline merge panel (#320)
+
+  // Pull requests triage, discussion, reviews & inline merge panel (#320, #333)
   const prsState = {
     loading: false,
     prs: [],
@@ -35,6 +40,9 @@
     fleetBusy: false,
     expandedNumber: null,
     details: {},
+    discussions: {},
+    discussionOpen: {},
+    dismissTarget: null,
     selectedMethod: {},
     confirmMergeNumber: null,
     actionBusyNumber: null,
@@ -268,8 +276,161 @@
             : 'warn';
       summaryBadges.appendChild(makeBadge('Verify: ' + v.status, vCls));
     }
+    if (dec && typeof dec.unresolvedReviewThreads === 'number' && dec.unresolvedReviewThreads > 0) {
+      summaryBadges.appendChild(
+        makeBadge(
+          dec.unresolvedReviewThreads +
+            ' unresolved thread' +
+            (dec.unresolvedReviewThreads === 1 ? '' : 's'),
+          'warn',
+        ),
+      );
+    }
     if (summaryBadges.childElementCount > 0) {
       box.appendChild(summaryBadges);
+    }
+
+    if (dec && Array.isArray(dec.labels) && dec.labels.length > 0) {
+      const labelsRow = document.createElement('div');
+      labelsRow.className = 'pr-badges pr-labels-row';
+      for (const lbl of dec.labels) {
+        if (!lbl || typeof lbl.name !== 'string' || !lbl.name) continue;
+        labelsRow.appendChild(makeBadge(lbl.name, 'pr-label-badge'));
+      }
+      if (labelsRow.childElementCount > 0) {
+        box.appendChild(labelsRow);
+      }
+    }
+
+    if (dec && Array.isArray(dec.approvedBy) && dec.approvedBy.length > 0) {
+      const apprLine = document.createElement('div');
+      apprLine.className = 'pr-meta';
+      const total =
+        typeof dec.approvedByTotal === 'number' &&
+        dec.approvedByTotal > dec.approvedBy.length
+          ? ' (+' + (dec.approvedByTotal - dec.approvedBy.length) + ' more)'
+          : '';
+      apprLine.textContent =
+        'Approved by: ' +
+        dec.approvedBy.map((u) => '@' + u).join(', ') +
+        total;
+      box.appendChild(apprLine);
+    }
+
+    if (dec && typeof dec.bodyExcerpt === 'string' && dec.bodyExcerpt.trim()) {
+      const excerpt = document.createElement('div');
+      excerpt.className = 'pr-body-excerpt';
+      excerpt.textContent = dec.bodyExcerpt;
+      box.appendChild(excerpt);
+    }
+
+    const reports =
+      detail.decision && Array.isArray(detail.decision.automationReports)
+        ? detail.decision.automationReports
+        : [];
+    if (reports.length > 0) {
+      const repBox = document.createElement('div');
+      repBox.className = 'pr-reports';
+      const repTitle = document.createElement('div');
+      repTitle.className = 'pr-section-label';
+      repTitle.textContent = 'Automation reports';
+      repBox.appendChild(repTitle);
+      for (const rep of reports) {
+        if (!rep || typeof rep.name !== 'string') continue;
+        const row = document.createElement('div');
+        row.className = 'pr-report-row';
+        const cls =
+          rep.status === 'passed'
+            ? 'ok'
+            : rep.status === 'blocked'
+              ? 'bad'
+              : 'warn';
+        row.appendChild(makeBadge(rep.name + ': ' + (rep.status || 'unknown'), cls));
+        if (rep.summary) {
+          const sum = document.createElement('span');
+          sum.className = 'pr-meta';
+          sum.textContent = ' ' + rep.summary;
+          row.appendChild(sum);
+        }
+        repBox.appendChild(row);
+      }
+      box.appendChild(repBox);
+    }
+
+    const blocking =
+      dec && Array.isArray(dec.blockingReviews) ? dec.blockingReviews : [];
+    if (blocking.length > 0) {
+      const blkBox = document.createElement('div');
+      blkBox.className = 'pr-blocking-reviews';
+      const blkTitle = document.createElement('div');
+      blkTitle.className = 'pr-section-label';
+      blkTitle.textContent = 'Blocking reviews (' + blocking.length + ')';
+      blkBox.appendChild(blkTitle);
+      const isOwner = prOwnerOn();
+      for (const rev of blocking) {
+        if (!rev || !rev.id) continue;
+        const revRow = document.createElement('div');
+        revRow.className = 'pr-blocking-row';
+        const info = document.createElement('div');
+        info.className = 'pr-meta';
+        info.textContent =
+          '@' +
+          (rev.author || 'unknown') +
+          (rev.bodyExcerpt ? ' - ' + rev.bodyExcerpt : ' requested changes');
+        revRow.appendChild(info);
+        if (isOwner) {
+          const key = pr.number + ':' + rev.id;
+          if (prsState.dismissTarget === key) {
+            const form = document.createElement('form');
+            form.className = 'pr-inline-form';
+            const msgInput = document.createElement('input');
+            msgInput.type = 'text';
+            msgInput.maxLength = 1000;
+            msgInput.placeholder = 'Dismissal reason (required)';
+            msgInput.required = true;
+            const confirmBtn = document.createElement('button');
+            confirmBtn.type = 'submit';
+            confirmBtn.textContent = 'Confirm dismiss';
+            confirmBtn.disabled = busy;
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.textContent = 'Cancel';
+            cancelBtn.addEventListener('click', () => {
+              prsState.dismissTarget = null;
+              renderPrsPanel();
+            });
+            form.addEventListener('submit', (e) => {
+              e.preventDefault();
+              const message = msgInput.value.trim();
+              if (!message) return;
+              prsState.dismissTarget = null;
+              void runPrAction(
+                pr.number,
+                'reviews/' + encodeURIComponent(String(rev.id)) + '/dismiss',
+                { message },
+                'Review dismissed.',
+              );
+            });
+            form.appendChild(msgInput);
+            form.appendChild(confirmBtn);
+            form.appendChild(cancelBtn);
+            revRow.appendChild(form);
+          } else {
+            const dismissBtn = document.createElement('button');
+            dismissBtn.type = 'button';
+            dismissBtn.className = 'pr-dismiss-btn';
+            dismissBtn.textContent = 'Dismiss';
+            dismissBtn.disabled = busy;
+            dismissBtn.addEventListener('click', () => {
+              prsState.dismissTarget = key;
+              renderPrsPanel();
+            });
+            revRow.appendChild(dismissBtn);
+          }
+        }
+        blkBox.appendChild(revRow);
+      }
+      box.appendChild(blkBox);
     }
 
     if (dec && dec.checks && Array.isArray(dec.checks.items)) {
@@ -453,7 +614,402 @@
       }
     }
 
+    const prStateVal = (dec && dec.state) || (mi && mi.state) || pr.state;
+    const prIsDraft = Boolean(
+      dec ? dec.isDraft : mi ? mi.isDraft : pr.isDraft,
+    );
+    if (prOwnerOn() && prStateVal !== 'merged') {
+      const stateActions = document.createElement('div');
+      stateActions.className = 'pr-actions pr-state-actions';
+      if (prStateVal === 'open' || prStateVal === 'draft') {
+        const draftBtn = document.createElement('button');
+        draftBtn.type = 'button';
+        draftBtn.textContent = prIsDraft
+          ? 'Mark ready for review'
+          : 'Convert to draft';
+        draftBtn.disabled = busy;
+        draftBtn.addEventListener('click', () => {
+          void runPrAction(
+            pr.number,
+            'state',
+            { action: prIsDraft ? 'ready' : 'draft' },
+            prIsDraft ? 'PR marked ready for review.' : 'PR converted to draft.',
+          );
+        });
+        stateActions.appendChild(draftBtn);
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.textContent = 'Close PR';
+        closeBtn.disabled = busy;
+        closeBtn.addEventListener('click', () => {
+          void runPrAction(
+            pr.number,
+            'state',
+            { action: 'close' },
+            'PR #' + pr.number + ' closed.',
+            true,
+          );
+        });
+        stateActions.appendChild(closeBtn);
+      } else if (prStateVal === 'closed') {
+        const reopenBtn = document.createElement('button');
+        reopenBtn.type = 'button';
+        reopenBtn.textContent = 'Reopen PR';
+        reopenBtn.disabled = busy;
+        reopenBtn.addEventListener('click', () => {
+          void runPrAction(
+            pr.number,
+            'state',
+            { action: 'reopen' },
+            'PR #' + pr.number + ' reopened.',
+            true,
+          );
+        });
+        stateActions.appendChild(reopenBtn);
+      }
+      if (stateActions.childElementCount > 0) {
+        box.appendChild(stateActions);
+      }
+    }
+
+    box.appendChild(renderPrDiscussionSection(pr, headSha, busy));
+
     return box;
+  }
+
+  function renderPrDiscussionSection(pr, fallbackHeadSha, busy) {
+    const wrap = document.createElement('div');
+    wrap.className = 'pr-discussion-wrap';
+    const isOpen = !!prsState.discussionOpen[pr.number];
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'pr-discussion-toggle';
+    toggle.setAttribute('aria-expanded', String(isOpen));
+    toggle.textContent = isOpen
+      ? 'Hide Discussion & Reviews'
+      : 'Discussion & Reviews';
+    toggle.addEventListener('click', () => {
+      prsState.discussionOpen[pr.number] = !isOpen;
+      renderPrsPanel();
+      if (!isOpen && !prsState.discussions[pr.number]) {
+        void loadPrDiscussion(pr.number, { refresh: false });
+      }
+    });
+    wrap.appendChild(toggle);
+
+    if (!isOpen) return wrap;
+
+    const bodyBox = document.createElement('div');
+    bodyBox.className = 'pr-discussion-body';
+    const discState = prsState.discussions[pr.number];
+
+    if (!discState || (discState.loading && !discState.data)) {
+      const loading = document.createElement('div');
+      loading.className = 'pr-meta';
+      loading.textContent = 'Loading discussion and review threads...';
+      bodyBox.appendChild(loading);
+      wrap.appendChild(bodyBox);
+      return wrap;
+    }
+
+    if (discState.error && !discState.data) {
+      const err = document.createElement('div');
+      err.className = 'pr-meta';
+      err.textContent = discState.error;
+      bodyBox.appendChild(err);
+      wrap.appendChild(bodyBox);
+      return wrap;
+    }
+
+    const disc = discState.data;
+    const activeHeadSha = (disc && disc.headSha) || fallbackHeadSha;
+
+    if (disc && disc.commentsHasMore && disc.commentsBeforeCursor) {
+      const olderBtn = document.createElement('button');
+      olderBtn.type = 'button';
+      olderBtn.className = 'pr-older-comments-btn';
+      olderBtn.textContent = discState.loading
+        ? 'Loading older comments...'
+        : 'Load older comments';
+      olderBtn.disabled = !!discState.loading;
+      olderBtn.addEventListener('click', () => {
+        void loadPrDiscussion(pr.number, {
+          before: disc.commentsBeforeCursor,
+        });
+      });
+      bodyBox.appendChild(olderBtn);
+    }
+
+    const comments = disc && Array.isArray(disc.comments) ? disc.comments : [];
+    const commentsHeading = document.createElement('div');
+    commentsHeading.className = 'pr-section-label';
+    commentsHeading.textContent = 'Comments (' + comments.length + ')';
+    bodyBox.appendChild(commentsHeading);
+
+    if (comments.length === 0) {
+      const none = document.createElement('div');
+      none.className = 'pr-meta';
+      none.textContent = 'No comments yet.';
+      bodyBox.appendChild(none);
+    } else {
+      for (const c of comments) {
+        if (!c) continue;
+        const item = document.createElement('div');
+        item.className = 'pr-comment-item';
+        const hdr = document.createElement('div');
+        hdr.className = 'pr-comment-head';
+        hdr.textContent =
+          '@' +
+          (c.author || 'unknown') +
+          (c.state ? ' [' + c.state + ']' : '') +
+          (c.createdAt ? ' - ' + String(c.createdAt).slice(0, 16).replace('T', ' ') : '');
+        item.appendChild(hdr);
+        const txt = document.createElement('div');
+        txt.className = 'pr-comment-body';
+        txt.textContent = c.body || '';
+        item.appendChild(txt);
+        bodyBox.appendChild(item);
+      }
+    }
+
+    const threads =
+      disc && Array.isArray(disc.reviewThreads) ? disc.reviewThreads : [];
+    if (threads.length > 0) {
+      const threadsHeading = document.createElement('div');
+      threadsHeading.className = 'pr-section-label';
+      threadsHeading.textContent = 'Review threads (' + threads.length + ')';
+      bodyBox.appendChild(threadsHeading);
+      for (const th of threads) {
+        if (!th) continue;
+        const thBox = document.createElement('div');
+        thBox.className = 'pr-thread-item';
+        const thHead = document.createElement('div');
+        thHead.className = 'pr-badges';
+        const loc =
+          (th.path || 'file') +
+          (typeof th.line === 'number' ? ':' + th.line : '');
+        thHead.appendChild(makeBadge(loc, ''));
+        thHead.appendChild(
+          makeBadge(th.isResolved ? 'Resolved' : 'Unresolved', th.isResolved ? 'ok' : 'warn'),
+        );
+        if (th.isOutdated) {
+          thHead.appendChild(makeBadge('Outdated', ''));
+        }
+        thBox.appendChild(thHead);
+        const thComments = Array.isArray(th.comments) ? th.comments : [];
+        for (const tc of thComments) {
+          if (!tc) continue;
+          const cRow = document.createElement('div');
+          cRow.className = 'pr-thread-comment';
+          const who = document.createElement('div');
+          who.className = 'pr-comment-head';
+          who.textContent = '@' + (tc.author || 'unknown');
+          cRow.appendChild(who);
+          const bodyEl = document.createElement('div');
+          bodyEl.className = 'pr-comment-body';
+          bodyEl.textContent = tc.body || '';
+          cRow.appendChild(bodyEl);
+          thBox.appendChild(cRow);
+        }
+        bodyBox.appendChild(thBox);
+      }
+    }
+
+    if (prOwnerOn()) {
+      const commentForm = document.createElement('form');
+      commentForm.className = 'pr-composer-form';
+      const cLabel = document.createElement('div');
+      cLabel.className = 'pr-section-label';
+      cLabel.textContent = 'Post comment';
+      commentForm.appendChild(cLabel);
+      const cInput = document.createElement('textarea');
+      cInput.rows = 2;
+      cInput.maxLength = 65536;
+      cInput.placeholder = 'Write a PR comment...';
+      cInput.required = true;
+      commentForm.appendChild(cInput);
+      const cBtn = document.createElement('button');
+      cBtn.type = 'submit';
+      cBtn.textContent = 'Post comment';
+      cBtn.disabled = busy;
+      commentForm.appendChild(cBtn);
+      commentForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = cInput.value.trim();
+        if (!text) return;
+        void postPrComment(pr.number, text, cInput);
+      });
+      bodyBox.appendChild(commentForm);
+
+      const reviewForm = document.createElement('form');
+      reviewForm.className = 'pr-composer-form';
+      const rLabel = document.createElement('div');
+      rLabel.className = 'pr-section-label';
+      rLabel.textContent = 'Submit review';
+      reviewForm.appendChild(rLabel);
+      const rSelect = document.createElement('select');
+      rSelect.setAttribute('aria-label', 'Review decision for PR #' + pr.number);
+      for (const optDef of [
+        ['COMMENT', 'Comment'],
+        ['APPROVE', 'Approve'],
+        ['REQUEST_CHANGES', 'Request changes'],
+      ]) {
+        const opt = document.createElement('option');
+        opt.value = optDef[0];
+        opt.textContent = optDef[1];
+        rSelect.appendChild(opt);
+      }
+      reviewForm.appendChild(rSelect);
+      const rInput = document.createElement('textarea');
+      rInput.rows = 2;
+      rInput.maxLength = 8000;
+      rInput.placeholder = 'Review summary (optional for Approve)';
+      reviewForm.appendChild(rInput);
+      const rBtn = document.createElement('button');
+      rBtn.type = 'submit';
+      rBtn.textContent = 'Submit review';
+      rBtn.disabled = busy || !activeHeadSha;
+      reviewForm.appendChild(rBtn);
+      reviewForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!activeHeadSha) {
+          setPrsNote('Cannot submit review without a known PR head SHA.');
+          return;
+        }
+        const ev = rSelect.value;
+        const reviewBody = rInput.value.trim();
+        void submitPrReview(pr.number, ev, activeHeadSha, reviewBody, rInput);
+      });
+      bodyBox.appendChild(reviewForm);
+    }
+
+    wrap.appendChild(bodyBox);
+    return wrap;
+  }
+
+  async function loadPrDiscussion(prNumber, opts) {
+    if (!token() || !prTriageOn()) return;
+    const prev = prsState.discussions[prNumber];
+    prsState.discussions[prNumber] = {
+      loading: true,
+      data: prev ? prev.data : null,
+      error: null,
+    };
+    renderPrsPanel();
+    const cwd = activePanelWorkspaceCwd();
+    const params = new URLSearchParams();
+    if (opts && opts.refresh) params.set('refresh', '1');
+    if (opts && opts.before) params.set('before', opts.before);
+    if (cwd) params.set('workspace', cwd);
+    const qs = params.toString() ? '?' + params.toString() : '';
+    try {
+      const res = await fetch('/rc/prs/' + prNumber + '/discussion' + qs, {
+        headers: panelAuthHeaders(false),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body || !body.discussion) {
+        prsState.discussions[prNumber] = {
+          loading: false,
+          data: prev ? prev.data : null,
+          error: describeFailure(res, body, 'loading PR discussion'),
+        };
+      } else {
+        const incoming = body.discussion;
+        let merged = incoming;
+        if (opts && opts.before && prev && prev.data) {
+          const seenIds = new Set();
+          const combined = [];
+          for (const c of (incoming.comments || []).concat(
+            prev.data.comments || [],
+          )) {
+            if (c && c.id && !seenIds.has(c.id)) {
+              seenIds.add(c.id);
+              combined.push(c);
+            }
+          }
+          merged = Object.assign({}, prev.data, {
+            comments: combined,
+            commentsHasMore: incoming.commentsHasMore,
+            commentsBeforeCursor: incoming.commentsBeforeCursor,
+          });
+        }
+        prsState.discussions[prNumber] = {
+          loading: false,
+          data: merged,
+          error: null,
+        };
+      }
+      renderPrsPanel();
+    } catch (e) {
+      prsState.discussions[prNumber] = {
+        loading: false,
+        data: prev ? prev.data : null,
+        error: failureOf(e, 'loading PR discussion'),
+      };
+      renderPrsPanel();
+    }
+  }
+
+  async function postPrComment(prNumber, text, inputEl) {
+    prsState.actionBusyNumber = prNumber;
+    renderPrsPanel();
+    const cwd = activePanelWorkspaceCwd();
+    const payload = { body: text };
+    if (cwd) payload.workspace = cwd;
+    try {
+      const res = await fetch('/rc/prs/' + prNumber + '/comments', {
+        method: 'POST',
+        headers: panelAuthHeaders(true),
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setPrsNote(describeFailure(res, body, 'posting PR comment'));
+      } else {
+        if (inputEl) inputEl.value = '';
+        setPrsNote('Comment posted.');
+        await loadPrDiscussion(prNumber, { refresh: true });
+      }
+    } catch (e) {
+      setPrsNote(failureOf(e, 'posting PR comment'));
+    } finally {
+      prsState.actionBusyNumber = null;
+      renderPrsPanel();
+    }
+  }
+
+  async function submitPrReview(prNumber, event, expectedHeadSha, text, inputEl) {
+    prsState.actionBusyNumber = prNumber;
+    renderPrsPanel();
+    const cwd = activePanelWorkspaceCwd();
+    const payload = { event, expectedHeadSha };
+    if (text) payload.body = text;
+    if (cwd) payload.workspace = cwd;
+    try {
+      const res = await fetch('/rc/prs/' + prNumber + '/review', {
+        method: 'POST',
+        headers: panelAuthHeaders(true),
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setPrsNote(describeFailure(res, body, 'submitting PR review'));
+      } else {
+        if (inputEl) inputEl.value = '';
+        setPrsNote('Review submitted (' + event + ').');
+        await Promise.all([
+          loadPrDetail(prNumber, true),
+          loadPrDiscussion(prNumber, { refresh: true }),
+        ]);
+      }
+    } catch (e) {
+      setPrsNote(failureOf(e, 'submitting PR review'));
+    } finally {
+      prsState.actionBusyNumber = null;
+      renderPrsPanel();
+    }
   }
 
   async function loadPrFleet() {
@@ -643,10 +1199,14 @@
 
   return {
     prTriageOn,
+    prOwnerOn,
     prsState,
     setPrsNote,
+    renderPrDetailNode,
+    renderPrDiscussionSection,
     renderPrsPanel,
     loadPrsPanel,
+    loadPrDiscussion,
   };
   });
 })();

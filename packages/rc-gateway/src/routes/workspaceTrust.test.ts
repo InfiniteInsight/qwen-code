@@ -492,3 +492,84 @@ describe('workspace target - pool at cap (rc-workspace-scoping, #28)', () => {
     expect((await r403.json()).code).toBe('daemon_request_denied');
   });
 });
+
+describe('POST /rc/workspace/trust/grant (#333)', () => {
+  it('OWNER grants trust -> 200 passthrough and records workspace_trust_granted audit row', async () => {
+    const ctx = await setup();
+    const res = await fetch(`${ctx.baseUrl}/rc/workspace/trust/grant`, {
+      method: 'POST',
+      headers: authed(ctx.ownerToken),
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      v: 1,
+      folderTrustEnabled: true,
+      effective: { state: 'trusted', source: 'explicit' },
+    });
+    expect(ctx.stub.trustGrantCount).toBe(1);
+
+    const rows = await auditRows();
+    expect(rows).toContainEqual(
+      expect.objectContaining({
+        action: 'workspace_trust_granted',
+      }),
+    );
+  });
+
+  it('WRITE token is rejected with 403 scope_required (OWNER floor)', async () => {
+    const ctx = await setup();
+    const res = await fetch(`${ctx.baseUrl}/rc/workspace/trust/grant`, {
+      method: 'POST',
+      headers: authed(ctx.writeToken),
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('scope_required');
+    expect(ctx.stub.trustGrantCount).toBe(0);
+  });
+
+  it('preserves daemon 409 codes and 503 workspace_runtime_unavailable without auditing', async () => {
+    for (const [status, code, error] of [
+      [409, 'folder_trust_disabled', 'Folder trust is disabled'],
+      [409, 'managed_scratch_trust_fixed', 'Scratch trust is fixed'],
+      [409, 'live_conversation_trust_fixed', 'Live conversation active'],
+      [409, 'trust_grant_ineffective', 'Trust grant had no effect'],
+      [503, 'workspace_runtime_unavailable', 'Workspace runtime unavailable'],
+    ] as const) {
+      const ctx = await setup({
+        trustGrantStatus: status,
+        trustGrantErrorBody: { error, code },
+      });
+      const res = await fetch(`${ctx.baseUrl}/rc/workspace/trust/grant`, {
+        method: 'POST',
+        headers: authed(ctx.ownerToken),
+        body: JSON.stringify({}),
+      });
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual({ error, code });
+
+      // Close before next iteration
+      await new Promise<void>((r) => server!.close(() => r()));
+      server = undefined;
+      await stub!.close();
+      stub = undefined;
+    }
+    const rows = await auditRows();
+    expect(
+      rows.filter((r) => r.action === 'workspace_trust_granted'),
+    ).toHaveLength(0);
+  });
+
+  it('rejects non-string workspace target with 400 invalid_workspace', async () => {
+    const ctx = await setup();
+    const res = await fetch(`${ctx.baseUrl}/rc/workspace/trust/grant`, {
+      method: 'POST',
+      headers: authed(ctx.ownerToken),
+      body: JSON.stringify({ workspace: 123 }),
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('invalid_workspace');
+    expect(ctx.stub.trustGrantCount).toBe(0);
+  });
+});
