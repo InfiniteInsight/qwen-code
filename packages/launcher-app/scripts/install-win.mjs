@@ -21,10 +21,66 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
 const EXE_NAME = 'Qwen Remote Launcher.exe';
 const INSTALL_BASENAME = 'QwenRemoteLauncher';
+// Non-interactive WSL shells frequently omit Windows System32 / PowerShell
+// directories from $PATH, causing bare *.exe lookups to fail ENOENT (#327).
+const WIN_TOOL_FALLBACKS = {
+  'cmd.exe': '/mnt/c/Windows/System32/cmd.exe',
+  'taskkill.exe': '/mnt/c/Windows/System32/taskkill.exe',
+  'tasklist.exe': '/mnt/c/Windows/System32/tasklist.exe',
+  'powershell.exe':
+    '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+};
 // Windows releases the exe's file locks some time after taskkill /F returns, so
 // the rename below would otherwise hit EACCES on the first attempt (#300).
 const LAUNCHER_STOP_TIMEOUT_MS = 15_000;
 const LAUNCHER_STOP_POLL_MS = 250;
+
+function isEnoent(err) {
+  return Boolean(err && typeof err === 'object' && err.code === 'ENOENT');
+}
+
+function resolveWinTool(
+  name,
+  fallbackPath = WIN_TOOL_FALLBACKS[name],
+  { envPath = process.env['PATH'] ?? '', exists = fs.existsSync } = {},
+) {
+  for (const dir of envPath.split(path.delimiter)) {
+    if (!dir) continue;
+    if (exists(path.join(dir, name))) {
+      return name;
+    }
+  }
+  if (fallbackPath && exists(fallbackPath)) {
+    return fallbackPath;
+  }
+  return name;
+}
+
+function runWinTool(
+  name,
+  args,
+  execOpts,
+  {
+    run = execFileSync,
+    fallbackPath = WIN_TOOL_FALLBACKS[name],
+    exists = fs.existsSync,
+  } = {},
+) {
+  try {
+    return run(name, args, execOpts);
+  } catch (err) {
+    if (isEnoent(err)) {
+      const resolved = resolveWinTool(name, fallbackPath, {
+        envPath: '',
+        exists,
+      });
+      if (resolved !== name) {
+        return run(resolved, args, execOpts);
+      }
+    }
+    throw err;
+  }
+}
 
 function flag(name, fallback = undefined) {
   const prefix = `--${name}=`;
@@ -63,7 +119,7 @@ function resolveInstallDir() {
   if (explicit) return path.resolve(explicit);
 
   try {
-    const winLocalAppData = execFileSync(
+    const winLocalAppData = runWinTool(
       'cmd.exe',
       ['/d', '/c', 'echo %LOCALAPPDATA%'],
       {
@@ -178,13 +234,22 @@ function sleepSync(ms, wait = Atomics.wait) {
   wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function isLauncherRunning({ run = execFileSync, exeName = EXE_NAME } = {}) {
+function isLauncherRunning({
+  run = execFileSync,
+  exeName = EXE_NAME,
+  exists = fs.existsSync,
+} = {}) {
   let out;
   try {
-    out = run('tasklist.exe', ['/FI', `IMAGENAME eq ${exeName}`, '/NH'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    out = runWinTool(
+      'tasklist.exe',
+      ['/FI', `IMAGENAME eq ${exeName}`, '/NH'],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+      { run, exists },
+    );
   } catch {
     // No tasklist.exe means no Windows process to wait for.
     return false;
@@ -215,25 +280,41 @@ function waitForLauncherExit({
 function stopRunningLauncher({
   kill = execFileSync,
   wait = waitForLauncherExit,
+  exists = fs.existsSync,
+  warn = console.warn,
 } = {}) {
   try {
-    kill('taskkill.exe', ['/IM', EXE_NAME, '/F'], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch {
+    runWinTool(
+      'taskkill.exe',
+      ['/IM', EXE_NAME, '/F'],
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+      { run: kill, exists },
+    );
+  } catch (err) {
+    if (isEnoent(err)) {
+      warn(
+        `warning: taskkill.exe was not found on PATH or at ${WIN_TOOL_FALLBACKS['taskkill.exe']} (ENOENT); ` +
+          `"${EXE_NAME}" could not be stopped automatically and may lock ${INSTALL_BASENAME}.`,
+      );
+    }
     // Exit code 128 when not running is normal.
   }
   wait();
 }
 
-function startInstalledLauncher(installDir) {
+function startInstalledLauncher(
+  installDir,
+  { run = execFileSync, exists = fs.existsSync } = {},
+) {
   const exeWslPath = path.join(installDir, EXE_NAME);
-  const winExePath = execFileSync('wslpath', ['-w', exeWslPath], {
+  const winExePath = run('wslpath', ['-w', exeWslPath], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
   }).trim();
   const escaped = winExePath.replace(/'/g, "''");
-  execFileSync(
+  runWinTool(
     'powershell.exe',
     [
       '-NoProfile',
@@ -242,6 +323,7 @@ function startInstalledLauncher(installDir) {
       `Start-Process -FilePath '${escaped}'`,
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
+    { run, exists },
   );
 }
 
@@ -302,9 +384,13 @@ export {
   EXE_NAME,
   LAUNCHER_STOP_TIMEOUT_MS,
   LAUNCHER_STOP_POLL_MS,
+  WIN_TOOL_FALLBACKS,
+  resolveWinTool,
+  runWinTool,
   isLauncherRunning,
   waitForLauncherExit,
   stopRunningLauncher,
+  startInstalledLauncher,
 };
 
 // Imported by installWin.test.ts for the #300 stop-wait cases, and run directly

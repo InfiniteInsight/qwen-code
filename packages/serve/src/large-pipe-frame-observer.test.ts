@@ -604,4 +604,70 @@ describe('large pipe frame observer', () => {
       historicalWorkflowTaskCount: 2,
     });
   });
+
+  it('summarizes generic jsonrpc_response top-level resultKeys, largestField, and array count without logging values (#327)', () => {
+    const context = classifyLargePipeFrame({
+      direction: 'inbound',
+      bytes: 321_668,
+      message: {
+        jsonrpc: '2.0',
+        id: 30,
+        result: {
+          serverInfo: { name: 'secret-server-token' },
+          protocolVersion: 1,
+          tools: Array.from({ length: 42 }, (_, idx) => ({
+            name: `mcp_tool_${idx}`,
+            inputSchema: { type: 'object', description: 'x'.repeat(2_000) },
+          })),
+        },
+      },
+    });
+
+    expect(context).toMatchObject({
+      messageKind: 'response',
+      sourceClass: 'jsonrpc_response',
+      resultKeys: 'protocolVersion,serverInfo,tools',
+      largestField: 'tools',
+      largestFieldCount: 42,
+    });
+    expect(JSON.stringify(context)).not.toContain('secret-server-token');
+  });
+
+  it('omits largestFieldCount when largestField is non-array and caps long key names (#327)', () => {
+    const longKey = `payload_${'k'.repeat(200)}`;
+    const result: Record<string, unknown> = {
+      small: 1,
+      [longKey]: {
+        blob: 'v'.repeat(1_000),
+        toJSON: () => {
+          throw new Error('should not stringify');
+        },
+      },
+    };
+    const context = classifyLargePipeFrame({
+      direction: 'inbound',
+      bytes: LARGE_PIPE_FRAME_THRESHOLD_BYTES,
+      message: { jsonrpc: '2.0', id: 31, result },
+    });
+
+    expect(context).toMatchObject({
+      sourceClass: 'jsonrpc_response',
+    });
+    expect(context?.['resultKeys']).toHaveLength(128);
+    expect(context?.['largestField']).toHaveLength(128);
+    expect(context).not.toHaveProperty('largestFieldCount');
+
+    const errorContext = classifyLargePipeFrame({
+      direction: 'inbound',
+      bytes: LARGE_PIPE_FRAME_THRESHOLD_BYTES,
+      message: {
+        jsonrpc: '2.0',
+        id: 32,
+        error: { code: -32603, message: 'secret error details' },
+      },
+    });
+    expect(errorContext).not.toHaveProperty('resultKeys');
+    expect(errorContext).not.toHaveProperty('largestField');
+    expect(errorContext).not.toHaveProperty('largestFieldCount');
+  });
 });

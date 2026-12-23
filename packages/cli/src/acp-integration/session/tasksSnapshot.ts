@@ -9,6 +9,7 @@ import type {
   Config,
   MonitorTask,
   ShellTask,
+  WorkflowEvent,
   WorkflowSnapshot,
   WorkflowTask,
 } from '@qwen-code/qwen-code-core';
@@ -61,6 +62,35 @@ const MAX_AGENT_SIDECAR_READ_CONCURRENCY = 8;
  */
 export const MAX_TASK_TEXT_PREVIEW_CHARS = 4_000;
 
+const MAX_TASK_ERROR_PREVIEW_CHARS = 1_000;
+const MAX_TASK_COMMAND_PREVIEW_CHARS = 1_000;
+const MAX_TASK_DESCRIPTION_PREVIEW_CHARS = 500;
+const MAX_ACTIVITY_NAME_CHARS = 120;
+const MAX_ACTIVITY_DESCRIPTION_CHARS = 240;
+const TASKS_MAX_RECENT_ACTIVITIES = 8;
+const AGENTS_MAX_RECENT_ACTIVITIES = 10;
+
+// When `/tasks` carries many tasks at once (e.g. 23+ agents), adaptively tighten
+// per-task preview budgets so even worst-case saturated rosters stay well below
+// the 256 KB ACP large-frame threshold (#327).
+const LARGE_TASKS_LIST_THRESHOLD = 10;
+const LARGE_TASKS_LATEST_TEXT_BUDGET_CHARS = 22_000;
+const LARGE_TASKS_PROMPT_BUDGET_CHARS = 16_000;
+const LARGE_TASKS_THOUGHT_BUDGET_CHARS = 10_000;
+const LARGE_TASKS_ERROR_PREVIEW_CHARS = 400;
+const LARGE_TASKS_RECENT_ACTIVITIES_LIMIT = 4;
+const LARGE_TASKS_ACTIVITY_NAME_CHARS = 80;
+const LARGE_TASKS_ACTIVITY_DESCRIPTION_CHARS = 160;
+const LARGE_TASKS_ACTIVE_TOTAL_MESSAGE_BUDGET_CHARS = 24_000;
+
+const MAX_MONITOR_RECENT_EVENTS = 20;
+const MAX_MONITOR_EVENT_LINE_CHARS = 500;
+const MAX_WORKFLOW_RECENT_LOGS = 50;
+const MAX_WORKFLOW_LOG_LINE_CHARS = 500;
+const MAX_WORKFLOW_EVENTS = 100;
+const MAX_WORKFLOW_EVENT_TEXT_CHARS = 500;
+const MAX_WORKFLOW_DISPATCH_PROMPT_CHARS = 1_000;
+
 const TRUNCATION_ELLIPSIS = '...';
 const MIN_PARTIAL_MESSAGE_BUDGET_CHARS = 64;
 
@@ -70,8 +100,71 @@ interface AgentMessageBounds {
   maxTotalMessageChars: number;
 }
 
+interface RecentActivityBounds {
+  maxEntries: number;
+  maxNameChars: number;
+  maxDescriptionChars: number;
+}
+
 interface SerializeAgentTaskOptions extends Partial<AgentMessageBounds> {
   includeMessages?: boolean;
+  maxPromptChars?: number;
+  maxLatestTextChars?: number;
+  maxLatestThoughtChars?: number;
+  maxErrorChars?: number;
+  recentActivitiesBounds?: RecentActivityBounds;
+}
+
+const DEFAULT_TASKS_RECENT_ACTIVITY_LIMITS: RecentActivityBounds = {
+  maxEntries: TASKS_MAX_RECENT_ACTIVITIES,
+  maxNameChars: MAX_ACTIVITY_NAME_CHARS,
+  maxDescriptionChars: MAX_ACTIVITY_DESCRIPTION_CHARS,
+};
+
+const AGENTS_RECENT_ACTIVITY_LIMITS: RecentActivityBounds = {
+  maxEntries: AGENTS_MAX_RECENT_ACTIVITIES,
+  maxNameChars: MAX_ACTIVITY_NAME_CHARS,
+  maxDescriptionChars: MAX_ACTIVITY_DESCRIPTION_CHARS,
+};
+
+function clampInt(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.floor(value)));
+}
+
+function boundRecentActivities(
+  activities:
+    | ReadonlyArray<{ name: string; description: string; at: number }>
+    | undefined,
+  bounds: RecentActivityBounds,
+): Array<{ name: string; description: string; at: number }> {
+  if (!activities || activities.length === 0 || bounds.maxEntries <= 0) {
+    return [];
+  }
+  const tail =
+    activities.length > bounds.maxEntries
+      ? activities.slice(-bounds.maxEntries)
+      : activities;
+  return tail.map((a) => ({
+    name: truncateHead(a.name, bounds.maxNameChars) ?? '',
+    description: truncateHead(a.description, bounds.maxDescriptionChars) ?? '',
+    at: a.at,
+  }));
+}
+
+function boundWorkflowEvent(event: WorkflowEvent): WorkflowEvent {
+  if (event.type === 'log') {
+    return {
+      ...event,
+      message: truncateHead(event.message, MAX_WORKFLOW_EVENT_TEXT_CHARS) ?? '',
+    };
+  }
+  if (event.type === 'dispatch-failed' || event.type === 'workflow-failed') {
+    return {
+      ...event,
+      error: truncateHead(event.error, MAX_WORKFLOW_EVENT_TEXT_CHARS) ?? '',
+    };
+  }
+  return { ...event };
 }
 
 /**
@@ -253,11 +346,13 @@ function persistedTerminalSummary(
     meta.stats,
     meta.recentActivities,
   );
+  const recentActivities = boundRecentActivities(
+    summary.recentActivities,
+    AGENTS_RECENT_ACTIVITY_LIMITS,
+  );
   return {
     ...optionalField('stats', summary.stats),
-    ...(summary.recentActivities && summary.recentActivities.length > 0
-      ? { recentActivities: summary.recentActivities }
-      : {}),
+    ...(recentActivities.length > 0 ? { recentActivities } : {}),
   };
 }
 
@@ -354,24 +449,42 @@ function serializeAgentTask(
         AGENTS_STATUS_MESSAGE_LIMITS.maxTotalMessageChars,
     });
   }
+  const maxPromptChars = opts?.maxPromptChars ?? MAX_TASK_TEXT_PREVIEW_CHARS;
+  const maxLatestTextChars =
+    opts?.maxLatestTextChars ?? MAX_TASK_TEXT_PREVIEW_CHARS;
+  const maxLatestThoughtChars =
+    opts?.maxLatestThoughtChars ?? MAX_TASK_TEXT_PREVIEW_CHARS;
+  const maxErrorChars = opts?.maxErrorChars ?? MAX_TASK_ERROR_PREVIEW_CHARS;
+  const recentActivities = boundRecentActivities(
+    entry.recentActivities,
+    opts?.recentActivitiesBounds ?? DEFAULT_TASKS_RECENT_ACTIVITY_LIMITS,
+  );
   const latestText = truncateTail(
     liveText ||
       entry.latestText ||
       entry.result ||
       findLatestAssistantContent(baseMessages, false),
-    MAX_TASK_TEXT_PREVIEW_CHARS,
+    maxLatestTextChars,
   );
   const latestThought = truncateTail(
     liveThought ||
       entry.latestThought ||
       findLatestAssistantContent(baseMessages, true),
-    MAX_TASK_TEXT_PREVIEW_CHARS,
+    maxLatestThoughtChars,
   );
   const prompt = truncateHead(
     entry.prompt ??
       (baseMessages[0]?.role === 'user' ? baseMessages[0].content : undefined),
-    MAX_TASK_TEXT_PREVIEW_CHARS,
+    maxPromptChars,
   );
+  const error = truncateHead(entry.error, maxErrorChars);
+  const description =
+    truncateHead(entry.description, MAX_TASK_DESCRIPTION_PREVIEW_CHARS) ?? '';
+  const label =
+    truncateHead(
+      buildBackgroundEntryLabel(entry),
+      MAX_TASK_DESCRIPTION_PREVIEW_CHARS,
+    ) ?? '';
   const activityPhase =
     entry.activityPhase ??
     (entry.status === 'running'
@@ -387,8 +500,8 @@ function serializeAgentTask(
   return {
     kind: 'agent',
     id: entry.id,
-    label: buildBackgroundEntryLabel(entry),
-    description: entry.description,
+    label,
+    description,
     status: entry.status,
     startTime: entry.startTime,
     runtimeMs: runtimeMs(entry, now),
@@ -404,18 +517,10 @@ function serializeAgentTask(
     ...optionalField('parentAgentId', entry.parentAgentId ?? undefined),
     ...optionalField('parentName', entry.parentName),
     ...optionalField('depth', entry.depth),
-    ...optionalField('error', entry.error),
+    ...optionalField('error', error),
     ...optionalField('resumeBlockedReason', entry.resumeBlockedReason),
     ...optionalField('stats', entry.stats),
-    ...(entry.recentActivities && entry.recentActivities.length > 0
-      ? {
-          recentActivities: entry.recentActivities.map((a) => ({
-            name: a.name,
-            description: a.description,
-            at: a.at,
-          })),
-        }
-      : {}),
+    ...(recentActivities.length > 0 ? { recentActivities } : {}),
     ...optionalField('prompt', prompt),
     ...optionalField('toolUseId', entry.toolUseId),
     ...optionalField('activityPhase', activityPhase),
@@ -447,21 +552,26 @@ export function serializeShellTask(
   >,
   now: number,
 ): ServeSessionShellTaskStatus {
+  const command =
+    truncateHead(entry.command, MAX_TASK_COMMAND_PREVIEW_CHARS) ?? '';
+  const description =
+    truncateHead(entry.description, MAX_TASK_DESCRIPTION_PREVIEW_CHARS) ?? '';
+  const error = truncateHead(entry.error, MAX_TASK_ERROR_PREVIEW_CHARS);
   return {
     kind: 'shell',
     id: entry.id,
-    label: entry.description || entry.command,
-    description: entry.description,
+    label: description || command,
+    description,
     status: entry.status,
     startTime: entry.startTime,
     runtimeMs: runtimeMs(entry, now),
     outputFile: entry.outputFile,
-    command: entry.command,
+    command,
     cwd: entry.cwd,
     ...optionalField('endTime', entry.endTime),
     ...optionalField('pid', entry.pid),
     ...optionalField('exitCode', entry.exitCode),
-    ...optionalField('error', entry.error),
+    ...optionalField('error', error),
     ...optionalField('toolUseId', entry.toolUseId),
   };
 }
@@ -472,15 +582,30 @@ function serializeMonitorTask(
   includeRecentEvents: boolean,
 ): ServeSessionMonitorTaskStatus {
   const shouldIncludeEvents = includeRecentEvents || entry.status === 'running';
+  const command =
+    truncateHead(entry.command, MAX_TASK_COMMAND_PREVIEW_CHARS) ?? '';
+  const description =
+    truncateHead(entry.description, MAX_TASK_DESCRIPTION_PREVIEW_CHARS) ?? '';
+  const error = truncateHead(entry.error, MAX_TASK_ERROR_PREVIEW_CHARS);
+  const boundedEvents =
+    shouldIncludeEvents && entry.recentEvents && entry.recentEvents.length > 0
+      ? (entry.recentEvents.length > MAX_MONITOR_RECENT_EVENTS
+          ? entry.recentEvents.slice(-MAX_MONITOR_RECENT_EVENTS)
+          : entry.recentEvents
+        ).map((ev) => ({
+          at: ev.at,
+          line: truncateHead(ev.line, MAX_MONITOR_EVENT_LINE_CHARS) ?? '',
+        }))
+      : [];
   return {
     kind: 'monitor',
     id: entry.id,
-    label: entry.description,
-    description: entry.description,
+    label: description,
+    description,
     status: entry.status,
     startTime: entry.startTime,
     runtimeMs: runtimeMs(entry, now),
-    command: entry.command,
+    command,
     eventCount: entry.eventCount,
     lastEventTime: entry.lastEventTime,
     droppedLines: entry.droppedLines,
@@ -488,20 +613,11 @@ function serializeMonitorTask(
     ...optionalField('maxEvents', entry.maxEvents),
     ...optionalField('idleTimeoutMs', entry.idleTimeoutMs),
     ...optionalField('source', entry.source),
-    ...(shouldIncludeEvents &&
-    entry.recentEvents &&
-    entry.recentEvents.length > 0
-      ? {
-          recentEvents: entry.recentEvents.map((ev) => ({
-            at: ev.at,
-            line: ev.line,
-          })),
-        }
-      : {}),
+    ...(boundedEvents.length > 0 ? { recentEvents: boundedEvents } : {}),
     ...optionalField('endTime', entry.endTime),
     ...optionalField('pid', entry.pid),
     ...optionalField('exitCode', entry.exitCode),
-    ...optionalField('error', entry.error),
+    ...optionalField('error', error),
     ...optionalField('ownerAgentId', entry.ownerAgentId),
     ...optionalField('toolUseId', entry.toolUseId),
   };
@@ -520,6 +636,17 @@ function serializeWorkflowTask(
   entry: WorkflowTask,
   now: number,
 ): ServeSessionWorkflowTaskStatus {
+  const recentLogs = (
+    entry.recentLogs.length > MAX_WORKFLOW_RECENT_LOGS
+      ? entry.recentLogs.slice(-MAX_WORKFLOW_RECENT_LOGS)
+      : entry.recentLogs
+  ).map((line) => truncateHead(line, MAX_WORKFLOW_LOG_LINE_CHARS) ?? '');
+  const events = (
+    entry.events.length > MAX_WORKFLOW_EVENTS
+      ? entry.events.slice(-MAX_WORKFLOW_EVENTS)
+      : entry.events
+  ).map(boundWorkflowEvent);
+  const error = truncateHead(entry.error, MAX_TASK_ERROR_PREVIEW_CHARS);
   return {
     kind: 'workflow',
     id: entry.runId,
@@ -551,6 +678,12 @@ function serializeWorkflowTask(
     ...optionalField('plannedPhases', plannedPhases(entry.meta)),
     dispatches: entry.dispatches.map((dispatch) => ({
       ...dispatch,
+      prompt:
+        truncateHead(dispatch.prompt, MAX_WORKFLOW_DISPATCH_PROMPT_CHARS) ?? '',
+      ...optionalField(
+        'error',
+        truncateHead(dispatch.error, MAX_TASK_ERROR_PREVIEW_CHARS),
+      ),
       dependsOn: [...dispatch.dependsOn],
     })),
     agentsDispatched: entry.agentsDispatched,
@@ -562,17 +695,18 @@ function serializeWorkflowTask(
     ),
     tokensSpent: entry.tokensSpent,
     tokenBudgetTotal: entry.tokenBudgetTotal,
-    recentLogs: [...entry.recentLogs],
-    events: entry.events.map((event) => ({ ...event })),
+    recentLogs,
+    events,
     pendingApprovalCount: entry.pendingApprovals.length,
     pendingApprovals: entry.pendingApprovals.map((approval) => ({
       approvalId: approval.approvalId,
       subagentId: approval.subagentId,
-      name: approval.name,
-      description: approval.description,
+      name: truncateHead(approval.name, MAX_ACTIVITY_NAME_CHARS) ?? '',
+      description:
+        truncateHead(approval.description, MAX_WORKFLOW_EVENT_TEXT_CHARS) ?? '',
       at: approval.at,
     })),
-    ...optionalField('error', entry.error),
+    ...optionalField('error', error),
   };
 }
 
@@ -586,14 +720,17 @@ function serializeSessionScheduledTask(
     id: job.id,
     source: job.cronExpr === '@wakeup' ? 'wakeup' : 'cron',
     cronExpr: job.cronExpr,
-    prompt: job.prompt,
+    prompt: truncateHead(job.prompt, MAX_TASK_TEXT_PREVIEW_CHARS) ?? '',
     recurring: job.recurring,
     createdAt: job.createdAt,
     expiresAt: Number.isFinite(job.expiresAt) ? job.expiresAt : null,
     lastFiredAt: job.lastFiredAt ?? null,
     nextRunAt: nextCronJobFireMs(job),
     enabled: !schedulerDisabled,
-    ...optionalField('gate', job.gate),
+    ...optionalField(
+      'gate',
+      truncateHead(job.gate, MAX_TASK_COMMAND_PREVIEW_CHARS),
+    ),
   };
 }
 
@@ -612,34 +749,103 @@ export function buildSessionTasksStatus(
   const inMemoryWorkflowIds = new Set(
     workflowTasks.map((entry) => entry.runId),
   );
-  const tasks: ServeSessionTaskStatus[] = [
-    ...config
-      .getBackgroundTaskRegistry()
-      .getAll()
-      .map((entry) =>
-        serializeAgentTask(
-          entry,
-          now,
-          isTerminalAgentStatus(entry.status)
-            ? { includeMessages: false }
-            : { includeMessages: true, ...TASKS_ACTIVE_AGENT_MESSAGE_LIMITS },
+  const agentEntries = config.getBackgroundTaskRegistry().getAll();
+  const shellEntries = config.getBackgroundShellRegistry().getAll();
+  const monitorEntries = config.getMonitorRegistry().getAll();
+  const historicalWorkflowSnapshots = includeWorkflows
+    ? workflowHistory.filter(
+        (snapshot) => !inMemoryWorkflowIds.has(snapshot.runId),
+      )
+    : [];
+  const totalTaskCount =
+    agentEntries.length +
+    shellEntries.length +
+    monitorEntries.length +
+    workflowTasks.length +
+    historicalWorkflowSnapshots.length;
+  const isLargeTaskList = totalTaskCount > LARGE_TASKS_LIST_THRESHOLD;
+  const agentCountForBudget = Math.max(1, agentEntries.length);
+  const activeAgentCount = agentEntries.filter(
+    (entry) => !isTerminalAgentStatus(entry.status),
+  ).length;
+  const agentPreviewOpts: SerializeAgentTaskOptions = isLargeTaskList
+    ? {
+        maxLatestTextChars: clampInt(
+          LARGE_TASKS_LATEST_TEXT_BUDGET_CHARS / agentCountForBudget,
+          200,
+          1_600,
         ),
+        maxPromptChars: clampInt(
+          LARGE_TASKS_PROMPT_BUDGET_CHARS / agentCountForBudget,
+          160,
+          1_200,
+        ),
+        maxLatestThoughtChars: clampInt(
+          LARGE_TASKS_THOUGHT_BUDGET_CHARS / agentCountForBudget,
+          120,
+          800,
+        ),
+        maxErrorChars: LARGE_TASKS_ERROR_PREVIEW_CHARS,
+        recentActivitiesBounds: {
+          maxEntries: LARGE_TASKS_RECENT_ACTIVITIES_LIMIT,
+          maxNameChars: LARGE_TASKS_ACTIVITY_NAME_CHARS,
+          maxDescriptionChars: LARGE_TASKS_ACTIVITY_DESCRIPTION_CHARS,
+        },
+      }
+    : {
+        maxLatestTextChars: MAX_TASK_TEXT_PREVIEW_CHARS,
+        maxPromptChars: MAX_TASK_TEXT_PREVIEW_CHARS,
+        maxLatestThoughtChars: MAX_TASK_TEXT_PREVIEW_CHARS,
+        maxErrorChars: MAX_TASK_ERROR_PREVIEW_CHARS,
+        recentActivitiesBounds: DEFAULT_TASKS_RECENT_ACTIVITY_LIMITS,
+      };
+  const activeAgentMessageLimits: AgentMessageBounds =
+    isLargeTaskList || activeAgentCount > 3
+      ? (() => {
+          const maxTotalMessageChars = Math.min(
+            TASKS_ACTIVE_AGENT_MESSAGE_LIMITS.maxTotalMessageChars,
+            Math.max(
+              512,
+              Math.floor(
+                LARGE_TASKS_ACTIVE_TOTAL_MESSAGE_BUDGET_CHARS /
+                  Math.max(1, activeAgentCount),
+              ),
+            ),
+          );
+          return {
+            maxMessages: TASKS_ACTIVE_AGENT_MESSAGE_LIMITS.maxMessages,
+            maxMessageChars: Math.min(
+              TASKS_ACTIVE_AGENT_MESSAGE_LIMITS.maxMessageChars,
+              maxTotalMessageChars,
+            ),
+            maxTotalMessageChars,
+          };
+        })()
+      : TASKS_ACTIVE_AGENT_MESSAGE_LIMITS;
+
+  const tasks: ServeSessionTaskStatus[] = [
+    ...agentEntries.map((entry) =>
+      serializeAgentTask(
+        entry,
+        now,
+        isTerminalAgentStatus(entry.status)
+          ? { ...agentPreviewOpts, includeMessages: false }
+          : {
+              ...agentPreviewOpts,
+              includeMessages: true,
+              ...activeAgentMessageLimits,
+            },
       ),
-    ...config
-      .getBackgroundShellRegistry()
-      .getAll()
-      .map((entry) => serializeShellTask(entry, now)),
-    ...config
-      .getMonitorRegistry()
-      .getAll()
-      .map((entry) => serializeMonitorTask(entry, now, includeMonitorEvents)),
+    ),
+    ...shellEntries.map((entry) => serializeShellTask(entry, now)),
+    ...monitorEntries.map((entry) =>
+      serializeMonitorTask(entry, now, includeMonitorEvents),
+    ),
     ...(includeWorkflows
       ? workflowTasks.map((entry) => serializeWorkflowTask(entry, now))
       : []),
     ...(includeWorkflows
-      ? workflowHistory
-          .filter((snapshot) => !inMemoryWorkflowIds.has(snapshot.runId))
-          .map(serializeWorkflowSnapshot)
+      ? historicalWorkflowSnapshots.map(serializeWorkflowSnapshot)
       : []),
   ].sort((a, b) => a.startTime - b.startTime);
 
@@ -819,7 +1025,10 @@ export async function buildSessionAgentsStatus(
                 : undefined,
           ),
           isBackgrounded: meta.isBackgrounded === true,
-          ...optionalField('error', meta.lastError),
+          ...optionalField(
+            'error',
+            truncateHead(meta.lastError, MAX_TASK_ERROR_PREVIEW_CHARS),
+          ),
           // The sidecar's terminal summary, same shape as the live fields;
           // absent on legacy sidecars and on agents that never finished.
           ...persistedTerminalSummary(meta),
@@ -860,6 +1069,7 @@ export async function buildSessionAgentsStatus(
       serializeAgentTask(entry, now, {
         includeMessages: true,
         ...AGENTS_STATUS_MESSAGE_LIMITS,
+        recentActivitiesBounds: AGENTS_RECENT_ACTIVITY_LIMITS,
       }),
     );
   }

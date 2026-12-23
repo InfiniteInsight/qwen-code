@@ -123,9 +123,29 @@ type InstallWinModule = {
   EXE_NAME: string;
   LAUNCHER_STOP_TIMEOUT_MS: number;
   LAUNCHER_STOP_POLL_MS: number;
+  WIN_TOOL_FALLBACKS: Record<string, string>;
+  resolveWinTool: (
+    name: string,
+    fallbackPath?: string,
+    opts?: {
+      envPath?: string;
+      exists?: (candidate: string) => boolean;
+    },
+  ) => string;
+  runWinTool: (
+    name: string,
+    args: string[],
+    execOpts?: Record<string, unknown>,
+    opts?: {
+      run?: (...args: unknown[]) => unknown;
+      fallbackPath?: string;
+      exists?: (candidate: string) => boolean;
+    },
+  ) => unknown;
   isLauncherRunning: (opts?: {
     run?: (...args: unknown[]) => string;
     exeName?: string;
+    exists?: (candidate: string) => boolean;
   }) => boolean;
   waitForLauncherExit: (opts?: {
     isRunning?: (o: { now: () => number }) => boolean;
@@ -137,7 +157,16 @@ type InstallWinModule = {
   stopRunningLauncher: (opts?: {
     kill?: (...args: unknown[]) => unknown;
     wait?: () => void;
+    exists?: (candidate: string) => boolean;
+    warn?: (message: string) => void;
   }) => void;
+  startInstalledLauncher: (
+    installDir: string,
+    opts?: {
+      run?: (...args: unknown[]) => string;
+      exists?: (candidate: string) => boolean;
+    },
+  ) => void;
 };
 
 // Non-literal specifier: tsc does not resolve it, so the untyped .mjs stays out
@@ -226,5 +255,155 @@ describe('scripts/install-win.mjs stop wait (#300)', () => {
         },
       }),
     ).toBe(false);
+  });
+});
+
+describe('scripts/install-win.mjs WSL System32 PATH fallback (#327)', () => {
+  it('resolves bare name when found on PATH, otherwise falls back to System32/PowerShell path when present', async () => {
+    const m = await loadInstallWin();
+
+    expect(
+      m.resolveWinTool('taskkill.exe', '/mnt/c/Windows/System32/taskkill.exe', {
+        envPath: '/usr/bin:/mnt/c/Windows/System32',
+        exists: (p) => p === '/mnt/c/Windows/System32/taskkill.exe',
+      }),
+    ).toBe('taskkill.exe');
+
+    expect(
+      m.resolveWinTool('taskkill.exe', '/mnt/c/Windows/System32/taskkill.exe', {
+        envPath: '/usr/local/bin:/usr/bin',
+        exists: (p) => p === '/mnt/c/Windows/System32/taskkill.exe',
+      }),
+    ).toBe('/mnt/c/Windows/System32/taskkill.exe');
+
+    expect(
+      m.resolveWinTool('powershell.exe', undefined, {
+        envPath: '/usr/bin',
+        exists: (p) =>
+          p ===
+          '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+      }),
+    ).toBe('/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe');
+
+    expect(
+      m.resolveWinTool('taskkill.exe', '/mnt/c/Windows/System32/taskkill.exe', {
+        envPath: '/usr/bin',
+        exists: () => false,
+      }),
+    ).toBe('taskkill.exe');
+  });
+
+  it('retries isLauncherRunning with /mnt/c/Windows/System32/tasklist.exe on ENOENT', async () => {
+    const m = await loadInstallWin();
+    const calls: string[] = [];
+    const running = m.isLauncherRunning({
+      exists: (p) => p === '/mnt/c/Windows/System32/tasklist.exe',
+      run: (cmd) => {
+        calls.push(String(cmd));
+        if (cmd === 'tasklist.exe') {
+          throw Object.assign(new Error('spawn tasklist.exe ENOENT'), {
+            code: 'ENOENT',
+          });
+        }
+        return '"Qwen Remote Launcher.exe","4321","Console"';
+      },
+    });
+    expect(running).toBe(true);
+    expect(calls).toEqual([
+      'tasklist.exe',
+      '/mnt/c/Windows/System32/tasklist.exe',
+    ]);
+  });
+
+  it('retries stopRunningLauncher with /mnt/c/Windows/System32/taskkill.exe on ENOENT without warning when fallback succeeds', async () => {
+    const m = await loadInstallWin();
+    const calls: unknown[][] = [];
+    const warnings: string[] = [];
+    let waits = 0;
+
+    m.stopRunningLauncher({
+      exists: (p) => p === '/mnt/c/Windows/System32/taskkill.exe',
+      kill: (cmd, args) => {
+        calls.push([cmd, ...(args as string[])]);
+        if (cmd === 'taskkill.exe') {
+          throw Object.assign(new Error('spawn taskkill.exe ENOENT'), {
+            code: 'ENOENT',
+          });
+        }
+        return '';
+      },
+      wait: () => {
+        waits += 1;
+      },
+      warn: (msg) => {
+        warnings.push(msg);
+      },
+    });
+
+    expect(calls).toEqual([
+      ['taskkill.exe', '/IM', 'Qwen Remote Launcher.exe', '/F'],
+      [
+        '/mnt/c/Windows/System32/taskkill.exe',
+        '/IM',
+        'Qwen Remote Launcher.exe',
+        '/F',
+      ],
+    ]);
+    expect(warnings).toEqual([]);
+    expect(waits).toBe(1);
+  });
+
+  it('logs a warning instead of silently swallowing ENOENT when taskkill.exe is unavailable', async () => {
+    const m = await loadInstallWin();
+    const warnings: string[] = [];
+    let waits = 0;
+
+    m.stopRunningLauncher({
+      exists: () => false,
+      kill: () => {
+        throw Object.assign(new Error('spawn taskkill.exe ENOENT'), {
+          code: 'ENOENT',
+        });
+      },
+      wait: () => {
+        waits += 1;
+      },
+      warn: (msg) => {
+        warnings.push(msg);
+      },
+    });
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('taskkill.exe');
+    expect(warnings[0]).toContain('ENOENT');
+    expect(waits).toBe(1);
+  });
+
+  it('retries startInstalledLauncher with WindowsPowerShell fallback path on ENOENT', async () => {
+    const m = await loadInstallWin();
+    const calls: string[] = [];
+
+    m.startInstalledLauncher('/mnt/c/Users/evan/AppData/Local/Programs/QwenRemoteLauncher', {
+      exists: (p) =>
+        p === '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+      run: (cmd) => {
+        calls.push(String(cmd));
+        if (cmd === 'wslpath') {
+          return 'C:\\Users\\evan\\AppData\\Local\\Programs\\QwenRemoteLauncher\\Qwen Remote Launcher.exe\n';
+        }
+        if (cmd === 'powershell.exe') {
+          throw Object.assign(new Error('spawn powershell.exe ENOENT'), {
+            code: 'ENOENT',
+          });
+        }
+        return '';
+      },
+    });
+
+    expect(calls).toEqual([
+      'wslpath',
+      'powershell.exe',
+      '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+    ]);
   });
 });

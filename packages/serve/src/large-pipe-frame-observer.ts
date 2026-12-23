@@ -27,6 +27,7 @@ type LogValue = string | number | boolean;
 
 const MAX_ATTR_STRING_LENGTH = 128;
 const MAX_CONTENT_DEPTH = 32;
+const MAX_GENERIC_RESULT_KEYS_TO_MEASURE = 64;
 const MAX_JSON_APPROX_DEPTH = 32;
 const MAX_RAW_OUTPUT_APPROX_BYTES = LARGE_PIPE_FRAME_THRESHOLD_BYTES;
 const MAX_SUMMARIZED_UPDATES = 500;
@@ -178,6 +179,8 @@ export function classifyLargePipeFrame(
     addTranscriptEventsSummary(context, classification.result?.['events']);
   } else if (classification.sourceClass === 'session_tasks_response') {
     addSessionTasksSummary(context, classification.result?.['tasks']);
+  } else if (classification.sourceClass === 'jsonrpc_response') {
+    addGenericResultSummary(context, classification.result);
   }
 
   return context;
@@ -209,7 +212,7 @@ function classifySource(
     if (isSessionTasksResult(result)) {
       return { sourceClass: 'session_tasks_response', result };
     }
-    return { sourceClass: 'jsonrpc_response' };
+    return { sourceClass: 'jsonrpc_response', result };
   }
   if (method) return { sourceClass: 'jsonrpc_request' };
   return { sourceClass: 'unknown' };
@@ -307,6 +310,44 @@ function addSessionTasksSummary(
   }
   if (historicalWorkflowTaskCount > 0) {
     context['historicalWorkflowTaskCount'] = historicalWorkflowTaskCount;
+  }
+}
+
+function addGenericResultSummary(
+  context: LargePipeFrameContext,
+  result: Record<string, unknown> | undefined,
+): void {
+  if (!result) return;
+  const keys = Object.keys(result).sort();
+  if (keys.length === 0) return;
+
+  addString(context, 'resultKeys', keys.join(','));
+
+  let largestField: string | undefined;
+  let largestFieldBytes = -1;
+  let largestFieldValue: unknown;
+
+  const inspectCount = Math.min(
+    keys.length,
+    MAX_GENERIC_RESULT_KEYS_TO_MEASURE,
+  );
+  for (let i = 0; i < inspectCount; i += 1) {
+    const key = keys[i]!;
+    const value = result[key];
+    const approx = approximateJsonByteLength(value);
+    const bytes = approx?.bytes ?? 0;
+    if (bytes > largestFieldBytes) {
+      largestFieldBytes = bytes;
+      largestField = key;
+      largestFieldValue = value;
+    }
+  }
+
+  if (largestField !== undefined) {
+    addString(context, 'largestField', largestField);
+    if (Array.isArray(largestFieldValue)) {
+      context['largestFieldCount'] = largestFieldValue.length;
+    }
   }
 }
 
