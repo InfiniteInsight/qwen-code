@@ -358,6 +358,10 @@
               <span class="lbl">Diagnostics</span><span class="val"></span>
               <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
             </button>
+            <button type="button" class="row" id="more-usage" data-panel="usage" hidden>
+              <span class="lbl">Usage &amp; tokens</span><span class="val" id="more-usage-val"></span>
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
             <!-- #256. The host terminal tabs closed or ended with /quit in the
                  last 7 days, each with Reopen. Kept last in the group: the host
                  action rows (the launcher first) are drawn in before it, so it
@@ -1213,12 +1217,13 @@
             <div id="prs-empty" hidden>No pull requests found for this workspace.</div>
           </div>
           <div class="panel" id="panel-config" data-panel="config" hidden>
-            <p class="lede">Configure model providers and preferences, manage extensions, and toggle or install workspace skills.</p>
+            <p class="lede">Configure model providers and preferences, manage extensions, toggle or install skills, and control workspace MCP servers.</p>
             <div class="cfg-subtabs" role="tablist" aria-label="Configuration sections">
               <button type="button" class="cfg-subtab" id="cfg-tab-models" role="tab" data-cfg-tab="models" aria-selected="true" aria-controls="cfg-panel-models">Models</button>
               <button type="button" class="cfg-subtab" id="cfg-tab-prefs" role="tab" data-cfg-tab="prefs" aria-selected="false" aria-controls="cfg-panel-prefs">Preferences</button>
               <button type="button" class="cfg-subtab" id="cfg-tab-extensions" role="tab" data-cfg-tab="extensions" aria-selected="false" aria-controls="cfg-panel-extensions">Extensions</button>
               <button type="button" class="cfg-subtab" id="cfg-tab-skills" role="tab" data-cfg-tab="skills" aria-selected="false" aria-controls="cfg-panel-skills">Skills</button>
+              <button type="button" class="cfg-subtab" id="cfg-tab-mcp" role="tab" data-cfg-tab="mcp" aria-selected="false" aria-controls="cfg-panel-mcp">MCP</button>
             </div>
             <div id="cfg-note" role="status" aria-live="polite" hidden></div>
 
@@ -1339,6 +1344,52 @@
                 </form>
               </section>
             </div>
+
+            <div class="cfg-subpanel" id="cfg-panel-mcp" role="tabpanel" aria-labelledby="cfg-tab-mcp" hidden>
+              <div class="cfg-toolbar">
+                <button type="button" id="cfg-mcp-refresh">Refresh</button>
+                <button type="button" id="cfg-mcp-init">Initialize</button>
+                <button type="button" id="cfg-mcp-reload">Reload all</button>
+                <button type="button" id="cfg-mcp-force-reconnect">Force reconnect all</button>
+              </div>
+              <div id="cfg-mcp-summary" class="cfg-meta" hidden></div>
+              <section class="ops-card">
+                <h2>MCP servers</h2>
+                <div id="cfg-mcp-readonly-note" class="ops-note" hidden>Read-only view: owner scope is required to restart, toggle, reload, add, or remove MCP servers.</div>
+                <div id="cfg-mcp-list"></div>
+                <div id="cfg-mcp-empty" hidden>No MCP servers configured for this workspace.</div>
+              </section>
+              <section class="ops-card" id="cfg-mcp-add-card">
+                <h2>Add / update MCP server</h2>
+                <form id="cfg-mcp-add-form" class="cfg-form">
+                  <label for="cfg-mcp-name">Server name</label>
+                  <input id="cfg-mcp-name" type="text" maxlength="256" placeholder="my-mcp-server" required />
+                  <label for="cfg-mcp-transport">Transport</label>
+                  <select id="cfg-mcp-transport">
+                    <option value="stdio" selected>stdio (command)</option>
+                    <option value="http">HTTP (Streamable HTTP)</option>
+                    <option value="sse">SSE</option>
+                  </select>
+                  <div id="cfg-mcp-stdio-wrap">
+                    <label for="cfg-mcp-command">Command</label>
+                    <input id="cfg-mcp-command" type="text" maxlength="1024" placeholder="npx" />
+                    <label for="cfg-mcp-args">Arguments (space-separated or JSON array)</label>
+                    <input id="cfg-mcp-args" type="text" maxlength="2048" placeholder="-y @modelcontextprotocol/server-memory" />
+                    <label for="cfg-mcp-env">Environment JSON (optional)</label>
+                    <input id="cfg-mcp-env" type="text" maxlength="4096" placeholder='{"API_KEY":"..."}' />
+                  </div>
+                  <div id="cfg-mcp-url-wrap" hidden>
+                    <label for="cfg-mcp-url">Server URL</label>
+                    <input id="cfg-mcp-url" type="url" maxlength="2048" placeholder="https://mcp.example.com/mcp" />
+                    <label for="cfg-mcp-headers">Headers JSON (optional)</label>
+                    <input id="cfg-mcp-headers" type="text" maxlength="4096" placeholder='{"Authorization":"Bearer ..."}' />
+                  </div>
+                  <div class="cfg-actions">
+                    <button type="submit" id="cfg-mcp-add-btn">Save MCP server</button>
+                  </div>
+                </form>
+              </section>
+            </div>
           </div>
           <div class="panel" id="panel-git" data-panel="git" hidden>
             <p class="lede">Inspect workspace diffs, switch or create branches, browse commit history, and manage Git worktrees.</p>
@@ -1425,6 +1476,43 @@
               <div id="git-worktrees-list"></div>
               <div id="git-worktrees-empty" hidden>No Git worktrees found for this workspace.</div>
             </div>
+          </div>
+          <div class="panel" id="panel-usage" data-panel="usage" hidden>
+            <p class="lede">Local token usage, cache efficiency, per-model breakdown, activity trends, and skill calls across workspaces.</p>
+            <div class="usage-ranges" role="tablist" aria-label="Usage time range">
+              <button type="button" class="usage-range-btn" id="usage-range-today" role="tab" data-usage-range="today" aria-selected="true">Today</button>
+              <button type="button" class="usage-range-btn" id="usage-range-week" role="tab" data-usage-range="week" aria-selected="false">Week (7d)</button>
+              <button type="button" class="usage-range-btn" id="usage-range-month" role="tab" data-usage-range="month" aria-selected="false">Month (30d)</button>
+            </div>
+            <div class="cfg-toolbar">
+              <button type="button" id="usage-refresh">Refresh</button>
+              <span id="usage-updated" class="cfg-meta"></span>
+            </div>
+            <div id="usage-note" role="status" aria-live="polite" hidden></div>
+            <div id="usage-kpis" class="usage-kpis"></div>
+            <section class="ops-card" id="usage-models-card">
+              <h2>Per-model breakdown</h2>
+              <div id="usage-models-list"></div>
+              <div id="usage-models-empty" class="cfg-meta" hidden>No model token usage recorded for this range.</div>
+            </section>
+            <section class="ops-card" id="usage-activity-card">
+              <h2 id="usage-activity-title">Hourly activity</h2>
+              <div id="usage-activity-chart"></div>
+              <div id="usage-activity-empty" class="cfg-meta" hidden>No activity recorded for this range.</div>
+            </section>
+            <section class="ops-card" id="usage-heatmap-card">
+              <h2>Activity heatmap</h2>
+              <div id="usage-heatmap-meta" class="cfg-meta"></div>
+              <div class="usage-heatmap-wrap">
+                <div id="usage-heatmap-grid" class="usage-heatmap-grid"></div>
+              </div>
+              <div id="usage-heatmap-empty" class="cfg-meta" hidden>No heatmap history available yet.</div>
+            </section>
+            <section class="ops-card" id="usage-skills-card">
+              <h2>Top skills</h2>
+              <div id="usage-skills-list"></div>
+              <div id="usage-skills-empty" class="cfg-meta" hidden>No skill invocations recorded for this range.</div>
+            </section>
           </div>
           <div class="panel" id="panel-diag" data-panel="diag" hidden>
             <p class="lede">What the daemon says about the machine it runs on, the live connections to it, and the gateway's audit history.</p>
@@ -2945,6 +3033,7 @@
     <script src="/ui/modules/panel-prs.js"></script>
     <script src="/ui/modules/panel-config.js"></script>
     <script src="/ui/modules/panel-git.js"></script>
+    <script src="/ui/modules/panel-usage.js"></script>
     <script>
       const $ = (id) => document.getElementById(id);
       const TOKEN_KEY = 'qwen-rc-token';
@@ -3421,6 +3510,7 @@
         $('more-prs').hidden = !prTriageOn(); // #320
         $('more-config').hidden = !configPanelOn(); // #325
         $('more-git').hidden = !workspaceGitOn(); // #324
+        $('more-usage').hidden = !usageDashboardOn(); // #329
         if (quiet) return;
         const first = scr.querySelector('.row');
         if (first) first.focus({ preventScroll: true });
@@ -3558,6 +3648,14 @@
           syncGitWorkspaceOptions();
           renderGitPanel();
           void loadGitPanel(false);
+        }
+        if (key === 'usage') {
+          if (!usageDashboardOn()) {
+            closePanel(false);
+            return;
+          }
+          renderUsagePanel();
+          void loadUsageDashboard(false);
         }
       }
 
@@ -38038,6 +38136,11 @@
         renderGitPanel: () => {},
         loadGitPanel: async () => {},
       });
+      const _rcUsage = initRcModule('usage', rcModuleCtx, {
+        usageDashboardOn: () => false,
+        renderUsagePanel: () => {},
+        loadUsageDashboard: async () => {},
+      });
       void _rcBookmarks;
 
       function openHtmlPreview(spec) {
@@ -38099,6 +38202,15 @@
       }
       function loadGitPanel(refresh) {
         return _rcGit.loadGitPanel(refresh);
+      }
+      function usageDashboardOn() {
+        return _rcUsage.usageDashboardOn();
+      }
+      function renderUsagePanel() {
+        return _rcUsage.renderUsagePanel();
+      }
+      function loadUsageDashboard(refresh) {
+        return _rcUsage.loadUsageDashboard(refresh);
       }
     </script>
   </body>

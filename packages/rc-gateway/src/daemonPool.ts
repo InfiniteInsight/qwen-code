@@ -91,6 +91,14 @@ import {
   type DaemonWorkspaceFile,
   type DaemonWorkspaceFileBytes,
   type DaemonWorkspaceMcpReloadOptions,
+  type DaemonWorkspaceMcpToolsStatus,
+  type DaemonWorkspaceMcpResourcesStatus,
+  type DaemonMcpRestartResult,
+  type DaemonMcpManageAction,
+  type DaemonMcpManageResult,
+  type DaemonMcpConfigMutationResult,
+  type DaemonUsageRange,
+  type DaemonUsageDashboard,
   type DaemonWorkspacePermissionsStatus,
   type DaemonWorkspaceSettingsStatus,
   type DaemonWorkspaceMemoryStatus,
@@ -555,6 +563,20 @@ export async function deleteWorkspaceDirectoryOnPrimary(
 ): Promise<void> {
   const target = await primaryWorkspaceOf(client);
   await target.deleteWorkspaceDirectory(dirPath, clientId);
+}
+
+/**
+ * Enable or disable a workspace-scoped MCP server on the daemon's primary
+ * workspace (#329). The SDK exposes `setMcpServerEnabled` on
+ * `WorkspaceDaemonClient` only, so bare `DaemonClient` callers fall back here.
+ */
+export async function setWorkspaceMcpServerEnabledOnPrimary(
+  client: PrimaryWorkspaceDeleteClient,
+  serverName: string,
+  enabled: boolean,
+): Promise<DaemonMcpConfigMutationResult> {
+  const target = await primaryWorkspaceOf(client);
+  return target.setMcpServerEnabled(serverName, enabled);
 }
 
 /**
@@ -1529,6 +1551,47 @@ export interface SessionDaemon {
     options?: DaemonWorkspaceMcpReloadOptions,
     workspaceCwd?: string,
   ): Promise<DaemonWorkspaceMcpInitializeResult>;
+  // -- MCP server lifecycle & inspection (#329) -------------------------
+  workspaceMcpTools?(
+    serverName: string,
+    workspaceCwd?: string,
+  ): Promise<DaemonWorkspaceMcpToolsStatus>;
+  workspaceMcpResources?(
+    serverName: string,
+    workspaceCwd?: string,
+  ): Promise<DaemonWorkspaceMcpResourcesStatus>;
+  initializeWorkspaceMcp?(
+    workspaceCwd?: string,
+  ): Promise<DaemonWorkspaceMcpInitializeResult>;
+  restartMcpServer?(
+    serverName: string,
+    opts?: { clientId?: string; entryIndex?: number | '*'; timeoutMs?: number },
+    workspaceCwd?: string,
+  ): Promise<DaemonMcpRestartResult>;
+  manageMcpServer?(
+    serverName: string,
+    action: DaemonMcpManageAction,
+    opts?: { clientId?: string; timeoutMs?: number },
+    workspaceCwd?: string,
+  ): Promise<DaemonMcpManageResult>;
+  setWorkspaceMcpServerEnabled?(
+    serverName: string,
+    enabled: boolean,
+    workspaceCwd?: string,
+  ): Promise<DaemonMcpConfigMutationResult>;
+  setUserMcpServerEnabled?(
+    serverName: string,
+    enabled: boolean,
+    workspaceCwd?: string,
+  ): Promise<DaemonMcpConfigMutationResult>;
+  // -- Usage & token analytics dashboard (#329) -------------------------
+  usageDashboard?(opts?: {
+    range?: DaemonUsageRange;
+    date?: string;
+    heatmapDays?: number;
+    refresh?: boolean;
+    timeoutMs?: number;
+  }): Promise<DaemonUsageDashboard>;
 
   // -- Workspace files (add-capability-parity #107) ---------------------
   // The daemon's read-only file surface. Signatures mirror `DaemonClient`'s
@@ -5276,6 +5339,86 @@ export class DaemonPool implements SessionDaemon {
   ): Promise<DaemonWorkspaceMcpInitializeResult> {
     return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
       client.reloadWorkspaceMcp(options),
+    );
+  }
+
+  workspaceMcpTools(
+    serverName: string,
+    workspaceCwd?: string,
+  ): Promise<DaemonWorkspaceMcpToolsStatus> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.workspaceMcpTools(serverName),
+    );
+  }
+
+  workspaceMcpResources(
+    serverName: string,
+    workspaceCwd?: string,
+  ): Promise<DaemonWorkspaceMcpResourcesStatus> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.workspaceMcpResources(serverName),
+    );
+  }
+
+  initializeWorkspaceMcp(
+    workspaceCwd?: string,
+  ): Promise<DaemonWorkspaceMcpInitializeResult> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.initializeWorkspaceMcp(),
+    );
+  }
+
+  restartMcpServer(
+    serverName: string,
+    opts?: { clientId?: string; entryIndex?: number | '*'; timeoutMs?: number },
+    workspaceCwd?: string,
+  ): Promise<DaemonMcpRestartResult> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.restartMcpServer(serverName, opts),
+    );
+  }
+
+  manageMcpServer(
+    serverName: string,
+    action: DaemonMcpManageAction,
+    opts?: { clientId?: string; timeoutMs?: number },
+    workspaceCwd?: string,
+  ): Promise<DaemonMcpManageResult> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.manageMcpServer(serverName, action, opts),
+    );
+  }
+
+  setWorkspaceMcpServerEnabled(
+    serverName: string,
+    enabled: boolean,
+    workspaceCwd?: string,
+  ): Promise<DaemonMcpConfigMutationResult> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, async (client) => {
+      const target = await primaryWorkspaceOf(client);
+      return target.setMcpServerEnabled(serverName, enabled);
+    });
+  }
+
+  setUserMcpServerEnabled(
+    serverName: string,
+    enabled: boolean,
+    workspaceCwd?: string,
+  ): Promise<DaemonMcpConfigMutationResult> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.setUserMcpServerEnabled(serverName, enabled),
+    );
+  }
+
+  usageDashboard(opts?: {
+    range?: DaemonUsageRange;
+    date?: string;
+    heatmapDays?: number;
+    refresh?: boolean;
+    timeoutMs?: number;
+  }): Promise<DaemonUsageDashboard> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.usageDashboard(opts),
     );
   }
 
