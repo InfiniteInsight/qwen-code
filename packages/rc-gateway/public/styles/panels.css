@@ -2004,8 +2004,8 @@
   color: #dc2626;
 }
 .git-subtabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-bottom: 12px;
   padding: 3px;
@@ -2013,6 +2013,7 @@
   background: var(--bg2, rgba(128, 128, 128, 0.1));
 }
 .git-subtabs button {
+  flex: 1 1 auto;
   min-height: 36px;
   border: 0;
   border-radius: 8px;
@@ -2021,7 +2022,7 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  padding: 4px 6px;
+  padding: 4px 8px;
 }
 .git-subtabs button[aria-selected='true'] {
   background: var(--bg, #fff);
@@ -2745,4 +2746,172 @@
   .term-status-pill[data-state='exited'] {
     color: #f87171;
   }
+}
+
+/* #333: PR discussion/reviews, Git remotes, Trust grant, Registered workspaces */
+.pr-body-excerpt {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg2, rgba(128, 128, 128, 0.08));
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.pr-section-label {
+  margin-top: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+.pr-reports,
+.pr-blocking-reviews,
+.pr-discussion-wrap {
+  margin-top: 8px;
+}
+.pr-report-row,
+.pr-blocking-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 0;
+}
+.pr-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  margin-top: 4px;
+}
+.pr-inline-form input {
+  flex: 1 1 160px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.pr-discussion-toggle {
+  width: 100%;
+  min-height: 36px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.pr-discussion-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--bd, rgba(128, 128, 128, 0.2));
+}
+.pr-comment-item,
+.pr-thread-item {
+  border: 1px solid var(--bd, rgba(128, 128, 128, 0.2));
+  border-radius: 8px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+}
+.pr-comment-head {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.8;
+  margin-bottom: 3px;
+}
+.pr-comment-body {
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.pr-thread-comment {
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--bd, rgba(128, 128, 128, 0.2));
+}
+.pr-composer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.pr-composer-form textarea,
+.pr-composer-form select {
+  width: 100%;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.git-remote-row {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.git-remote-info {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.git-remote-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.git-remote-url {
+  word-break: break-all;
+}
+.ws-trust-grant-row {
+  margin-top: 6px;
+}
+.ws-suggest-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+.ws-suggest-chip {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 12px;
+  min-height: 28px;
+}
+.ws-manage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--bd, rgba(128, 128, 128, 0.2));
+}
+.ws-manage-info {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.ws-manage-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ws-manage-path {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  opacity: 0.78;
+  word-break: break-all;
+}
+.ws-manage-actions,
+.ws-manage-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.ws-manage-inline-form input {
+  flex: 1 1 160px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.ws-manage-busy-note {
+  width: 100%;
+  font-size: 12px;
+  color: #b45309;
 }

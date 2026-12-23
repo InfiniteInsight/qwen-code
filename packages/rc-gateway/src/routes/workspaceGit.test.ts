@@ -15,6 +15,8 @@ import type {
   DaemonGitLog,
   DaemonGitPullResult,
   DaemonGitPushResult,
+  DaemonGitRemoteMutationResult,
+  DaemonGitRemotesResult,
   DaemonGitWorktreeRemoveResult,
   DaemonGitWorktreeStatus,
   DaemonGitWorktreeStatusesResult,
@@ -278,6 +280,21 @@ async function mount(
     '/rc/workspace/git/worktrees/remove',
     requireScope(OWNER, audit),
     routes.removeWorktree,
+  );
+  app.get(
+    '/rc/workspace/git/remotes',
+    requireScope(WRITE, audit),
+    routes.remotes,
+  );
+  app.post(
+    '/rc/workspace/git/remote',
+    requireScope(OWNER, audit),
+    routes.addRemote,
+  );
+  app.post(
+    '/rc/workspace/git/remote/remove',
+    requireScope(OWNER, audit),
+    routes.removeRemote,
   );
 
   const server = app.listen(0);
@@ -732,6 +749,182 @@ describe('workspace git routes (#324)', () => {
       });
     } finally {
       await close();
+    }
+  });
+});
+
+describe('Workspace Git remotes routes (#333)', () => {
+  const sampleRemotes: DaemonGitRemotesResult = {
+    v: 1,
+    workspaceCwd: '/repo',
+    available: true,
+    remotes: [
+      {
+        name: 'origin',
+        fetchUrl: 'https://github.com/org/repo.git',
+        pushUrl: 'https://github.com/org/repo.git',
+        extraFetchUrls: 0,
+        extraPushUrls: 0,
+        promisor: false,
+        customRefspec: false,
+        otherSettings: 0,
+      },
+    ],
+  };
+
+  it('lists remotes (WRITE), adds & removes remotes (OWNER) with auditing', async () => {
+    const listWorkspaceGitRemotes = vi.fn(async () => sampleRemotes);
+    const addWorkspaceGitRemote = vi.fn(
+      async (): Promise<DaemonGitRemoteMutationResult> => ({
+        v: 1,
+        workspaceCwd: '/repo',
+        remotes: [
+          ...sampleRemotes.remotes,
+          {
+            name: 'upstream',
+            fetchUrl: 'https://github.com/upstream/repo.git',
+            pushUrl: 'https://github.com/upstream/repo.git',
+            extraFetchUrls: 0,
+            extraPushUrls: 0,
+            promisor: false,
+            customRefspec: false,
+            otherSettings: 0,
+          },
+        ],
+      }),
+    );
+    const removeWorkspaceGitRemote = vi.fn(
+      async (): Promise<DaemonGitRemoteMutationResult> => ({
+        v: 1,
+        workspaceCwd: '/repo',
+        remotes: sampleRemotes.remotes,
+      }),
+    );
+
+    const { base, auditRows, close } = await mount(
+      {
+        listWorkspaceGitRemotes,
+        addWorkspaceGitRemote,
+        removeWorkspaceGitRemote,
+      },
+      ['owner'],
+    );
+    try {
+      const listRes = await fetch(
+        `${base}/rc/workspace/git/remotes?workspace=/repo`,
+      );
+      expect(listRes.status).toBe(200);
+      await expect(listRes.json()).resolves.toEqual(sampleRemotes);
+      expect(listWorkspaceGitRemotes).toHaveBeenCalledWith({
+        workspaceCwd: '/repo',
+      });
+
+      const addRes = await fetch(`${base}/rc/workspace/git/remote`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'upstream',
+          url: 'https://github.com/upstream/repo.git',
+          workspace: '/repo',
+        }),
+      });
+      expect(addRes.status).toBe(200);
+      expect(addWorkspaceGitRemote).toHaveBeenCalledWith(
+        'upstream',
+        'https://github.com/upstream/repo.git',
+        { workspaceCwd: '/repo' },
+      );
+
+      const remRes = await fetch(`${base}/rc/workspace/git/remote/remove`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'upstream', workspace: '/repo' }),
+      });
+      expect(remRes.status).toBe(200);
+      expect(removeWorkspaceGitRemote).toHaveBeenCalledWith('upstream', {
+        workspaceCwd: '/repo',
+      });
+
+      expect(auditRows.map((a) => a.action)).toEqual([
+        'workspace_git_remote_added',
+        'workspace_git_remote_removed',
+      ]);
+      expect(auditRows[0]?.target).toBe('upstream');
+      expect(auditRows[1]?.target).toBe('upstream');
+    } finally {
+      await close();
+    }
+  });
+
+  it('validates remote name and url and enforces OWNER gate on add/remove', async () => {
+    const listWorkspaceGitRemotes = vi.fn(async () => sampleRemotes);
+    const { base: writeBase, close: closeWrite } = await mount(
+      { listWorkspaceGitRemotes },
+      ['write'],
+    );
+    try {
+      expect((await fetch(`${writeBase}/rc/workspace/git/remotes`)).status).toBe(
+        200,
+      );
+      expect(
+        (
+          await fetch(`${writeBase}/rc/workspace/git/remote`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: 'upstream',
+              url: 'https://github.com/u/r.git',
+            }),
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await fetch(`${writeBase}/rc/workspace/git/remote/remove`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'upstream' }),
+          })
+        ).status,
+      ).toBe(403);
+    } finally {
+      await closeWrite();
+    }
+
+    const { base: ownerBase, close: closeOwner } = await mount({}, ['owner']);
+    try {
+      expect(
+        (
+          await fetch(`${ownerBase}/rc/workspace/git/remote`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: 'bad name',
+              url: 'https://github.com/u/r.git',
+            }),
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await fetch(`${ownerBase}/rc/workspace/git/remote`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'upstream', url: '   ' }),
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await fetch(`${ownerBase}/rc/workspace/git/remote/remove`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: '' }),
+          })
+        ).status,
+      ).toBe(400);
+    } finally {
+      await closeOwner();
     }
   });
 });

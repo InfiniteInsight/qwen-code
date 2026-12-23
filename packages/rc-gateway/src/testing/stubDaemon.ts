@@ -97,6 +97,8 @@ export interface StubDaemon {
   lastPermissionRulesBody: unknown;
   /** Body of the most recent POST /workspace/trust/request request. */
   lastTrustRequestBody: unknown;
+  /** Number of POST /workspace/trust/grant requests received (#333). */
+  trustGrantCount: number;
   /**
    * Body of the most recent POST /workspace/settings request - captures
    * `mcpServerMutation` so MCP server tests can assert the operation/name
@@ -716,6 +718,12 @@ export interface StubDaemonOptions {
   trustRequestResult?: unknown;
   /** JSON body to return on a non-202 POST /workspace/trust/request response. */
   trustRequestErrorBody?: unknown;
+  /** Status for POST /workspace/trust/grant (default 200). */
+  trustGrantStatus?: number;
+  /** Full body for POST /workspace/trust/grant on success. */
+  trustGrantResult?: unknown;
+  /** JSON body to return on a non-200 POST /workspace/trust/grant response. */
+  trustGrantErrorBody?: unknown;
   /** Status for GET /workspace/env (default 200). Non-200 → { error }. */
   workspaceEnvStatus?: number;
   /** Full body for GET /workspace/env (overrides the default v:1 shape). */
@@ -1192,6 +1200,7 @@ export async function startStubDaemon(
     }>,
     lastPermissionRulesBody: undefined as unknown,
     lastTrustRequestBody: undefined as unknown,
+    trustGrantCount: 0,
     lastSetSettingBody: undefined as unknown,
     setSettingBodies: [] as unknown[],
     lastUnsetSettingQuery: undefined as Record<string, unknown> | undefined,
@@ -1460,6 +1469,27 @@ export async function startStubDaemon(
         accepted: true,
         desiredState: b.desiredState ?? 'trusted',
         requiresOperatorAction: true,
+      },
+    );
+  });
+
+  app.post('/workspace/trust/grant', (_req, res) => {
+    state.trustGrantCount += 1;
+    const status = opts.trustGrantStatus ?? 200;
+    if (status !== 200) {
+      res
+        .status(status)
+        .json(opts.trustGrantErrorBody ?? { error: 'stub error' });
+      return;
+    }
+    res.status(200).json(
+      opts.trustGrantResult ?? {
+        v: 1,
+        workspaceCwd: opts.workspaceCwd ?? '/stub/workspace',
+        folderTrustEnabled: true,
+        effective: { state: 'trusted', source: 'explicit', trusted: true },
+        explicitTrustLevel: 'trusted',
+        requiresDaemonRestartForChanges: false,
       },
     );
   });
@@ -5790,6 +5820,9 @@ export async function startStubDaemon(
     },
     get lastTrustRequestBody() {
       return state.lastTrustRequestBody;
+    },
+    get trustGrantCount() {
+      return state.trustGrantCount;
     },
     get lastSetSettingBody() {
       return state.lastSetSettingBody;

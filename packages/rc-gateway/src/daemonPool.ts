@@ -122,6 +122,13 @@ import {
 import {
   requireWorkspaceCwd,
   fetchWorkspaceGitHubPrDecision,
+  fetchWorkspaceGitHubPrDiscussion,
+  createWorkspaceGitHubPrComment,
+  submitWorkspaceGitHubPrReview,
+  changeWorkspaceGitHubPrState,
+  updateWorkspaceGitHubPrLabels,
+  listWorkspaceGitHubPrBlockingReviews,
+  dismissWorkspaceGitHubPrReview,
   getWorkspaceGitHubPrMergeInfo,
   mergeWorkspaceGitHubPr,
   enableWorkspaceGitHubPrAutoMerge,
@@ -147,7 +154,20 @@ import {
   type DaemonGitHubPullRequestList,
   type DaemonGitHubPullRequestsQuery,
   type DaemonGitHubPrDecisionResponse,
+  type DaemonGitHubPrDiscussionResponse,
   type DaemonWorkspacePrDecisionOptions,
+  type DaemonWorkspacePrDiscussionOptions,
+  type DaemonWorkspacePrCreateCommentRequest,
+  type DaemonWorkspacePrCreateCommentResult,
+  type DaemonWorkspacePrReviewRequest,
+  type DaemonWorkspacePrReviewResult,
+  type DaemonWorkspacePrStateRequest,
+  type DaemonWorkspacePrStateResult,
+  type DaemonWorkspacePrLabelsRequest,
+  type DaemonWorkspacePrLabelsResult,
+  type DaemonSessionPrBlockingReviewsResult,
+  type DaemonSessionPrDismissReviewOptions,
+  type DaemonSessionPrDismissReviewResult,
   type DaemonWorkspacePrSelectorOptions,
   type DaemonSessionPrMergeInfo,
   type DaemonSessionPrMergeMethod,
@@ -167,10 +187,15 @@ import {
   type DaemonGitWorktreeStatus,
   type DaemonGitWorktreeStatusesResult,
   type DaemonGitWorktreeRemoveResult,
+  type DaemonGitRemotesResult,
+  type DaemonGitRemoteMutationResult,
   type DaemonGitCheckoutResult,
   type DaemonGitCommitResult,
   type DaemonGitPullResult,
   type DaemonGitPushResult,
+  type DaemonWorkspaceCapability,
+  type DaemonWorkspaceUpdate,
+  type DaemonWorkspaceRemovalResult,
   type DaemonSessionCompactOptions,
   type DaemonSessionCompactResult,
   type DaemonModelConfiguration,
@@ -498,6 +523,82 @@ export async function rerunWorkspacePullRequestFailedChecksOnPrimary(
   );
 }
 
+export async function getWorkspacePullRequestDiscussionOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  opts?: DaemonWorkspacePrDiscussionOptions,
+): Promise<DaemonGitHubPrDiscussionResponse> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  return fetchWorkspaceGitHubPrDiscussion(client, selector, prNumber, opts);
+}
+
+export async function createWorkspacePullRequestCommentOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  input: DaemonWorkspacePrCreateCommentRequest,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonWorkspacePrCreateCommentResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  return createWorkspaceGitHubPrComment(client, selector, prNumber, input, opts);
+}
+
+export async function submitWorkspacePullRequestReviewOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  input: DaemonWorkspacePrReviewRequest,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonWorkspacePrReviewResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  return submitWorkspaceGitHubPrReview(client, selector, prNumber, input, opts);
+}
+
+export async function changeWorkspacePullRequestStateOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  input: DaemonWorkspacePrStateRequest,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonWorkspacePrStateResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  return changeWorkspaceGitHubPrState(client, selector, prNumber, input, opts);
+}
+
+export async function updateWorkspacePullRequestLabelsOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  input: DaemonWorkspacePrLabelsRequest,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonWorkspacePrLabelsResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  return updateWorkspaceGitHubPrLabels(client, selector, prNumber, input, opts);
+}
+
+export async function listWorkspacePullRequestBlockingReviewsOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonSessionPrBlockingReviewsResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  return listWorkspaceGitHubPrBlockingReviews(client, selector, prNumber, opts);
+}
+
+export async function dismissWorkspacePullRequestReviewOnPrimary(
+  client: PrimaryWorkspacePrClient,
+  prNumber: number,
+  reviewId: string,
+  input: DaemonSessionPrDismissReviewOptions & { repo?: string },
+  opts?: DaemonWorkspacePrSelectorOptions,
+): Promise<DaemonSessionPrDismissReviewResult> {
+  const selector = await primaryWorkspaceSelectorOf(client);
+  return dismissWorkspaceGitHubPrReview(
+    client,
+    selector,
+    prNumber,
+    reviewId,
+    input,
+    opts,
+  );
+}
+
 /** What the primary-workspace git worktree helpers need from a bare client. */
 export type PrimaryWorkspaceGitClient = Pick<
   DaemonClient,
@@ -534,6 +635,30 @@ export async function removeWorkspaceGitWorktreeOnPrimary(
 ): Promise<DaemonGitWorktreeRemoveResult> {
   const target = await primaryWorkspaceOf(client);
   return target.workspaceGitRemoveWorktree(path, opts);
+}
+
+export async function listWorkspaceGitRemotesOnPrimary(
+  client: PrimaryWorkspaceGitClient,
+): Promise<DaemonGitRemotesResult> {
+  const target = await primaryWorkspaceOf(client);
+  return target.workspaceGitRemotes();
+}
+
+export async function addWorkspaceGitRemoteOnPrimary(
+  client: PrimaryWorkspaceGitClient,
+  name: string,
+  url: string,
+): Promise<DaemonGitRemoteMutationResult> {
+  const target = await primaryWorkspaceOf(client);
+  return target.workspaceGitRemoteAdd(name, url);
+}
+
+export async function removeWorkspaceGitRemoteOnPrimary(
+  client: PrimaryWorkspaceGitClient,
+  name: string,
+): Promise<DaemonGitRemoteMutationResult> {
+  const target = await primaryWorkspaceOf(client);
+  return target.workspaceGitRemoteRemove(name);
 }
 
 /**
@@ -1488,6 +1613,10 @@ export interface SessionDaemon {
     clientId?: string,
     workspaceCwd?: string,
   ): Promise<DaemonWorkspaceTrustChangeResult>;
+  grantWorkspaceTrust?(
+    opts?: { clientId?: string },
+    workspaceCwd?: string,
+  ): Promise<DaemonWorkspaceTrustStatus>;
   workspaceSettings(
     opts?: { clientId?: string },
     workspaceCwd?: string,
@@ -1827,6 +1956,40 @@ export interface SessionDaemon {
     input?: WorkspacePullRequestRerunInput,
     opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
   ): Promise<DaemonWorkspacePrRerunResult>;
+  getWorkspacePullRequestDiscussion?(
+    prNumber: number,
+    opts?: DaemonWorkspacePrDiscussionOptions & { workspaceCwd?: string },
+  ): Promise<DaemonGitHubPrDiscussionResponse>;
+  createWorkspacePullRequestComment?(
+    prNumber: number,
+    input: DaemonWorkspacePrCreateCommentRequest,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonWorkspacePrCreateCommentResult>;
+  submitWorkspacePullRequestReview?(
+    prNumber: number,
+    input: DaemonWorkspacePrReviewRequest,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonWorkspacePrReviewResult>;
+  changeWorkspacePullRequestState?(
+    prNumber: number,
+    input: DaemonWorkspacePrStateRequest,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonWorkspacePrStateResult>;
+  updateWorkspacePullRequestLabels?(
+    prNumber: number,
+    input: DaemonWorkspacePrLabelsRequest,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonWorkspacePrLabelsResult>;
+  listWorkspacePullRequestBlockingReviews?(
+    prNumber: number,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrBlockingReviewsResult>;
+  dismissWorkspacePullRequestReview?(
+    prNumber: number,
+    reviewId: string,
+    input: DaemonSessionPrDismissReviewOptions & { repo?: string },
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrDismissReviewResult>;
   getAutofixPrFleet?(opts?: {
     signal?: AbortSignal;
     workspaceCwd?: string;
@@ -1912,6 +2075,49 @@ export interface SessionDaemon {
     path: string,
     opts?: { force?: boolean; workspaceCwd?: string },
   ): Promise<DaemonGitWorktreeRemoveResult>;
+  listWorkspaceGitRemotes?(opts?: {
+    workspaceCwd?: string;
+  }): Promise<DaemonGitRemotesResult>;
+  addWorkspaceGitRemote?(
+    name: string,
+    url: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitRemoteMutationResult>;
+  removeWorkspaceGitRemote?(
+    name: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitRemoteMutationResult>;
+
+  // -- Workspace registration & lifecycle management (#333) -------------
+  workspacePathSuggestions?(prefix: string): Promise<unknown>;
+  addWorkspace?(
+    cwd: string,
+    options?: { persist?: boolean; displayName?: string },
+  ): Promise<{
+    id: string;
+    cwd: string;
+    displayName?: string;
+    primary: boolean;
+    trusted: boolean;
+    persisted?: boolean;
+  }>;
+  addScratchWorkspace?(): Promise<{
+    id: string;
+    cwd: string;
+    primary: boolean;
+    trusted: boolean;
+    persisted: false;
+  }>;
+  updateWorkspace?(
+    workspaceSelector: string,
+    update: DaemonWorkspaceUpdate,
+  ): Promise<DaemonWorkspaceCapability>;
+  removeWorkspace?(
+    workspaceSelector: string,
+    options?: { force?: boolean },
+  ): Promise<DaemonWorkspaceRemovalResult>;
+  getWorkspaceOrder?(): Promise<{ cwds: string[] }>;
+  setWorkspaceOrder?(cwds: readonly string[]): Promise<{ cwds: string[] }>;
 
   // -- Offline JSONL transcript compaction (#324) -----------------------
   compactSessionTranscript?(
@@ -5234,6 +5440,15 @@ export class DaemonPool implements SessionDaemon {
     );
   }
 
+  grantWorkspaceTrust(
+    opts?: { clientId?: string },
+    workspaceCwd?: string,
+  ): Promise<DaemonWorkspaceTrustStatus> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.grantWorkspaceTrust(opts),
+    );
+  }
+
   workspaceSettings(
     opts?: { clientId?: string },
     workspaceCwd?: string,
@@ -5819,6 +6034,112 @@ export class DaemonPool implements SessionDaemon {
     );
   }
 
+  getWorkspacePullRequestDiscussion(
+    prNumber: number,
+    opts?: DaemonWorkspacePrDiscussionOptions & { workspaceCwd?: string },
+  ): Promise<DaemonGitHubPrDiscussionResponse> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      getWorkspacePullRequestDiscussionOnPrimary(client, prNumber, selector),
+    );
+  }
+
+  createWorkspacePullRequestComment(
+    prNumber: number,
+    input: DaemonWorkspacePrCreateCommentRequest,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonWorkspacePrCreateCommentResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      createWorkspacePullRequestCommentOnPrimary(
+        client,
+        prNumber,
+        input,
+        selector,
+      ),
+    );
+  }
+
+  submitWorkspacePullRequestReview(
+    prNumber: number,
+    input: DaemonWorkspacePrReviewRequest,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonWorkspacePrReviewResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      submitWorkspacePullRequestReviewOnPrimary(
+        client,
+        prNumber,
+        input,
+        selector,
+      ),
+    );
+  }
+
+  changeWorkspacePullRequestState(
+    prNumber: number,
+    input: DaemonWorkspacePrStateRequest,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonWorkspacePrStateResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      changeWorkspacePullRequestStateOnPrimary(
+        client,
+        prNumber,
+        input,
+        selector,
+      ),
+    );
+  }
+
+  updateWorkspacePullRequestLabels(
+    prNumber: number,
+    input: DaemonWorkspacePrLabelsRequest,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonWorkspacePrLabelsResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      updateWorkspacePullRequestLabelsOnPrimary(
+        client,
+        prNumber,
+        input,
+        selector,
+      ),
+    );
+  }
+
+  listWorkspacePullRequestBlockingReviews(
+    prNumber: number,
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrBlockingReviewsResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      listWorkspacePullRequestBlockingReviewsOnPrimary(
+        client,
+        prNumber,
+        selector,
+      ),
+    );
+  }
+
+  dismissWorkspacePullRequestReview(
+    prNumber: number,
+    reviewId: string,
+    input: DaemonSessionPrDismissReviewOptions & { repo?: string },
+    opts?: DaemonWorkspacePrSelectorOptions & { workspaceCwd?: string },
+  ): Promise<DaemonSessionPrDismissReviewResult> {
+    const { workspaceCwd, ...selector } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      dismissWorkspacePullRequestReviewOnPrimary(
+        client,
+        prNumber,
+        reviewId,
+        input,
+        selector,
+      ),
+    );
+  }
+
   getAutofixPrFleet(opts?: {
     signal?: AbortSignal;
     workspaceCwd?: string;
@@ -6002,6 +6323,99 @@ export class DaemonPool implements SessionDaemon {
       removeWorkspaceGitWorktreeOnPrimary(client, path, {
         ...(force !== undefined ? { force } : {}),
       }),
+    );
+  }
+
+  listWorkspaceGitRemotes(opts?: {
+    workspaceCwd?: string;
+  }): Promise<DaemonGitRemotesResult> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      listWorkspaceGitRemotesOnPrimary(client),
+    );
+  }
+
+  addWorkspaceGitRemote(
+    name: string,
+    url: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitRemoteMutationResult> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      addWorkspaceGitRemoteOnPrimary(client, name, url),
+    );
+  }
+
+  removeWorkspaceGitRemote(
+    name: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitRemoteMutationResult> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      removeWorkspaceGitRemoteOnPrimary(client, name),
+    );
+  }
+
+  // -- Workspace registration & lifecycle management (#333) -------------
+
+  workspacePathSuggestions(prefix: string): Promise<unknown> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.workspacePathSuggestions(prefix),
+    );
+  }
+
+  addWorkspace(
+    cwd: string,
+    options?: { persist?: boolean; displayName?: string },
+  ): Promise<{
+    id: string;
+    cwd: string;
+    displayName?: string;
+    primary: boolean;
+    trusted: boolean;
+    persisted?: boolean;
+  }> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.addWorkspace(cwd, options),
+    );
+  }
+
+  addScratchWorkspace(): Promise<{
+    id: string;
+    cwd: string;
+    primary: boolean;
+    trusted: boolean;
+    persisted: false;
+  }> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.addScratchWorkspace(),
+    );
+  }
+
+  updateWorkspace(
+    workspaceSelector: string,
+    update: DaemonWorkspaceUpdate,
+  ): Promise<DaemonWorkspaceCapability> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.updateWorkspace(workspaceSelector, update),
+    );
+  }
+
+  removeWorkspace(
+    workspaceSelector: string,
+    options?: { force?: boolean },
+  ): Promise<DaemonWorkspaceRemovalResult> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.workspaceByCwd(workspaceSelector).remove(options),
+    );
+  }
+
+  getWorkspaceOrder(): Promise<{ cwds: string[] }> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.getWorkspaceOrder(),
+    );
+  }
+
+  setWorkspaceOrder(cwds: readonly string[]): Promise<{ cwds: string[] }> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.setWorkspaceOrder(cwds),
     );
   }
 

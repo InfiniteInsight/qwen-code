@@ -101,6 +101,7 @@ import { createConfigOptionRoute } from './routes/configOption.js';
 import { createModelSwitchRoute } from './routes/modelSwitch.js';
 import { createWorkspacePermissionsRoutes } from './routes/workspacePermissions.js';
 import { createWorkspaceTrustRoutes } from './routes/workspaceTrust.js';
+import { createWorkspaceManagementRoutes } from './routes/workspaceManagement.js';
 import {
   createWorkspaceConfigApprovalRoutes,
   type WorkspaceConfigApprovalsDeps,
@@ -3012,6 +3013,63 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     subActorRateLimit,
     prTriageRoutes.rerunFailedChecks,
   );
+  // #333: PR discussion, comments, reviews, state, labels, blocking reviews.
+  app.get(
+    '/rc/prs/:number/discussion',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.discussion,
+  );
+  app.post(
+    '/rc/prs/:number/comments',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.createComment,
+  );
+  app.post(
+    '/rc/prs/:number/review',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.submitReview,
+  );
+  app.post(
+    '/rc/prs/:number/state',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.changeState,
+  );
+  app.post(
+    '/rc/prs/:number/labels',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.updateLabels,
+  );
+  app.get(
+    '/rc/prs/:number/blocking-reviews',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.blockingReviews,
+  );
+  app.post(
+    '/rc/prs/:number/reviews/:reviewId/dismiss',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    prTriageRoutes.dismissReview,
+  );
 
   // Workspace Git status/diff/branches/log/worktrees (#324):
   // Read routes use WRITE floor (matching /rc/workspace/* reads);
@@ -3137,6 +3195,31 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     subActorRateLimit,
     workspaceGitRoutes.removeWorktree,
   );
+  // #333: workspace Git remotes (read at WRITE floor, add/remove at OWNER floor).
+  app.get(
+    '/rc/workspace/git/remotes',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.remotes,
+  );
+  app.post(
+    '/rc/workspace/git/remote',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.addRemote,
+  );
+  app.post(
+    '/rc/workspace/git/remote/remove',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.removeRemote,
+  );
 
   // POST /session/:id/approval-mode - WRITE is the floor (plan/default);
   // the in-handler OWNER gate escalates for power modes (auto-edit/auto/
@@ -3221,6 +3304,59 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
       }
     },
   );
+  // #333: workspace registration, metadata, removal, order, and path suggestions.
+  const workspaceManagement = createWorkspaceManagementRoutes(
+    deps.daemon,
+    audit,
+  );
+  app.get(
+    '/rc/workspaces/suggestions',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceManagement.suggestions,
+  );
+  app.post(
+    '/rc/workspaces',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceManagement.add,
+  );
+  app.patch(
+    '/rc/workspaces/meta',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceManagement.updateMeta,
+  );
+  app.delete(
+    '/rc/workspaces',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceManagement.remove,
+  );
+  app.get(
+    '/rc/workspaces/order',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceManagement.getOrder,
+  );
+  app.post(
+    '/rc/workspaces/order',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceManagement.setOrder,
+  );
   const workspacePermissions = createWorkspacePermissionsRoutes(deps.daemon, {
     audit,
   });
@@ -3256,6 +3392,15 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     subActorBan,
     subActorRateLimit,
     workspaceTrust.request,
+  );
+  // #333: OWNER-only audited direct workspace trust grant.
+  app.post(
+    '/rc/workspace/trust/grant',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceTrust.grant,
   );
   const workspaceSettings = createWorkspaceSettingsRoutes(deps.daemon, {
     audit,

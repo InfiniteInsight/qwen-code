@@ -1024,6 +1024,44 @@
                 style="margin-top: 4px; font-size: 0.8rem; color: #888"
               ></div>
             </section>
+            <section id="ws-manage" class="ops-card" hidden>
+              <h2>Registered workspaces</h2>
+              <div class="ops-note">
+                (add, rename, or remove workspaces on this daemon; requires owner scope)
+              </div>
+              <div id="ws-manage-note" role="status" aria-live="polite" hidden></div>
+              <form id="ws-manage-add-form" class="sched-form">
+                <label for="ws-manage-cwd">Workspace path</label>
+                <input
+                  id="ws-manage-cwd"
+                  type="text"
+                  maxlength="4096"
+                  placeholder="/path/to/project"
+                  autocomplete="off"
+                  required
+                />
+                <div id="ws-manage-suggestions" class="ws-suggest-chips" hidden></div>
+                <label for="ws-manage-display-name">Display name (optional)</label>
+                <input
+                  id="ws-manage-display-name"
+                  type="text"
+                  maxlength="200"
+                  placeholder="Friendly workspace label"
+                />
+                <div class="prow">
+                  <label class="sched-toggle" for="ws-manage-persist">
+                    <input id="ws-manage-persist" type="checkbox" checked />
+                    <span>Persist across restarts</span>
+                  </label>
+                  <button type="submit" id="ws-manage-add-btn">Add workspace</button>
+                  <button type="button" id="ws-manage-scratch-btn">New scratch workspace</button>
+                </div>
+              </form>
+              <div id="ws-manage-list"></div>
+              <div id="ws-manage-empty" class="ops-note" hidden>
+                No registered workspaces reported by this daemon.
+              </div>
+            </section>
             <section id="peers-view" class="ops-card">
               <h2>LAN daemons</h2>
               <div class="ops-note">(mDNS browse, takes about 5s; requires owner scope)</div>
@@ -1413,6 +1451,7 @@
               <button type="button" role="tab" id="git-tab-branches" data-git-tab="branches" aria-selected="false">Branches</button>
               <button type="button" role="tab" id="git-tab-log" data-git-tab="log" aria-selected="false">Log</button>
               <button type="button" role="tab" id="git-tab-worktrees" data-git-tab="worktrees" aria-selected="false">Worktrees</button>
+              <button type="button" role="tab" id="git-tab-remotes" data-git-tab="remotes" aria-selected="false">Remotes</button>
             </div>
             <div id="git-pane-diff" data-git-pane="diff">
               <section class="ops-card">
@@ -1483,6 +1522,25 @@
             <div id="git-pane-worktrees" data-git-pane="worktrees" hidden>
               <div id="git-worktrees-list"></div>
               <div id="git-worktrees-empty" hidden>No Git worktrees found for this workspace.</div>
+            </div>
+            <div id="git-pane-remotes" data-git-pane="remotes" hidden>
+              <section class="ops-card" id="git-remote-add-card" hidden>
+                <h2>Add remote</h2>
+                <form id="git-remote-add-form" class="sched-form">
+                  <label for="git-remote-name">Remote name</label>
+                  <input id="git-remote-name" type="text" maxlength="256" placeholder="upstream" required />
+                  <label for="git-remote-url">Remote URL</label>
+                  <input id="git-remote-url" type="text" maxlength="2048" placeholder="https://github.com/org/repo.git" required />
+                  <div class="prow">
+                    <button type="submit" id="git-remote-add-submit">Add remote</button>
+                  </div>
+                </form>
+              </section>
+              <section class="ops-card">
+                <h2>Configured remotes</h2>
+                <div id="git-remotes-list"></div>
+                <div id="git-remotes-empty" hidden>No Git remotes configured for this workspace.</div>
+              </section>
             </div>
           </div>
           <div class="panel" id="panel-usage" data-panel="usage" hidden>
@@ -3675,7 +3733,10 @@
           renderGitHub();
           void readGitHubAccounts();
         }
-        if (key === 'daemons') void runLlamaSwapRefresh();
+        if (key === 'daemons') {
+          void runLlamaSwapRefresh();
+          void loadWorkspaceManagement();
+        }
         if (key === 'install') renderInstall();
         if (key === 'files') {
           $('more-files-open').disabled = !watchedSessionId;
@@ -21905,6 +21966,7 @@
         joinPath,
         listShown,
         loadWorkspaceFiles,
+        loadWorkspaceList,
         loadWorkspaceThumb,
         manifestDaemons,
         moreFacts,
@@ -22250,6 +22312,7 @@
         daemonPill: () => {},
         healthDotState: () => {},
         loadDaemonManifest: () => {},
+        loadWorkspaceManagement: async () => {},
         manifestDaemons: () => {},
         pollDaemonHealths: () => {},
         relTime: () => {},
@@ -22567,6 +22630,9 @@
       }
       function loadDaemonManifest(...args) {
         return _rcDaemons.loadDaemonManifest(...args);
+      }
+      function loadWorkspaceManagement(...args) {
+        return _rcDaemons.loadWorkspaceManagement(...args);
       }
       function manifestDaemons(...args) {
         return _rcDaemons.manifestDaemons(...args);

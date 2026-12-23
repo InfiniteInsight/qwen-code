@@ -975,3 +975,40 @@ describe('workspaceSettingsWrite and webTerminal (#330)', () => {
     }
   });
 });
+
+describe('prDiscussion, workspaceGitRemotes, workspaceTrustGrant, workspaceManagement (#333)', () => {
+  it('advertises all four flags for full audience only', async () => {
+    const owner = await mount({}, true, { id: 'o', scopes: ['owner'] });
+    const writer = await mount({}, true, { id: 'w', scopes: ['write'] });
+    const reader = await mount({}, true, {
+      id: 'r',
+      scopes: ['session:read'],
+    });
+    const guest = await mount({}, true, {
+      id: 'g',
+      scopes: ['owner'],
+      sessionLockId: 'sess-1',
+    });
+    try {
+      for (const s of [owner, writer]) {
+        const body = await (await fetch(`${s.base}/rc/capabilities`)).json();
+        expect(body.remoteControl.prDiscussion).toBe(true);
+        expect(body.remoteControl.workspaceGitRemotes).toBe(true);
+        expect(body.remoteControl.workspaceTrustGrant).toBe(true);
+        expect(body.remoteControl.workspaceManagement).toBe(true);
+      }
+      for (const s of [reader, guest]) {
+        const body = await (await fetch(`${s.base}/rc/capabilities`)).json();
+        expect(body.remoteControl.prDiscussion).toBeUndefined();
+        expect(body.remoteControl.workspaceGitRemotes).toBeUndefined();
+        expect(body.remoteControl.workspaceTrustGrant).toBeUndefined();
+        expect(body.remoteControl.workspaceManagement).toBeUndefined();
+      }
+    } finally {
+      await owner.close();
+      await writer.close();
+      await reader.close();
+      await guest.close();
+    }
+  });
+});

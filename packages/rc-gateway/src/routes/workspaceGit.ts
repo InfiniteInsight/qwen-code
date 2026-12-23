@@ -39,9 +39,12 @@ import type {
 } from '../daemonPool.js';
 import {
   WorkspacePoolFullError,
+  addWorkspaceGitRemoteOnPrimary,
   getWorkspaceGitWorktreeStatusOnPrimary,
   getWorkspaceGitWorktreeStatusesOnPrimary,
+  listWorkspaceGitRemotesOnPrimary,
   listWorkspaceGitWorktreesOnPrimary,
+  removeWorkspaceGitRemoteOnPrimary,
   removeWorkspaceGitWorktreeOnPrimary,
 } from '../daemonPool.js';
 import { workspacePoolFullBodyFromRes } from '../daemonHttpError.js';
@@ -59,6 +62,8 @@ const PATH_FORBIDDEN_RE = /[\x00\r\n]/;
 const MAX_LOG_LIMIT = 200;
 const MAX_PATH_LENGTH = 4096;
 const MAX_REF_LENGTH = 256;
+const MAX_REMOTE_URL_LENGTH = 2048;
+const REMOTE_NAME_WHITESPACE_RE = /\s/;
 const MAX_SEARCH_LENGTH = 256;
 const MAX_COMMIT_MESSAGE_LENGTH = 16_000;
 const MAX_WORKTREE_STATUS_PATHS = 64;
@@ -81,6 +86,9 @@ export type WorkspaceGitDaemon = Pick<
   | 'pullWorkspaceGit'
   | 'pushWorkspaceGit'
   | 'removeWorkspaceGitWorktree'
+  | 'listWorkspaceGitRemotes'
+  | 'addWorkspaceGitRemote'
+  | 'removeWorkspaceGitRemote'
 >;
 
 export interface WorkspaceGitRoutes {
@@ -99,6 +107,9 @@ export interface WorkspaceGitRoutes {
   pull: RequestHandler;
   push: RequestHandler;
   removeWorktree: RequestHandler;
+  remotes: RequestHandler;
+  addRemote: RequestHandler;
+  removeRemote: RequestHandler;
 }
 
 type BareGitClient = Pick<
@@ -1055,6 +1066,171 @@ export function createWorkspaceGitRoutes(
     }
   };
 
+  function parseRequiredRemoteName(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (
+      trimmed.length === 0 ||
+      trimmed.length > MAX_REF_LENGTH ||
+      CONTROL_CHAR_RE.test(trimmed) ||
+      REMOTE_NAME_WHITESPACE_RE.test(trimmed)
+    ) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  function parseRequiredRemoteUrl(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (
+      trimmed.length === 0 ||
+      trimmed.length > MAX_REMOTE_URL_LENGTH ||
+      CONTROL_CHAR_RE.test(trimmed)
+    ) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  const remotes: RequestHandler = async (req, res) => {
+    const target = workspaceFromRequest(req);
+    if (!target.ok) {
+      badRequest(res, 'Invalid workspace target', 'invalid_workspace');
+      return;
+    }
+    try {
+      let result;
+      if (typeof daemon.listWorkspaceGitRemotes === 'function') {
+        result = await daemon.listWorkspaceGitRemotes({
+          ...(target.cwd !== undefined ? { workspaceCwd: target.cwd } : {}),
+        });
+      } else {
+        const bare = asBarePrimaryWorktreeClient(daemon);
+        if (!bare) {
+          unsupported(res);
+          return;
+        }
+        result =
+          target.cwd !== undefined
+            ? await bare.workspaceByCwd(target.cwd).workspaceGitRemotes()
+            : await listWorkspaceGitRemotesOnPrimary(bare);
+      }
+      res.status(200).json(result);
+    } catch (err) {
+      sendWorkspaceGitError(res, err);
+    }
+  };
+
+  const addRemote: RequestHandler = async (req, res) => {
+    const body = jsonBody(req);
+    const target = workspaceFromRequest(req, body);
+    if (!target.ok) {
+      badRequest(res, 'Invalid workspace target', 'invalid_workspace');
+      return;
+    }
+    const name = parseRequiredRemoteName(body['name']);
+    if (!name) {
+      badRequest(
+        res,
+        '`name` must be a non-empty remote name without whitespace',
+        'invalid_remote_name',
+      );
+      return;
+    }
+    const url = parseRequiredRemoteUrl(body['url']);
+    if (!url) {
+      badRequest(
+        res,
+        '`url` must be a non-empty remote URL',
+        'invalid_remote_url',
+      );
+      return;
+    }
+    try {
+      let result;
+      if (typeof daemon.addWorkspaceGitRemote === 'function') {
+        result = await daemon.addWorkspaceGitRemote(name, url, {
+          ...(target.cwd !== undefined ? { workspaceCwd: target.cwd } : {}),
+        });
+      } else {
+        const bare = asBarePrimaryWorktreeClient(daemon);
+        if (!bare) {
+          unsupported(res);
+          return;
+        }
+        result =
+          target.cwd !== undefined
+            ? await bare
+                .workspaceByCwd(target.cwd)
+                .workspaceGitRemoteAdd(name, url)
+            : await addWorkspaceGitRemoteOnPrimary(bare, name, url);
+      }
+      void audit?.record({
+        action: 'workspace_git_remote_added',
+        actorTokenId: req.rcClient?.id,
+        subActor: req.rcClient?.subActor,
+        target: name,
+        detail: {
+          ...(target.cwd !== undefined ? { workspace: target.cwd } : {}),
+        },
+      });
+      res.status(200).json(result);
+    } catch (err) {
+      sendWorkspaceGitError(res, err);
+    }
+  };
+
+  const removeRemote: RequestHandler = async (req, res) => {
+    const body = jsonBody(req);
+    const target = workspaceFromRequest(req, body);
+    if (!target.ok) {
+      badRequest(res, 'Invalid workspace target', 'invalid_workspace');
+      return;
+    }
+    const name = parseRequiredRemoteName(body['name']);
+    if (!name) {
+      badRequest(
+        res,
+        '`name` must be a non-empty remote name without whitespace',
+        'invalid_remote_name',
+      );
+      return;
+    }
+    try {
+      let result;
+      if (typeof daemon.removeWorkspaceGitRemote === 'function') {
+        result = await daemon.removeWorkspaceGitRemote(name, {
+          ...(target.cwd !== undefined ? { workspaceCwd: target.cwd } : {}),
+        });
+      } else {
+        const bare = asBarePrimaryWorktreeClient(daemon);
+        if (!bare) {
+          unsupported(res);
+          return;
+        }
+        result =
+          target.cwd !== undefined
+            ? await bare
+                .workspaceByCwd(target.cwd)
+                .workspaceGitRemoteRemove(name)
+            : await removeWorkspaceGitRemoteOnPrimary(bare, name);
+      }
+      void audit?.record({
+        action: 'workspace_git_remote_removed',
+        actorTokenId: req.rcClient?.id,
+        subActor: req.rcClient?.subActor,
+        target: name,
+        detail: {
+          ...(target.cwd !== undefined ? { workspace: target.cwd } : {}),
+        },
+      });
+      res.status(200).json(result);
+    } catch (err) {
+      sendWorkspaceGitError(res, err);
+    }
+  };
+
   return {
     status,
     diff,
@@ -1071,5 +1247,8 @@ export function createWorkspaceGitRoutes(
     pull,
     push,
     removeWorktree,
+    remotes,
+    addRemote,
+    removeRemote,
   };
 }

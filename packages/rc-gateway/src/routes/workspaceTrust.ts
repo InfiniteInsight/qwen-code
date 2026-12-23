@@ -8,6 +8,7 @@ import type { RequestHandler } from 'express';
 import type {
   DaemonWorkspaceTrustDesiredState,
   DaemonWorkspaceTrustChangeResult,
+  DaemonWorkspaceTrustStatus,
 } from '@qwen-code/sdk';
 import type { SessionDaemon } from '../daemonPool.js';
 import { WorkspacePoolFullError } from '../daemonPool.js';
@@ -35,7 +36,7 @@ function parseWorkspaceTarget(
 /** The daemon surface this route file needs. */
 export type WorkspaceTrustDaemon = Pick<
   SessionDaemon,
-  'workspaceTrust' | 'requestWorkspaceTrustChange'
+  'workspaceTrust' | 'requestWorkspaceTrustChange' | 'grantWorkspaceTrust'
 >;
 
 export interface WorkspaceTrustRouteDeps {
@@ -68,7 +69,12 @@ function daemonError(err: unknown, res: Parameters<RequestHandler>[1]): void {
   const eBody = (err as { body?: unknown }).body as
     | { code?: unknown; error?: unknown; message?: unknown }
     | undefined;
-  if (status === 400 || status === 403 || status === 409) {
+  if (
+    status === 400 ||
+    status === 403 ||
+    status === 409 ||
+    (status === 503 && typeof eBody?.code === 'string' && eBody.code.length > 0)
+  ) {
     const humanError =
       (typeof eBody?.error === 'string' && eBody.error.length > 0
         ? eBody.error
@@ -118,7 +124,7 @@ function daemonError(err: unknown, res: Parameters<RequestHandler>[1]): void {
 export function createWorkspaceTrustRoutes(
   daemon: WorkspaceTrustDaemon,
   deps: WorkspaceTrustRouteDeps = {},
-): { get: RequestHandler; request: RequestHandler } {
+): { get: RequestHandler; request: RequestHandler; grant: RequestHandler } {
   const onDaemonError = (err: unknown, res: Parameters<RequestHandler>[1]) => {
     if (deps.audit && res.app?.locals && !res.app.locals.audit) {
       res.app.locals.audit = deps.audit;
@@ -247,5 +253,52 @@ export function createWorkspaceTrustRoutes(
     }
   };
 
-  return { get, request };
+  const grant: RequestHandler = async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { workspace?: unknown };
+      const target = parseWorkspaceTarget(body.workspace);
+      if (!target.ok) {
+        res.status(400).json({
+          error: 'Invalid workspace target',
+          code: 'invalid_workspace',
+        });
+        return;
+      }
+      if (typeof daemon.grantWorkspaceTrust !== 'function') {
+        res.status(502).json({
+          error: 'Daemon does not support workspace trust grant',
+          code: 'trust_unsupported',
+        });
+        return;
+      }
+
+      let result: DaemonWorkspaceTrustStatus;
+      try {
+        result = await daemon.grantWorkspaceTrust(undefined, target.cwd);
+      } catch (err) {
+        onDaemonError(err, res);
+        return;
+      }
+
+      void deps.audit?.record({
+        action: 'workspace_trust_granted',
+        actorTokenId: req.rcClient?.id,
+        subActor: req.rcClient?.subActor,
+        detail: {
+          ...(target.cwd !== undefined ? { workspace: target.cwd } : {}),
+        },
+      });
+
+      res.status(200).json(result);
+    } catch {
+      if (!res.headersSent) {
+        res.status(500).json({
+          error: 'Workspace trust grant failed',
+          code: 'workspace_trust_failed',
+        });
+      }
+    }
+  };
+
+  return { get, request, grant };
 }

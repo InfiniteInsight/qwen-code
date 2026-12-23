@@ -2863,13 +2863,13 @@ describe('#123 workspace family closeout (refused host-mutating routes)', () => 
     };
 
     for (const path of [
-      '/rc/workspace/trust/grant',
       '/rc/workspace/init',
       '/rc/workspace/setup-github',
       '/rc/workspace/mcp/manage',
       '/rc/workspace/skills/manage',
       // /rc/workspace/extensions/install is intentionally mounted as an OWNER-only audited route (#325).
       // /rc/workspace/settings is intentionally mounted as an OWNER-only audited route (#330).
+      // /rc/workspace/trust/grant is intentionally mounted as an OWNER-only audited route (#333).
     ] as const) {
       const res = await fetch(`${url}${path}`, {
         method: 'POST',
