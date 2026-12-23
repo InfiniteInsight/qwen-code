@@ -6,13 +6,17 @@
 
 import { randomUUID } from 'node:crypto';
 import type { RequestHandler, Response } from 'express';
-import { DaemonCapabilityMissingError } from '@qwen-code/sdk/daemon';
+import {
+  DaemonCapabilityMissingError,
+  previewSessionBundle,
+} from '@qwen-code/sdk/daemon';
 import {
   UnknownSessionError,
   WorkspacePoolFullError,
   exportSessionBundleOnPrimary,
   importSessionBundleOnPrimary,
   type PrimaryWorkspaceDeleteClient,
+  type SessionBundleExportResult,
   type SessionDaemon,
 } from '../daemonPool.js';
 import type { AuditRecorder } from '../auditLog.js';
@@ -163,7 +167,7 @@ export function createSessionBundleExportRoute(
     res.once('close', onClose);
 
     try {
-      let bundle: { bytes: Uint8Array; filename: string; contentType: string };
+      let bundle: SessionBundleExportResult;
       if (typeof daemon.exportSessionBundle === 'function') {
         bundle = await daemon.exportSessionBundle(sessionId, {
           includeArtifacts,
@@ -209,6 +213,28 @@ export function createSessionBundleExportRoute(
       );
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, no-store');
+      if (bundle.summary) {
+        const includedCount = bundle.summary.artifacts.filter(
+          (a) => a.status === 'included',
+        ).length;
+        res.setHeader('X-Bundle-Artifact-Mode', bundle.summary.artifactMode);
+        res.setHeader('X-Bundle-Artifacts-Included', String(includedCount));
+        res.setHeader(
+          'X-Bundle-Artifacts-Total',
+          String(bundle.summary.artifacts.length),
+        );
+        const expose = [
+          'Content-Disposition',
+          'X-Bundle-Artifact-Mode',
+          'X-Bundle-Artifacts-Included',
+          'X-Bundle-Artifacts-Total',
+        ];
+        const prev = res.getHeader('Access-Control-Expose-Headers');
+        res.setHeader(
+          'Access-Control-Expose-Headers',
+          prev ? `${String(prev)}, ${expose.join(', ')}` : expose.join(', '),
+        );
+      }
       res.send(buf);
     } catch (err) {
       if (controller.signal.aborted || res.destroyed) return;
@@ -273,6 +299,33 @@ export function createSessionBundleImportRoute(
         : undefined) ?? req.header('x-filename');
     const filename = safeBundleFilename(rawFilename, 'session-import');
 
+    const rawIncQuery = req.query['includeArtifacts'];
+    const rawIncHeader = req.header('x-include-artifacts')?.trim().toLowerCase();
+    const includeArtifacts =
+      rawIncQuery === '1' ||
+      rawIncQuery === 'true' ||
+      rawIncHeader === '1' ||
+      rawIncHeader === 'true';
+
+    const rawIdPolicy =
+      (typeof req.query['idPolicy'] === 'string' &&
+      req.query['idPolicy'].trim().length > 0
+        ? req.query['idPolicy'].trim()
+        : undefined) ??
+      (req.header('x-id-policy')?.trim() || undefined);
+    if (
+      rawIdPolicy !== undefined &&
+      rawIdPolicy !== 'preserve' &&
+      rawIdPolicy !== 'regenerate'
+    ) {
+      res.status(400).json({
+        error: 'Invalid idPolicy (expected preserve or regenerate)',
+        code: 'invalid_id_policy',
+      });
+      return;
+    }
+    const idPolicy: 'preserve' | 'regenerate' = rawIdPolicy ?? 'regenerate';
+
     const controller = new AbortController();
     const onClose = () => {
       if (!res.writableEnded) controller.abort();
@@ -286,6 +339,8 @@ export function createSessionBundleImportRoute(
           filename,
           idempotencyKey,
           workspaceCwd,
+          includeArtifacts,
+          idPolicy,
           signal: controller.signal,
         });
       } else if (isBarePrimaryClient(daemon)) {
@@ -293,6 +348,8 @@ export function createSessionBundleImportRoute(
           filename,
           idempotencyKey,
           workspaceCwd,
+          includeArtifacts,
+          idPolicy,
           signal: controller.signal,
         });
       } else {
@@ -320,6 +377,7 @@ export function createSessionBundleImportRoute(
           bytes: bytes.byteLength,
           status:
             typeof rObj?.['status'] === 'string' ? rObj['status'] : 'unknown',
+          includeArtifacts,
         },
       });
       res.status(200).json(receipt);
@@ -328,6 +386,46 @@ export function createSessionBundleImportRoute(
       mapPortabilityError(res, err, 'import');
     } finally {
       res.off('close', onClose);
+    }
+  };
+}
+
+/**
+ * POST /rc/sessions/import/preview - inspect manifest.json in a portable
+ * session ZIP bundle before importing (#334). OWNER scope.
+ */
+export function createSessionBundlePreviewRoute(): RequestHandler {
+  return async (req, res) => {
+    const rawBody = req.body;
+    const bytes =
+      rawBody instanceof Uint8Array
+        ? rawBody
+        : Buffer.isBuffer(rawBody)
+          ? rawBody
+          : undefined;
+    if (!bytes || !hasZipMagic(bytes)) {
+      res.status(400).json({
+        error: 'Expected a valid non-empty ZIP archive payload',
+        code: 'invalid_bundle',
+      });
+      return;
+    }
+
+    try {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const summary = await previewSessionBundle(
+        new Blob([copy], { type: 'application/zip' }),
+      );
+      res.status(200).json(summary);
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Invalid or unsupported session bundle',
+        code: 'invalid_bundle',
+      });
     }
   };
 }

@@ -291,10 +291,13 @@ export function createCapabilityRoute(deps: {
             // #320: scheduled tasks and PR triage / inline merge routes.
             scheduledTasks: true,
             prTriage: true,
-            // #321: streaming search, turn bookmarks, and resumable ZIP portability.
+            // #321/#334: streaming search, turn bookmarks, and resumable ZIP portability.
             searchStream: true,
             turnBookmarks: true,
             sessionBundlePortability: true,
+            sessionBundlePreview: true,
+            sessionBundleExportFiles: false,
+            sessionBundleImportFiles: false,
             // #324: workspace git panel routes and offline transcript compaction.
             workspaceGit: true,
             sessionTranscriptCompact: true,
@@ -459,6 +462,16 @@ export function createCapabilityRoute(deps: {
         rawDaemon.available === true &&
         Array.isArray(rawDaemon.features) &&
         rawDaemon.features.includes('session_task_output');
+      if (audience === 'full') {
+        remoteControl.sessionBundleExportFiles =
+          rawDaemon.available === true &&
+          Array.isArray(rawDaemon.features) &&
+          rawDaemon.features.includes('workspace_session_bundle_export_files_v1');
+        remoteControl.sessionBundleImportFiles =
+          rawDaemon.available === true &&
+          Array.isArray(rawDaemon.features) &&
+          rawDaemon.features.includes('workspace_session_import_files_v1');
+      }
     }
     res.status(200).json({ remoteControl });
   };

@@ -975,3 +975,77 @@ describe('workspaceSettingsWrite and webTerminal (#330)', () => {
     }
   });
 });
+
+describe('sessionBundlePreview, sessionBundleExportFiles, sessionBundleImportFiles (#334)', () => {
+  it('advertises bundle file flags from daemon features for full audience only', async () => {
+    const withFilesDaemon = async (): Promise<DaemonCapabilities> => ({
+      v: 1,
+      mode: 'http-bridge',
+      features: [
+        'workspace_session_bundle_export_files_v1',
+        'workspace_session_import_files_v1',
+      ],
+      modelServices: [],
+    });
+    const withoutFilesDaemon = async (): Promise<DaemonCapabilities> => ({
+      v: 1,
+      mode: 'http-bridge',
+      features: ['workspace_session_bundle_export_v1'],
+      modelServices: [],
+    });
+
+    const ownerWith = await mount(
+      { daemonStatus: withFilesDaemon },
+      true,
+      { id: 'o', scopes: ['owner'] },
+    );
+    const writerWith = await mount(
+      { daemonStatus: withFilesDaemon },
+      true,
+      { id: 'w', scopes: ['write'] },
+    );
+    const ownerWithout = await mount(
+      { daemonStatus: withoutFilesDaemon },
+      true,
+      { id: 'o2', scopes: ['owner'] },
+    );
+    const reader = await mount(
+      { daemonStatus: withFilesDaemon },
+      true,
+      { id: 'r', scopes: ['session:read'] },
+    );
+    const guest = await mount(
+      { daemonStatus: withFilesDaemon },
+      true,
+      { id: 'g', scopes: ['owner'], sessionLockId: 'sess-1' },
+    );
+    try {
+      for (const s of [ownerWith, writerWith]) {
+        const body = await (await fetch(`${s.base}/rc/capabilities`)).json();
+        expect(body.remoteControl.sessionBundlePreview).toBe(true);
+        expect(body.remoteControl.sessionBundleExportFiles).toBe(true);
+        expect(body.remoteControl.sessionBundleImportFiles).toBe(true);
+      }
+
+      const withoutBody = await (
+        await fetch(`${ownerWithout.base}/rc/capabilities`)
+      ).json();
+      expect(withoutBody.remoteControl.sessionBundlePreview).toBe(true);
+      expect(withoutBody.remoteControl.sessionBundleExportFiles).toBe(false);
+      expect(withoutBody.remoteControl.sessionBundleImportFiles).toBe(false);
+
+      for (const s of [reader, guest]) {
+        const body = await (await fetch(`${s.base}/rc/capabilities`)).json();
+        expect(body.remoteControl.sessionBundlePreview).toBeUndefined();
+        expect(body.remoteControl.sessionBundleExportFiles).toBeUndefined();
+        expect(body.remoteControl.sessionBundleImportFiles).toBeUndefined();
+      }
+    } finally {
+      await ownerWith.close();
+      await writerWith.close();
+      await ownerWithout.close();
+      await reader.close();
+      await guest.close();
+    }
+  });
+});
