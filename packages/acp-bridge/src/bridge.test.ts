@@ -1029,6 +1029,7 @@ describe('createAcpSessionBridge', () => {
         'qwen.asyncUserQuestions': true,
         'qwen.structuredQuestions': true,
         'qwen.mcpAppHost': true,
+        'qwen.videoArtifacts': true,
         'qwen.modRows': ['AssistantMessage', 'Thinking'],
       });
 
@@ -3208,6 +3209,17 @@ describe('createAcpSessionBridge', () => {
         },
       });
 
+      const output = {
+        language: 'zh',
+        syncOutputLanguage: true,
+        scope: 'workspace',
+        outputOnly: true,
+      } as const;
+      await bridge.setUserLanguage(output);
+      expect(handle.agent.extMethodCalls).toContainEqual({
+        method: SERVE_CONTROL_EXT_METHODS.userLanguage,
+        params: output,
+      });
       await bridge.shutdown();
     });
   });

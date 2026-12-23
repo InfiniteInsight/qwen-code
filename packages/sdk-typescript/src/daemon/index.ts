@@ -4,6 +4,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+export type {
+  DaemonCreatePromptLinkRequest,
+  DaemonPromptLinkActor,
+  DaemonPromptLinkActorKind,
+  DaemonPromptLinkEvent,
+  DaemonPromptLinkEventKind,
+  DaemonPromptLinkEventRequest,
+  DaemonPromptLinkRecipientView,
+  DaemonPromptLinkRecord,
+  DaemonPromptLinksClient,
+  DaemonPromptLinksListResponse,
+  DaemonPromptLinkStatus,
+  DaemonPromptLinkUsageStage,
+} from './prompt-links.js';
 export type { DaemonAutofixPrWatch } from './autofix-pr-watch.js';
 export { previewSessionBundle } from './session-portability/session-bundle.js';
 export type * from './session-portability/types.js';
@@ -29,6 +43,7 @@ export type {
   DaemonInboxProposedAction,
   DaemonInboxUndoResult,
 } from './inbox-agent.js';
+export type * from './inbox-scheduler.js';
 export type {
   DaemonStorageInventory,
   DaemonStorageInventoryBackupFile,
@@ -52,6 +67,7 @@ export type {
 export type {
   DaemonModelHealthResponse,
   DaemonModelRouteHealth,
+  DaemonModelRouteHealthBaseline,
   DaemonModelRouteHealthError,
   DaemonModelRouteHealthMetrics,
   DaemonModelRouteHealthSource,
@@ -513,6 +529,10 @@ export type {
   GoalSnapshotV2,
   GoalStateResponse,
   GoalStatus,
+  DaemonSessionGoalStageStatus,
+  DaemonSessionGoalStage,
+  DaemonSessionGoalStageAckRequest,
+  DaemonSessionGoalStagesResponse,
   TranscriptCursor,
   DaemonAgentLevel,
   DaemonAgentMutationResult,
@@ -729,7 +749,9 @@ export type {
   DaemonGitHubPullRequestList,
   DaemonGitHubPullRequestsQuery,
   DaemonGitHubPullRequestFile,
+  DaemonGitHubPullRequestFileViewedState,
   DaemonGitHubPullRequestFiles,
+  DaemonGitHubPullRequestViewedStateStatus,
   DaemonGitHubPullRequestCreateResult,
   DaemonGitHubPullRequestTemplate,
   DaemonGitHubPullRequestResolution,
@@ -871,6 +893,7 @@ export type {
   DaemonSessionAgentTaskStatus,
   DaemonSessionMonitorRecentEvent,
   DaemonSessionMonitorTaskStatus,
+  DaemonVideoTaskSnapshot,
   DaemonSessionWorkflowTaskStatus,
   DaemonWorkflowActionInput,
   DaemonWorkflowApprovalStatusEntry,
@@ -1012,6 +1035,9 @@ export type {
   DaemonSessionStatsToolByName,
   DaemonUsageRange,
   DaemonUsageDashboard,
+  DaemonUsageDashboardProgress,
+  DaemonUsageDashboardProgressResponse,
+  DaemonUsageDashboardProgressStage,
   DaemonUsageDashboardTotals,
   DaemonUsageModelShare,
   DaemonUsageSkillCall,
@@ -1098,6 +1124,10 @@ export type {
   DaemonWorkspaceProviderCurrent,
   DaemonWorkspaceProviderModel,
   DaemonWorkspaceProviderStatus,
+  DaemonWorkspaceNewSessionModelMode,
+  DaemonWorkspaceNewSessionEffortMode,
+  DaemonWorkspaceNewSessionPolicyScope,
+  DaemonWorkspaceNewSessionPolicyPreview,
   DaemonWorkspaceProvidersStatus,
   DaemonWorkspaceSkillStatus,
   DaemonWorkspaceSkillsStatus,
@@ -1306,6 +1336,8 @@ export {
   WORKSPACE_GITHUB_PR_ACTIONS_CAPABILITY,
   WORKSPACE_GITHUB_PR_DECISION_CAPABILITY,
   WORKSPACE_GITHUB_PR_DISCUSSION_CAPABILITY,
+  WORKSPACE_GITHUB_PR_FILE_DIFF_CAPABILITY,
+  WORKSPACE_GITHUB_PR_VIEWED_FILES_CAPABILITY,
 } from './capabilities.js';
 export {
   isDaemonPrAutomationReport,
@@ -1381,6 +1413,24 @@ export {
   fetchWorkspaceGitHubPrDiscussion,
   type DaemonWorkspacePrDiscussionOptions,
 } from './workspace-pr-discussion.js';
+export {
+  isDaemonGitHubPrFileDiffResponse,
+  type DaemonGitHubPrFileDiff,
+  type DaemonGitHubPrFileDiffResponse,
+  type DaemonGitHubPrFileNoPatchReason,
+  type DaemonGitHubPrFileStatus,
+} from './workspace-pr-file-diff-types.js';
+export {
+  fetchWorkspaceGitHubPrFileDiff,
+  type DaemonWorkspacePrFileDiffOptions,
+} from './workspace-pr-file-diff.js';
+export {
+  isDaemonWorkspacePrFileViewedResult,
+  setWorkspaceGitHubPrFileViewed,
+  type DaemonWorkspacePrFileViewedOptions,
+  type DaemonWorkspacePrFileViewedRequest,
+  type DaemonWorkspacePrFileViewedResult,
+} from './workspace-pr-viewed-files.js';
 export type {
   ServeCapabilityDescriptor,
   ServeFeature,

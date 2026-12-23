@@ -53,7 +53,6 @@ import {
 import {
   MID_TURN_SEND_NOW_METHOD,
   PROMPT_CANCEL_METHOD,
-  TODO_STOP_GUARD_QUEUE_RELEASE_METHOD,
 } from '@qwen-code/acp-bridge/bridgeTypes';
 
 describe('QwenAgent MCP SSE/HTTP support', () => {
@@ -870,26 +869,6 @@ describe('QwenAgent MCP SSE/HTTP support', () => {
     await agentPromise;
   });
 
-  it('releases a Todo Stop Guard that yielded to a cancelled FIFO prompt', async () => {
-    const sessionId = '11111111-1111-1111-1111-111111111111';
-    await setupSessionMocks(sessionId);
-    const { agent, agentPromise } = await bootAcpAgent();
-    await agent.newSession({ cwd: '/tmp', mcpServers: [] });
-
-    await expect(
-      agent.extMethod(TODO_STOP_GUARD_QUEUE_RELEASE_METHOD, {
-        sessionId,
-        promptId: 'guard-owner',
-      }),
-    ).resolves.toEqual({ released: true });
-    expect(
-      lastSessionMock?.releaseTodoStopGuardQueuedPromptWait,
-    ).toHaveBeenCalledWith('guard-owner');
-
-    mockConnectionState.resolve();
-    await agentPromise;
-  });
-
   it('passes a send-now request for queued mid-turn messages to its session', async () => {
     const sessionId = '11111111-1111-1111-1111-111111111111';
     await setupSessionMocks(sessionId);
@@ -1466,7 +1445,7 @@ describe('QwenAgent MCP SSE/HTTP support', () => {
     }
   });
 
-  it('clears Todo Stop Guard trust when approval mode enters plan', async () => {
+  it('clears the Todo plan revision when approval mode enters plan', async () => {
     const sessionId = '11111111-1111-1111-1111-111111111111';
     const innerConfig = await setupSessionMocks(sessionId);
     let approvalMode = 'default';
@@ -1492,11 +1471,9 @@ describe('QwenAgent MCP SSE/HTTP support', () => {
       expect(
         lastSessionMock?.clearActiveTodoPlanRevision,
       ).toHaveBeenCalledOnce();
-      expect(lastSessionMock?.clearTodoStopGuardTrust).toHaveBeenCalledOnce();
 
       // Re-selecting plan (the Web Shell /plan path) must keep the revision
-      // captured during the current plan cycle, while the stop guard trust
-      // still clears, as it does on every transition into plan.
+      // captured during the current plan cycle.
       await expect(
         agent.extMethod(SERVE_CONTROL_EXT_METHODS.sessionApprovalMode, {
           sessionId,
@@ -1506,7 +1483,6 @@ describe('QwenAgent MCP SSE/HTTP support', () => {
       expect(
         lastSessionMock?.clearActiveTodoPlanRevision,
       ).toHaveBeenCalledOnce();
-      expect(lastSessionMock?.clearTodoStopGuardTrust).toHaveBeenCalledTimes(2);
 
       await expect(
         agent.extMethod(SERVE_CONTROL_EXT_METHODS.sessionApprovalMode, {

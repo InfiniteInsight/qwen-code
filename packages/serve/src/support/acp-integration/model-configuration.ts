@@ -41,7 +41,9 @@ import {
 import { getRequestModel } from '@qwen-code/qwen-code-core/core/request-model.js';
 import {
   isQwen4NativeEffortModel,
+  isQwenReasoningModel,
   isTieredEffortQwenPrefix,
+  qwenReasoningModelId,
 } from '@qwen-code/qwen-code-core/core/modalityDefaults.js';
 import { AuthType } from '@qwen-code/qwen-code-core/utils/auth-type.js';
 import type { SubscriptionThinkingStrength } from '@qwen-code/qwen-code-core/qwen/subscription-models.js';
@@ -411,11 +413,16 @@ export function getModelConfiguration(
           },
         }
       : modelId
-        ? (MODEL_CONFIGURATIONS[modelId] ??
-          (isTieredEffortQwenPrefix(modelId)
-            ? tieredQwenManifest(modelId)
-            : undefined))
+        ? qwenManifest(modelId)
         : undefined;
+}
+
+function qwenManifest(modelId: string) {
+  const id = qwenReasoningModelId(modelId);
+  return (
+    MODEL_CONFIGURATIONS[id] ??
+    (isTieredEffortQwenPrefix(id) ? tieredQwenManifest(id) : undefined)
+  );
 }
 
 /**
@@ -444,8 +451,7 @@ export function hasTieredManifestReasoning(
   modelId: string | undefined,
 ): boolean {
   if (!modelId) return false;
-  if (isTieredEffortQwenPrefix(modelId)) return true;
-  const entry = MODEL_CONFIGURATIONS[modelId]?.reasoning;
+  const entry = qwenManifest(modelId)?.reasoning;
   return !!entry && !entry.toggleOnly;
 }
 
@@ -511,10 +517,25 @@ export function getReasoningEffortForDisplay(
   config: Config,
 ): ReasoningEffort | undefined {
   const generation = config.getContentGeneratorConfig?.();
-  if (generation?.authType !== AuthType.QWEN_SUBSCRIPTION)
-    return config.getReasoningEffort?.();
-  const reasoning = getReasoningForDisplay(config, generation);
-  return reasoning ? reasoning.effort : undefined;
+  if (generation?.authType === AuthType.QWEN_SUBSCRIPTION) {
+    const reasoning = getReasoningForDisplay(config, generation);
+    return reasoning ? reasoning.effort : undefined;
+  }
+  const effort = config.getReasoningEffort?.();
+  if (effort && generation) {
+    const resolved = resolveReasoningForModel(config, generation);
+    if (resolved?.profile === 'deepseek-anthropic') {
+      const reasoning = getEffectiveReasoning(
+        {
+          ...generation,
+          reasoning: { ...(generation.reasoning || {}), effort },
+        },
+        resolved,
+      );
+      return reasoning ? reasoning.effort : undefined;
+    }
+  }
+  return effort;
 }
 
 export function parseReasoningSelection(
@@ -550,7 +571,16 @@ export function isReasoningSelectionSupported(
   )?.reasoning;
   if (!reasoning?.thinking) {
     const normalized = modelId.toLowerCase();
-    if (NON_REASONING_QWEN_MODEL_IDS.has(normalized)) return false;
+    const bare = normalized.includes('/')
+      ? normalized.slice(normalized.lastIndexOf('/') + 1)
+      : normalized;
+    if (
+      NON_REASONING_QWEN_MODEL_IDS.has(normalized) ||
+      NON_REASONING_QWEN_MODEL_IDS.has(bare) ||
+      (modelId.includes('/') && isQwenReasoningModel(modelId))
+    ) {
+      return false;
+    }
   }
   if (selection === REASONING_EFFORT_DEFAULT) return true;
   if (selection === REASONING_EFFORT_NONE) {
@@ -896,22 +926,35 @@ export function buildModelReasoningRoutePreview(
       thinkingMandatory,
       routeReasoning,
     );
-  const deepSeekState = usesConfiguredState
-    ? getDeepSeekReasoningState(
-        {
+  const effectiveGeneration =
+    parsedSelection &&
+    parsedSelection !== REASONING_EFFORT_DEFAULT &&
+    parsedSelection !== REASONING_EFFORT_NONE &&
+    generation.reasoning !== false
+      ? {
           ...generation,
-          ...(parsedSelection &&
-          parsedSelection !== REASONING_EFFORT_DEFAULT &&
-          parsedSelection !== REASONING_EFFORT_NONE &&
-          generation.reasoning !== false
-            ? {
-                reasoning: { ...generation.reasoning, effort: parsedSelection },
-              }
-            : {}),
-        },
-        routeReasoning,
-      )
+          reasoning: { ...generation.reasoning, effort: parsedSelection },
+        }
+      : generation;
+  let deepSeekState = usesConfiguredState
+    ? getDeepSeekReasoningState(effectiveGeneration, routeReasoning)
     : undefined;
+  if (
+    !deepSeekState &&
+    usesConfiguredState &&
+    routeReasoning?.profile === 'deepseek-anthropic'
+  ) {
+    const effective = getEffectiveReasoning(
+      effectiveGeneration,
+      routeReasoning,
+    );
+    deepSeekState =
+      effective === false
+        ? { enabled: false }
+        : effective?.effort
+          ? { enabled: true, effort: effective.effort }
+          : undefined;
+  }
   return buildModelReasoningConfigPreview(
     model,
     {

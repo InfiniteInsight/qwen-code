@@ -2226,6 +2226,13 @@ export const AppContainer = (props: AppContainerProps) => {
   );
   const cancelOngoingRequestRef = useRef<() => void>(() => {});
 
+  const [isArtifactsDialogOpen, setIsArtifactsDialogOpen] = useState(false);
+  const openArtifactsDialog = useCallback(() => {
+    setIsArtifactsDialogOpen(true);
+  }, []);
+  const closeArtifactsDialog = useCallback(() => {
+    setIsArtifactsDialogOpen(false);
+  }, []);
   // /diff opens a per-turn diff dialog. Unlike rewind, no double-press or
   // history-bound guard is needed, so the open/close handlers can live here
   // (no ref bridge required).
@@ -2377,6 +2384,7 @@ export const AppContainer = (props: AppContainerProps) => {
       openResumeDialog,
       openRewindSelector: (origin?: 'slash-command') =>
         openRewindSelectorRef.current(origin),
+      openArtifactsDialog,
       openDiffDialog,
       handleResume,
       handleBranch,
@@ -2413,6 +2421,7 @@ export const AppContainer = (props: AppContainerProps) => {
       handleBranch,
       openDeleteDialog,
       openHelpDialog,
+      openArtifactsDialog,
       openDiffDialog,
       config,
     ],
@@ -4669,6 +4678,7 @@ export const AppContainer = (props: AppContainerProps) => {
     isHelpDialogOpen ||
     isExtensionsManagerDialogOpen ||
     isRewindSelectorOpen ||
+    isArtifactsDialogOpen ||
     isDiffDialogOpen ||
     isSkillReviewDialogOpen ||
     bgTasksDialogOpen ||
@@ -5239,7 +5249,9 @@ export const AppContainer = (props: AppContainerProps) => {
     dismissSkillReviewDialog,
     isBackgroundTasksDialogOpen: bgTasksDialogOpen,
     closeBackgroundTasksDialog: closeBgTasksDialog,
+    isArtifactsDialogOpen,
     isDiffDialogOpen,
+    closeArtifactsDialog,
     closeDiffDialog,
     isStatsDialogOpen,
     closeStatsDialog,
@@ -5844,7 +5856,8 @@ export const AppContainer = (props: AppContainerProps) => {
       // Rewind selector
       isRewindSelectorOpen,
       rewindEscPending,
-      // Diff dialog
+      // Artifact and diff dialogs
+      isArtifactsDialogOpen,
       isDiffDialogOpen,
     }),
     [
@@ -5998,7 +6011,8 @@ export const AppContainer = (props: AppContainerProps) => {
       // Rewind selector
       isRewindSelectorOpen,
       rewindEscPending,
-      // Diff dialog
+      // Artifact and diff dialogs
+      isArtifactsDialogOpen,
       isDiffDialogOpen,
     ],
   );
@@ -6097,8 +6111,10 @@ export const AppContainer = (props: AppContainerProps) => {
       openRewindSelector,
       closeRewindSelector,
       handleRewindConfirm,
-      // Diff dialog
+      // Artifact and diff dialogs
+      openArtifactsDialog,
       openDiffDialog,
+      closeArtifactsDialog,
       closeDiffDialog,
     }),
     [
@@ -6189,8 +6205,10 @@ export const AppContainer = (props: AppContainerProps) => {
       openRewindSelector,
       closeRewindSelector,
       handleRewindConfirm,
-      // Diff dialog
+      // Artifact and diff dialogs
+      openArtifactsDialog,
       openDiffDialog,
+      closeArtifactsDialog,
       closeDiffDialog,
     ],
   );

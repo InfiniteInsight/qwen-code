@@ -280,6 +280,7 @@ export interface OpenDialogActionReturn {
     | 'hooks'
     | 'mcp'
     | 'rewind'
+    | 'artifacts'
     | 'diff'
     | 'stats';
 }
