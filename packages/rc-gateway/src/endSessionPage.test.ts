@@ -19,11 +19,40 @@ import vm from 'node:vm';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, '..', 'public', 'index.html'), 'utf8');
+const coreComposerJs = readFileSync(
+  join(here, '..', 'public', 'modules', 'core-composer.js'),
+  'utf8',
+);
+const moduleSources = [
+  readFileSync(
+    join(here, '..', 'public', 'modules', 'core-stream.js'),
+    'utf8',
+  ),
+  readFileSync(
+    join(here, '..', 'public', 'modules', 'core-shell-nav.js'),
+    'utf8',
+  ),
+  readFileSync(
+    join(here, '..', 'public', 'modules', 'core-sessions.js'),
+    'utf8',
+  ),
+  coreComposerJs,
+];
 
-/** A top-level function of the page's script, through its closing brace. */
+/** A top-level function of the page's script or extracted module, through its closing brace. */
 function extract(name: string): string {
+  for (const modJs of moduleSources) {
+    const modStart = modJs.search(
+      new RegExp(`\\n {2}(async )?function ${name}\\(`),
+    );
+    if (modStart > -1) {
+      const end = modJs.indexOf('\n  }\n', modStart);
+      expect(end).toBeGreaterThan(modStart);
+      return modJs.slice(modStart, end + '\n  }\n'.length);
+    }
+  }
   const start = html.search(new RegExp(`\\n {6}(async )?function ${name}\\(`));
-  expect(start, `function ${name} in index.html`).toBeGreaterThan(-1);
+  expect(start, `function ${name} in index.html or core modules`).toBeGreaterThan(-1);
   const end = html.indexOf('\n      }\n', start);
   expect(end).toBeGreaterThan(start);
   return html.slice(start, end + '\n      }\n'.length);
@@ -35,6 +64,17 @@ function load(
   globals: Record<string, unknown>,
 ): Record<string, unknown> {
   const sandbox = { ...globals } as Record<string, unknown>;
+  if (!('ctx' in sandbox)) {
+    sandbox['ctx'] = new Proxy(sandbox, {
+      get(target, prop) {
+        return target[prop as string];
+      },
+      set(target, prop, value) {
+        target[prop as string] = value;
+        return true;
+      },
+    });
+  }
   vm.runInNewContext(
     names.map(extract).join('\n') +
       names.map((n) => `\nthis.${n} = ${n};`).join(''),
@@ -235,6 +275,7 @@ describe('endSession (#294)', () => {
       rcDetail: () => 'HTTP 502 daemon_unavailable',
       pendingFor: () => [],
       abandonUpload: () => {},
+      clearPendingAttachmentsForSession: () => {},
       pendingAttachmentsBySession: new Map(),
       evictWarmSession: (id: string) => void evicted.push(id),
       $: (id: string) =>
@@ -521,13 +562,16 @@ describe('a queued message going out on its own (drainOutbox, #294)', () => {
 
 describe('the send handler reads the queue mark (#294)', () => {
   it('resumes an unloaded conversation explicitly only for a person pressing Send', () => {
-    const start = html.indexOf("$('send').onclick = async () => {");
+    const start = coreComposerJs.indexOf("$('send').onclick = async () => {");
     expect(start).toBeGreaterThan(-1);
-    const head = html.slice(start, start + 200);
+    const head = coreComposerJs.slice(start, start + 200);
     expect(head).toMatch(
       /const fromOutbox = sendFromOutbox;[^\n]*\n\s*sendFromOutbox = false;/,
     );
-    const handler = html.slice(start, html.indexOf('\n      };\n', start));
+    const handler = coreComposerJs.slice(
+      start,
+      coreComposerJs.indexOf('\n  };\n', start),
+    );
     expect(handler).toContain('{ explicit: !fromOutbox }');
     expect(handler).not.toContain('{ explicit: true }');
   });

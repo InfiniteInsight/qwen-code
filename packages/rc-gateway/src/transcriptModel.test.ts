@@ -780,12 +780,12 @@ describe('TranscriptModel', () => {
 
     function kindsInPage(): string[] {
       const here = dirname(fileURLToPath(import.meta.url));
-      const html = readFileSync(
-        join(here, '..', 'public', 'index.html'),
+      const transcriptJs = readFileSync(
+        join(here, '..', 'public', 'modules', 'core-transcript.js'),
         'utf8',
       );
       const found = new Set<string>();
-      for (const m of html.matchAll(/su === '([a-z_]+)'/g)) found.add(m[1]);
+      for (const m of transcriptJs.matchAll(/su === '([a-z_]+)'/g)) found.add(m[1]);
       // Footer metadata updates carry no transcript row.
       found.delete('config_options_update');
       found.delete('config_option_update');

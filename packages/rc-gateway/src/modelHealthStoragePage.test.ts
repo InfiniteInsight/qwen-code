@@ -17,10 +17,22 @@ const diagStorageModuleJs = readFileSync(
   join(here, '..', 'public', 'modules', 'panel-diag-storage.js'),
   'utf8',
 );
+const statusControlsModuleJs = readFileSync(
+  join(here, '..', 'public', 'modules', 'core-status-controls.js'),
+  'utf8',
+);
 
 function extract(name: string): string {
+  const modStart = statusControlsModuleJs.search(
+    new RegExp(`\\n {2}(async )?function ${name}\\(`),
+  );
+  if (modStart > -1) {
+    const modEnd = statusControlsModuleJs.indexOf('\n  }\n', modStart);
+    expect(modEnd).toBeGreaterThan(modStart);
+    return statusControlsModuleJs.slice(modStart, modEnd + '\n  }\n'.length);
+  }
   const start = html.search(new RegExp(`\\n {6}(async )?function ${name}\\(`));
-  expect(start, `function ${name} in index.html`).toBeGreaterThan(-1);
+  expect(start, `function ${name} in index.html or core-status-controls.js`).toBeGreaterThan(-1);
   const end = html.indexOf('\n      }\n', start);
   expect(end).toBeGreaterThan(start);
   return html.slice(start, end + '\n      }\n'.length);
@@ -50,7 +62,9 @@ describe('public/index.html model health & storage cleanup UI (#319)', () => {
       expect(() => new vm.Script(code)).not.toThrow();
     }
     expect(() => new vm.Script(diagStorageModuleJs)).not.toThrow();
+    expect(() => new vm.Script(statusControlsModuleJs)).not.toThrow();
     expect(html).toContain('/ui/modules/panel-diag-storage.js');
+    expect(html).toContain('/ui/modules/core-status-controls.js');
   });
 
   it('matches model health routes and renders health + residency pills safely', () => {
@@ -110,6 +124,15 @@ describe('public/index.html model health & storage cleanup UI (#319)', () => {
       ],
       switchModel: () => {},
     };
+    sandbox['ctx'] = new Proxy(sandbox, {
+      get(target, prop) {
+        return target[prop as string];
+      },
+      set(target, prop, value) {
+        target[prop as string] = value;
+        return true;
+      },
+    });
 
     vm.runInNewContext(
       fns.map(extract).join('\n') +

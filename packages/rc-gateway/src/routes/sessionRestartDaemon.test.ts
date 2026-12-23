@@ -478,8 +478,13 @@ describe('POST /rc/sessions/:id/restart-daemon', () => {
       expect(() => new vm.Script(code)).not.toThrow();
     }
 
-    const fnMatch = html.match(
-      /function formatDaemonRestartFailure\([\s\S]*?function formatDaemonRestartOutcome\([\s\S]*?\n {6}\}/,
+    const statusControlsJs = readFileSync(
+      join(here, '..', '..', 'public', 'modules', 'core-status-controls.js'),
+      'utf8',
+    );
+    expect(() => new vm.Script(statusControlsJs)).not.toThrow();
+    const fnMatch = statusControlsJs.match(
+      /function formatDaemonRestartFailure\([\s\S]*?function formatDaemonRestartOutcome\([\s\S]*?\n {2}\}/,
     );
     expect(fnMatch).not.toBeNull();
     const sandbox = {
