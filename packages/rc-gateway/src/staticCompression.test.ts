@@ -327,6 +327,16 @@ describe('gateway /ui static asset compression & modular assets (#326)', () => {
       ['/ui/modules/panel-usage.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/panel-settings-perms.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/panel-terminal.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-host-tabs.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-github.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-permissions.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-workspace-files.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-agents.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-organize-sheets.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-artifacts.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-daemons.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-access-search.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-runs-diag.js', 'text/javascript; charset=utf-8'],
     ];
 
     for (const [assetPath, mime] of expectedAssets) {
@@ -387,10 +397,10 @@ describe('gateway /ui static asset compression & modular assets (#326)', () => {
   });
 });
 
-describe('modular public/modules/*.js registration & live context bridge (#326)', () => {
-  it('registers all 8 modules and wires live getters cleanly against index.html DOM', () => {
+describe('modular public/modules/*.js registration & live context bridge (#326, #331)', () => {
+  it('registers all 20 modules and wires live getters cleanly against index.html DOM', () => {
     const html = readFileSync(join(publicDir, 'index.html'), 'utf8');
-    const dom = new JSDOM(html);
+    const dom = new JSDOM(html, { url: 'http://127.0.0.1:4123/ui/' });
     const win = dom.window;
     const doc = win.document;
 
@@ -414,6 +424,16 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
       ['usage', 'panel-usage.js'],
       ['settings-perms', 'panel-settings-perms.js'],
       ['terminal', 'panel-terminal.js'],
+      ['host-tabs', 'panel-host-tabs.js'],
+      ['github', 'panel-github.js'],
+      ['permissions', 'panel-permissions.js'],
+      ['workspace-files', 'panel-workspace-files.js'],
+      ['agents', 'panel-agents.js'],
+      ['organize-sheets', 'panel-organize-sheets.js'],
+      ['artifacts', 'panel-artifacts.js'],
+      ['daemons', 'panel-daemons.js'],
+      ['access-search', 'panel-access-search.js'],
+      ['runs-diag', 'panel-runs-diag.js'],
     ] as const;
 
     const sandbox: Record<string, unknown> = {
@@ -426,14 +446,25 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
           registered[name] = factory;
         },
         confirm: () => true,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        location: win.location,
+        history: win.history,
       },
       document: doc,
+      localStorage: win.localStorage,
+      sessionStorage: win.sessionStorage,
+      location: win.location,
+      history: win.history,
+      MutationObserver: win.MutationObserver,
       URLSearchParams,
       TextDecoder,
       Uint8Array,
       Date,
       setTimeout,
       clearTimeout,
+      setInterval,
+      clearInterval,
     };
 
     for (const [name, filename] of moduleFiles) {
@@ -446,29 +477,117 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
     // Live mutable state backing getters
     let caps: Record<string, unknown> | null = null;
     let watchedSessionId: string | null = null;
+    let lastSeen: Record<string, unknown> = {};
+    let storedFiles: unknown[] = [];
+    let wtResetArmed = false;
     const ctx = {
       $: (id: string) => doc.getElementById(id),
       token: () => 'tok',
       panelAuthHeaders: () => ({ Authorization: 'Bearer tok' }),
       activePanelWorkspaceCwd: () => '/repo',
       describeFailure: () => 'err',
+      failureDetailLine: () => 'err',
+      failureError: () => new Error('err'),
       failureOf: () => 'err',
+      networkFailureLine: () => 'err',
+      peerErrorLabel: () => 'err',
       rcCall: async () => ({ ok: true, status: 200, body: {} }),
       rcDetail: () => 'err',
       renderRows: () => {},
       renderFooter: () => {},
       renderList: () => {},
+      renderLiveStrip: () => {},
+      renderMoreValues: () => {},
+      renderSessionMeta: () => {},
+      renderStatusLine: () => {},
       fetchContextUsage: () => {},
       setStatus: () => {},
+      setListOpen: () => {},
+      setMoreOpen: () => {},
+      closeH1Menu: () => {},
       jumpToTurn: () => {},
       verbSessionId: () => '',
       artOpenRefusal: () => 'err',
       doDownloadAssistantFile: async () => {},
+      downloadAssistantSpecBytes: async () => new Uint8Array(),
+      downloadWorkspaceFileBytes: async () => new Uint8Array(),
       safeDownloadLeaf: (p: string) => p,
       strOr: (v: unknown, fb: string) =>
         typeof v === 'string' && v.trim() ? v : fb,
       wsFilesErrorText: () => 'err',
       wsTargetQuery: (p: string) => p,
+      wsTargetBody: () => ({}),
+      wsSectionStatusEl: () => null,
+      wsLastData: {},
+      wsfAsk: async () => null,
+      wsfFileButton: () => doc.createElement('button'),
+      wsmDrawEdits: () => {},
+      wsmGate: () => false,
+      daemonHasFeature: () => false,
+      loadWorkspaceFiles: async () => {},
+      loadWorkspaceThumb: async () => '',
+      openHtmlPreview: async () => {},
+      orgEl: (tag: string) => doc.createElement(tag),
+      srcInput: () => doc.createElement('input'),
+      convCall: async () => ({ ok: true, status: 200, body: {} }),
+      copyText: async () => true,
+      clean: () => {},
+      convoTitle: () => '',
+      fmtK: (n: number) => String(n),
+      formatBytes: (n: number) => String(n),
+      h1Clock: () => '0s',
+      h1Text: () => {},
+      inferWorkspaceMime: () => 'application/octet-stream',
+      isolatedFolder: () => false,
+      isPlainObject: (v: unknown) =>
+        typeof v === 'object' && v !== null && !Array.isArray(v),
+      isThread: () => false,
+      joinPath: (a: string, b: string) => `${a}/${b}`,
+      listShown: () => false,
+      manifestDaemons: () => [],
+      aggTimeoutMs: () => 5000,
+      daemonPill: () => doc.createElement('span'),
+      relTime: () => '0s',
+      moreFacts: {},
+      noteAssistantFilesFromRow: () => {},
+      noteConversationSwitch: () => {},
+      openConversationById: async () => {},
+      openListSearch: () => {},
+      openOnDaemonUrl: () => '',
+      paintRowMarks: () => {},
+      pairHtmlArtifactInMap: () => {},
+      persistWatch: () => {},
+      readRoster: async () => {},
+      redrawWithCatalog: () => {},
+      refreshCatalog: async () => {},
+      registerAssistantFile: () => {},
+      relativeTime: () => '1m ago',
+      requestHostTerminal: async () => {},
+      resumeConversation: async () => {},
+      rowElapsed: () => '0s',
+      saveDraft: () => {},
+      scrollTranscript: () => {},
+      sessionCatalogOn: () => false,
+      showSessionTitle: () => {},
+      startConversationIn: async () => {},
+      startWatch: async () => {},
+      syncSessionMetaForSession: () => {},
+      toWorkspaceRelPath: (p: string) => p,
+      turnRunning: () => false,
+      uiRead: () => null,
+      uiWrite: () => {},
+      askChoice: async () => null,
+      attachmentLimit: () => 1024,
+      clearAssistantFiles: () => {},
+      groupSwatch: () => '',
+      GROUP_SWATCHES: {},
+      TOKEN_ID_KEY: 'qwen-rc-token-id',
+      WORKSPACE_THUMB_MIMES: {},
+      catalogState: { rows: new Map() },
+      folderRows: new Map(),
+      sessionAsstFiles: new Map(),
+      warmSessions: new Map(),
+      transcriptModel: { subscribe: () => () => {}, items: [] },
       compactContextState: {
         busy: false,
         note: '',
@@ -479,8 +598,30 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
       get caps() {
         return caps;
       },
+      set caps(v: Record<string, unknown> | null) {
+        caps = v;
+      },
       get watchedSessionId() {
         return watchedSessionId;
+      },
+      get watchedSessionCwd() {
+        return '/repo';
+      },
+      get watchedSessionTitle() {
+        return '';
+      },
+      set watchedSessionTitle(_v: string) {},
+      get curDirPath() {
+        return '/repo';
+      },
+      get pastConvos() {
+        return [];
+      },
+      get pastConvosCwd() {
+        return '/repo';
+      },
+      get stampZone() {
+        return 'UTC';
       },
       get ctxInfo() {
         return null;
@@ -491,6 +632,63 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
       get wsKnownWorkspaces() {
         return [];
       },
+      set wsKnownWorkspaces(_v: unknown[]) {},
+      get wsTargetCwd() {
+        return null;
+      },
+      set wsTargetCwd(_v: string | null) {},
+      get wsTargetAuto() {
+        return false;
+      },
+      set wsTargetAuto(_v: boolean) {},
+      get wsFilesPath() {
+        return '.';
+      },
+      set wsFilesPath(_v: string) {},
+      get permRules() {
+        return null;
+      },
+      set permRules(_v: unknown) {},
+      get permScope() {
+        return 'workspace';
+      },
+      set permScope(_v: string) {},
+      get lastSeenEventId() {
+        return null;
+      },
+      set lastSeenEventId(_v: unknown) {},
+      get transcriptView() {
+        return null;
+      },
+      get lastSeen() {
+        return lastSeen;
+      },
+      set lastSeen(v: Record<string, unknown>) {
+        lastSeen = v;
+      },
+      get storedFiles() {
+        return storedFiles;
+      },
+      set storedFiles(v: unknown[]) {
+        storedFiles = v;
+      },
+      get wtResetArmed() {
+        return wtResetArmed;
+      },
+      set wtResetArmed(v: boolean) {
+        wtResetArmed = v;
+      },
+      get liveSeqNext() {
+        return 0;
+      },
+      set liveSeqNext(_v: number) {},
+      get roster() {
+        return { sessionId: null, tasks: [] };
+      },
+      get runsSubject() {
+        return null;
+      },
+      set runsSubject(_v: unknown) {},
     };
 
     const diagApi = registered['diag-storage']!(ctx);
@@ -501,8 +699,30 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
     const usageApi = registered['usage']!(ctx);
     const spApi = registered['settings-perms']!(ctx);
     const termApi = registered['terminal']!(ctx);
+    const hostTabsApi = registered['host-tabs']!(ctx);
+    const githubApi = registered['github']!(ctx);
+    const permsApi = registered['permissions']!(ctx);
+    const wsFilesApi = registered['workspace-files']!(ctx);
+    const agentsApi = registered['agents']!(ctx);
+    const orgApi = registered['organize-sheets']!(ctx);
+    const artApi = registered['artifacts']!(ctx);
+    const daemonsApi = registered['daemons']!(ctx);
+    const accessApi = registered['access-search']!(ctx);
+    const runsApi = registered['runs-diag']!(ctx);
     registered['html-preview']!(ctx);
     registered['bookmarks']!(ctx);
+
+    // Sanity check Phase 2 exports exist
+    expect(typeof hostTabsApi['hostTabsOn']).toBe('function');
+    expect(typeof githubApi['githubOn']).toBe('function');
+    expect(typeof permsApi['permRulesGate']).toBe('function');
+    expect(typeof wsFilesApi['daemonHasFeature']).toBe('function');
+    expect(typeof agentsApi['agentsOn']).toBe('function');
+    expect(typeof orgApi['convCall']).toBe('function');
+    expect(typeof artApi['artifactsCanOpen']).toBe('function');
+    expect(typeof daemonsApi['loadDaemonManifest']).toBe('function');
+    expect(typeof accessApi['loadCommandSources']).toBe('function');
+    expect(typeof runsApi['applyRenamedTitle']).toBe('function');
 
     // Before capabilities arrive, all feature gates return false
     expect((diagApi['canUseDaemonStorageCleanup'] as () => boolean)()).toBe(false);
@@ -514,12 +734,20 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
     expect((usageApi['usageDashboardOn'] as () => boolean)()).toBe(false);
     expect((spApi['settingsPanelOn'] as () => boolean)()).toBe(false);
     expect((termApi['webTerminalOn'] as () => boolean)()).toBe(false);
+    expect((hostTabsApi['hostTabsOn'] as () => boolean)()).toBe(false);
+    expect((githubApi['githubOn'] as () => boolean)()).toBe(false);
+    expect((permsApi['permRulesGate'] as () => boolean)()).toBe(false);
+    expect((agentsApi['agentsOn'] as () => boolean)()).toBe(false);
 
     // Once capabilities & session update, live getters reflect immediately
     caps = {
       remoteControl: {
         ownerScope: true,
         writeScope: true,
+        hostTabs: true,
+        githubClone: true,
+        daemon: { available: true, features: ['workspace_file_read'] },
+        workspaceControl: { permissions: true },
         daemonStorageCleanup: true,
         scheduledTasks: true,
         prTriage: true,
@@ -543,5 +771,9 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
     expect((usageApi['usageDashboardOn'] as () => boolean)()).toBe(true);
     expect((spApi['settingsPanelOn'] as () => boolean)()).toBe(true);
     expect((termApi['webTerminalOn'] as () => boolean)()).toBe(true);
+    expect((hostTabsApi['hostTabsOn'] as () => boolean)()).toBe(true);
+    expect((githubApi['githubOn'] as () => boolean)()).toBe(true);
+    expect((permsApi['permRulesGate'] as () => boolean)()).toBe(true);
+    expect((wsFilesApi['daemonHasFeature'] as (f: string) => boolean)('workspace_file_read')).toBe(true);
   });
 });

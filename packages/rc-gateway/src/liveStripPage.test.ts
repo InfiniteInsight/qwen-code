@@ -20,14 +20,35 @@ import vm from 'node:vm';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, '..', 'public', 'index.html'), 'utf8');
+const moduleSources = [
+  readFileSync(join(here, '..', 'public', 'modules', 'panel-agents.js'), 'utf8'),
+  readFileSync(
+    join(here, '..', 'public', 'modules', 'panel-runs-diag.js'),
+    'utf8',
+  ),
+];
 
-/** A top-level function of the page's script, through its closing brace. */
+/** A top-level function of the page's script or extracted module, through its closing brace. */
 function extract(name: string): string {
-  const start = html.search(new RegExp(`\\n {6}(async )?function ${name}\\(`));
-  expect(start, `function ${name} in index.html`).toBeGreaterThan(-1);
-  const end = html.indexOf('\n      }\n', start);
-  expect(end).toBeGreaterThan(start);
-  return html.slice(start, end + '\n      }\n'.length);
+  for (const modJs of moduleSources) {
+    const modStart = modJs.search(
+      new RegExp(`\\n {2}(async )?function ${name}\\(`),
+    );
+    if (modStart > -1) {
+      const end = modJs.indexOf('\n  }\n', modStart);
+      expect(end).toBeGreaterThan(modStart);
+      return modJs.slice(modStart, end + '\n  }\n'.length);
+    }
+  }
+  const htmlStart = html.search(
+    new RegExp(`\\n {6}(async )?function ${name}\\(`),
+  );
+  if (htmlStart > -1) {
+    const end = html.indexOf('\n      }\n', htmlStart);
+    expect(end).toBeGreaterThan(htmlStart);
+    return html.slice(htmlStart, end + '\n      }\n'.length);
+  }
+  expect.unreachable(`function ${name} in index.html or extracted modules`);
 }
 
 /** Run the named functions in a sandbox and hand back the sandbox. */
@@ -36,6 +57,17 @@ function load(
   globals: Record<string, unknown>,
 ): Record<string, unknown> {
   const sandbox = { ...globals } as Record<string, unknown>;
+  if (!('ctx' in sandbox)) {
+    sandbox['ctx'] = new Proxy(sandbox, {
+      get(target, prop) {
+        return target[prop as string];
+      },
+      set(target, prop, value) {
+        target[prop as string] = value;
+        return true;
+      },
+    });
+  }
   vm.runInNewContext(
     names.map(extract).join('\n') +
       names.map((n) => `\nthis.${n} = ${n};`).join(''),
