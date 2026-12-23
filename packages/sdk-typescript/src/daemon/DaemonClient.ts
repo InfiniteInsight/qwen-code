@@ -451,6 +451,8 @@ import type {
   DaemonWorkspaceTrustStatusResponse,
   DaemonWorkspaceTrustStatusV2,
   DaemonUnarchiveSessionsResult,
+  DaemonSessionCompactOptions,
+  DaemonSessionCompactResult,
 } from './types.js';
 import { parseNamedSseStream, parseSseStream, SseFramingError } from './sse.js';
 import {
@@ -4628,6 +4630,30 @@ export class DaemonClient {
         clientId: opts.clientId,
         mode: 'rest',
         conditionalGet: true,
+      },
+    );
+  }
+
+  /**
+   * Run lossless offline JSONL transcript compaction for a persisted session.
+   * Returns 409 `session_busy` when the session is live or its writer is busy.
+   */
+  async compactSessionTranscript(
+    sessionId: string,
+    opts?: DaemonSessionCompactOptions,
+  ): Promise<DaemonSessionCompactResult> {
+    const body: Record<string, unknown> = {};
+    if (opts?.dryRun !== undefined) body['dryRun'] = opts.dryRun;
+    if (opts?.workspace !== undefined) body['workspace'] = opts.workspace;
+    if (opts?.cwd !== undefined) body['cwd'] = opts.cwd;
+    return await this.jsonRequest<DaemonSessionCompactResult>(
+      `/session/${urlEncode(sessionId)}/compact`,
+      'POST /session/:id/compact',
+      {
+        method: 'POST',
+        body,
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
       },
     );
   }
@@ -11168,6 +11194,29 @@ export class WorkspaceDaemonClient extends WorkspaceSessionHistory {
       `/session/${urlEncode(sessionId)}/transcript${transcriptPageSuffix(opts)}`,
       'GET /workspaces/:workspace/session/:id/transcript',
       { clientId: opts.clientId, mode: 'rest', conditionalGet: true },
+    );
+  }
+
+  /**
+   * Run lossless offline JSONL transcript compaction for a persisted session
+   * scoped to this workspace.
+   */
+  compactSessionTranscript(
+    sessionId: string,
+    opts?: Pick<DaemonSessionCompactOptions, 'dryRun' | 'signal'>,
+  ): Promise<DaemonSessionCompactResult> {
+    const body: Record<string, unknown> = {};
+    if (opts?.dryRun !== undefined) body['dryRun'] = opts.dryRun;
+    return this.client.workspaceJsonRequest<DaemonSessionCompactResult>(
+      this.workspaceSelector,
+      `/session/${urlEncode(sessionId)}/compact`,
+      'POST /workspaces/:workspace/session/:id/compact',
+      {
+        method: 'POST',
+        body,
+        mode: 'rest',
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
     );
   }
 

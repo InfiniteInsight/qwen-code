@@ -148,6 +148,23 @@ import {
   type DaemonSessionPrDisableAutoMergeResult,
   type DaemonSessionPrUpdateBranchResult,
   type DaemonWorkspacePrRerunResult,
+  type DaemonWorkspaceGitStatus,
+  type DaemonWorkspaceGitDiff,
+  type DaemonWorkspaceGitDiffHunks,
+  type DaemonGitBranchesResult,
+  type DaemonGitLog,
+  type DaemonGitLogOptions,
+  type DaemonGitCommitDetail,
+  type DaemonGitWorktreesResult,
+  type DaemonGitWorktreeStatus,
+  type DaemonGitWorktreeStatusesResult,
+  type DaemonGitWorktreeRemoveResult,
+  type DaemonGitCheckoutResult,
+  type DaemonGitCommitResult,
+  type DaemonGitPullResult,
+  type DaemonGitPushResult,
+  type DaemonSessionCompactOptions,
+  type DaemonSessionCompactResult,
 } from '@qwen-code/sdk/daemon';
 import type { AuditRecorder } from './auditLog.js';
 import { asDaemonHttpError, isSessionLevelGone } from './daemonHttpError.js';
@@ -446,6 +463,44 @@ export async function rerunWorkspacePullRequestFailedChecksOnPrimary(
     },
     opts,
   );
+}
+
+/** What the primary-workspace git worktree helpers need from a bare client. */
+export type PrimaryWorkspaceGitClient = Pick<
+  DaemonClient,
+  'capabilities' | 'workspaceById' | 'workspaceByCwd'
+>;
+
+export async function listWorkspaceGitWorktreesOnPrimary(
+  client: PrimaryWorkspaceGitClient,
+): Promise<DaemonGitWorktreesResult> {
+  const target = await primaryWorkspaceOf(client);
+  return target.workspaceGitWorktrees();
+}
+
+export async function getWorkspaceGitWorktreeStatusOnPrimary(
+  client: PrimaryWorkspaceGitClient,
+  path: string,
+): Promise<DaemonGitWorktreeStatus> {
+  const target = await primaryWorkspaceOf(client);
+  return target.workspaceGitWorktreeStatus(path);
+}
+
+export async function getWorkspaceGitWorktreeStatusesOnPrimary(
+  client: PrimaryWorkspaceGitClient,
+  paths: string[],
+): Promise<DaemonGitWorktreeStatusesResult> {
+  const target = await primaryWorkspaceOf(client);
+  return target.workspaceGitWorktreeStatuses(paths);
+}
+
+export async function removeWorkspaceGitWorktreeOnPrimary(
+  client: PrimaryWorkspaceGitClient,
+  path: string,
+  opts?: { force?: boolean },
+): Promise<DaemonGitWorktreeRemoveResult> {
+  const target = await primaryWorkspaceOf(client);
+  return target.workspaceGitRemoveWorktree(path, opts);
 }
 
 /**
@@ -1681,6 +1736,85 @@ export interface SessionDaemon {
     signal?: AbortSignal;
     workspaceCwd?: string;
   }): Promise<DaemonAutofixPrFleetResumeResponse>;
+
+  // -- Workspace Git status/diff/branches/log/worktrees (#324) ----------
+  // Distinct method names keep structural compatibility with bare DaemonClient.
+  getWorkspaceGitStatus?(opts?: {
+    wait?: boolean;
+    workspaceCwd?: string;
+  }): Promise<DaemonWorkspaceGitStatus>;
+  getWorkspaceGitDiff?(opts?: {
+    workspaceCwd?: string;
+  }): Promise<DaemonWorkspaceGitDiff>;
+  getWorkspaceGitDiffFile?(
+    path: string,
+    oldPath?: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonWorkspaceGitDiffHunks>;
+  getWorkspaceGitBranches?(opts?: {
+    workspaceCwd?: string;
+  }): Promise<DaemonGitBranchesResult>;
+  getWorkspaceGitLog?(opts?: {
+    limit?: number;
+    skip?: number;
+    range?: string;
+    options?: DaemonGitLogOptions;
+    workspaceCwd?: string;
+  }): Promise<DaemonGitLog>;
+  getWorkspaceGitCommitDetail?(
+    sha: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitCommitDetail>;
+  listWorkspaceGitWorktrees?(opts?: {
+    workspaceCwd?: string;
+  }): Promise<DaemonGitWorktreesResult>;
+  getWorkspaceGitWorktreeStatus?(
+    path: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitWorktreeStatus>;
+  getWorkspaceGitWorktreeStatuses?(
+    paths: string[],
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitWorktreeStatusesResult>;
+  checkoutWorkspaceGitRef?(
+    ref: string,
+    opts?: { stash?: boolean; force?: boolean; workspaceCwd?: string },
+    timeoutMs?: number,
+  ): Promise<DaemonGitCheckoutResult>;
+  createWorkspaceGitBranch?(
+    name: string,
+    startPoint?: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitCheckoutResult>;
+  commitWorkspaceGit?(
+    message: string,
+    opts?: { all?: boolean; workspaceCwd?: string },
+  ): Promise<DaemonGitCommitResult>;
+  pullWorkspaceGit?(
+    opts?: {
+      rebase?: boolean;
+      fetchOnly?: boolean;
+      stash?: boolean;
+      force?: boolean;
+      workspaceCwd?: string;
+    },
+    timeoutMs?: number,
+  ): Promise<DaemonGitPullResult>;
+  pushWorkspaceGit?(opts?: {
+    setUpstream?: boolean;
+    force?: boolean;
+    workspaceCwd?: string;
+  }): Promise<DaemonGitPushResult>;
+  removeWorkspaceGitWorktree?(
+    path: string,
+    opts?: { force?: boolean; workspaceCwd?: string },
+  ): Promise<DaemonGitWorktreeRemoveResult>;
+
+  // -- Offline JSONL transcript compaction (#324) -----------------------
+  compactSessionTranscript?(
+    sessionId: string,
+    opts?: DaemonSessionCompactOptions,
+  ): Promise<DaemonSessionCompactResult>;
 }
 
 export interface DaemonPoolOptions {
@@ -5368,6 +5502,175 @@ export class DaemonPool implements SessionDaemon {
     const { workspaceCwd, ...rest } = opts ?? {};
     return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
       client.resumeAutofixPrFleet(rest),
+    );
+  }
+
+  // -- Workspace Git status/diff/branches/log/worktrees (#324) ----------
+
+  getWorkspaceGitStatus(opts?: {
+    wait?: boolean;
+    workspaceCwd?: string;
+  }): Promise<DaemonWorkspaceGitStatus> {
+    const { workspaceCwd, wait } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.workspaceGit(wait !== undefined ? { wait } : undefined),
+    );
+  }
+
+  getWorkspaceGitDiff(opts?: {
+    workspaceCwd?: string;
+  }): Promise<DaemonWorkspaceGitDiff> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      client.workspaceGitDiff(),
+    );
+  }
+
+  getWorkspaceGitDiffFile(
+    path: string,
+    oldPath?: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonWorkspaceGitDiffHunks> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      client.workspaceGitDiffFile(path, oldPath),
+    );
+  }
+
+  getWorkspaceGitBranches(opts?: {
+    workspaceCwd?: string;
+  }): Promise<DaemonGitBranchesResult> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      client.workspaceGitBranches(),
+    );
+  }
+
+  getWorkspaceGitLog(opts?: {
+    limit?: number;
+    skip?: number;
+    range?: string;
+    options?: DaemonGitLogOptions;
+    workspaceCwd?: string;
+  }): Promise<DaemonGitLog> {
+    const { workspaceCwd, limit, skip, range, options } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.workspaceGitLog(limit, skip, range, options),
+    );
+  }
+
+  getWorkspaceGitCommitDetail(
+    sha: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitCommitDetail> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      client.workspaceGitCommitDetail(sha),
+    );
+  }
+
+  listWorkspaceGitWorktrees(opts?: {
+    workspaceCwd?: string;
+  }): Promise<DaemonGitWorktreesResult> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      listWorkspaceGitWorktreesOnPrimary(client),
+    );
+  }
+
+  getWorkspaceGitWorktreeStatus(
+    path: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitWorktreeStatus> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      getWorkspaceGitWorktreeStatusOnPrimary(client, path),
+    );
+  }
+
+  getWorkspaceGitWorktreeStatuses(
+    paths: string[],
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitWorktreeStatusesResult> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      getWorkspaceGitWorktreeStatusesOnPrimary(client, paths),
+    );
+  }
+
+  checkoutWorkspaceGitRef(
+    ref: string,
+    opts?: { stash?: boolean; force?: boolean; workspaceCwd?: string },
+    timeoutMs?: number,
+  ): Promise<DaemonGitCheckoutResult> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.workspaceGitCheckout(ref, rest, timeoutMs),
+    );
+  }
+
+  createWorkspaceGitBranch(
+    name: string,
+    startPoint?: string,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonGitCheckoutResult> {
+    return this.withWorkspaceDeathTrigger(opts?.workspaceCwd, (client) =>
+      client.workspaceGitCreateBranch(name, startPoint),
+    );
+  }
+
+  commitWorkspaceGit(
+    message: string,
+    opts?: { all?: boolean; workspaceCwd?: string },
+  ): Promise<DaemonGitCommitResult> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.workspaceGitCommit(message, rest),
+    );
+  }
+
+  pullWorkspaceGit(
+    opts?: {
+      rebase?: boolean;
+      fetchOnly?: boolean;
+      stash?: boolean;
+      force?: boolean;
+      workspaceCwd?: string;
+    },
+    timeoutMs?: number,
+  ): Promise<DaemonGitPullResult> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.workspaceGitPull(rest, timeoutMs),
+    );
+  }
+
+  pushWorkspaceGit(opts?: {
+    setUpstream?: boolean;
+    force?: boolean;
+    workspaceCwd?: string;
+  }): Promise<DaemonGitPushResult> {
+    const { workspaceCwd, ...rest } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.workspaceGitPush(rest),
+    );
+  }
+
+  removeWorkspaceGitWorktree(
+    path: string,
+    opts?: { force?: boolean; workspaceCwd?: string },
+  ): Promise<DaemonGitWorktreeRemoveResult> {
+    const { workspaceCwd, force } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      removeWorkspaceGitWorktreeOnPrimary(client, path, {
+        ...(force !== undefined ? { force } : {}),
+      }),
+    );
+  }
+
+  // -- Offline JSONL transcript compaction (#324) -----------------------
+
+  compactSessionTranscript(
+    sessionId: string,
+    opts?: DaemonSessionCompactOptions,
+  ): Promise<DaemonSessionCompactResult> {
+    const workspaceCwd =
+      opts?.cwd ?? opts?.workspace ?? this.sessionWorkspaceCwd(sessionId);
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.compactSessionTranscript(sessionId, opts),
     );
   }
 

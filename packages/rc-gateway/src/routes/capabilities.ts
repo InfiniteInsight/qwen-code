@@ -295,6 +295,9 @@ export function createCapabilityRoute(deps: {
             searchStream: true,
             turnBookmarks: true,
             sessionBundlePortability: true,
+            // #324: workspace git panel routes and offline transcript compaction.
+            workspaceGit: true,
+            sessionTranscriptCompact: true,
           }
         : {}),
       // A host path: owner and write only (#165).

@@ -1419,3 +1419,8 @@ export type {
 } from './memory-pressure-types.js';
 
 export type { DaemonStatusQuarantinedChannel } from './status-report-types.js';
+export type {
+  DaemonSessionCompactOptions,
+  DaemonSessionCompactResult,
+  DaemonSessionCompactStatus,
+} from './types.js';

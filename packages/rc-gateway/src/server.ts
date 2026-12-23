@@ -306,6 +306,8 @@ import type { HostActions } from './hostActions.js';
 import { createGitHubRoutes, type GitHubRouteDeps } from './routes/github.js';
 import { createScheduledTaskRoutes } from './routes/scheduledTasks.js';
 import { createPrTriageRoutes } from './routes/prTriage.js';
+import { createWorkspaceGitRoutes } from './routes/workspaceGit.js';
+import { createSessionCompactRoute } from './routes/sessionCompact.js';
 import { createRoutingRouter } from './routes/routing.js';
 import { createSearchRoute, type RankedSearch } from './routes/search.js';
 import { createSearchStreamRoute } from './routes/searchStream.js';
@@ -2341,6 +2343,17 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
       deps.promptSilenceMs,
     ),
   );
+  // POST /session/:id/compact - write-scope, audited; lossless offline JSONL
+  // transcript compaction for closed persisted sessions (#324).
+  app.post(
+    '/session/:id/compact',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    enforceSessionLock(audit),
+    subActorBan,
+    subActorRateLimit,
+    createSessionCompactRoute(deps.daemon, audit),
+  );
   app.get(
     '/rc/commands',
     requireScope(SESSION_READ, audit),
@@ -2975,6 +2988,131 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     subActorBan,
     subActorRateLimit,
     prTriageRoutes.rerunFailedChecks,
+  );
+
+  // Workspace Git status/diff/branches/log/worktrees (#324):
+  // Read routes use WRITE floor (matching /rc/workspace/* reads);
+  // mutation routes use OWNER floor and record audit entries.
+  const workspaceGitRoutes = createWorkspaceGitRoutes(deps.daemon, audit);
+  app.get(
+    '/rc/workspace/git',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.status,
+  );
+  app.get(
+    '/rc/workspace/git/diff',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.diff,
+  );
+  app.get(
+    '/rc/workspace/git/diff/file',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.diffFile,
+  );
+  app.get(
+    '/rc/workspace/git/branches',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.branches,
+  );
+  app.get(
+    '/rc/workspace/git/log',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.log,
+  );
+  app.get(
+    '/rc/workspace/git/log/commit',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.commitDetail,
+  );
+  app.get(
+    '/rc/workspace/git/worktrees',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.worktrees,
+  );
+  app.get(
+    '/rc/workspace/git/worktrees/status',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.worktreeStatus,
+  );
+  app.post(
+    '/rc/workspace/git/worktrees/statuses',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.worktreeStatuses,
+  );
+  app.post(
+    '/rc/workspace/git/checkout',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.checkout,
+  );
+  app.post(
+    '/rc/workspace/git/branch',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.createBranch,
+  );
+  app.post(
+    '/rc/workspace/git/commit',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.commit,
+  );
+  app.post(
+    '/rc/workspace/git/pull',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.pull,
+  );
+  app.post(
+    '/rc/workspace/git/push',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.push,
+  );
+  app.post(
+    '/rc/workspace/git/worktrees/remove',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceGitRoutes.removeWorktree,
   );
 
   // POST /session/:id/approval-mode - WRITE is the floor (plan/default);

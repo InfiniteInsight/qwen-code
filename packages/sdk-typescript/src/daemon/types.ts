@@ -6817,3 +6817,33 @@ export type {
   AutofixFleetCollisionGroupSummary,
   PrWatchAuditPhase,
 } from './autofix-fleet-types.js';
+
+export type DaemonSessionCompactStatus =
+  | 'compacted'
+  | 'already_compact'
+  | 'dry_run'
+  | 'busy'
+  | 'not_found'
+  | 'unsafe';
+
+export interface DaemonSessionCompactOptions {
+  dryRun?: boolean;
+  workspace?: string;
+  cwd?: string;
+  signal?: AbortSignal;
+}
+
+export interface DaemonSessionCompactResult {
+  v: 1;
+  sessionId: string;
+  status: DaemonSessionCompactStatus;
+  beforeBytes: number;
+  afterBytes: number;
+  savedBytes: number;
+  removedRecords: {
+    attributionSnapshots: number;
+    redundantReanchors: number;
+  };
+  rewiredParentUuids: number;
+  migratedAttributionSidecar: boolean;
+}
