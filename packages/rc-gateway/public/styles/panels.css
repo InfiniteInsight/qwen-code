@@ -1892,7 +1892,8 @@
 .cfg-check-row label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-height: 40px;
   margin-top: 0;
   font-size: 13px;
   color: var(--g1-ink-hi);
@@ -2050,6 +2051,7 @@
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  min-height: 42px;
   padding: 9px 10px;
   border: 0;
   background: transparent;
@@ -2057,6 +2059,19 @@
   text-align: left;
   cursor: pointer;
   font-size: 13px;
+}
+.git-log-head {
+  padding: 6px 2px;
+  min-height: 42px;
+  justify-content: flex-start;
+  gap: 8px;
+}
+.git-toolbar label,
+#git-commit-form label {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .git-file-path {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

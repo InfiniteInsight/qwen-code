@@ -427,4 +427,21 @@ describe('public/index.html Git panel & Compact context UI (#324)', () => {
       ($('compact-transcript-run') as HTMLButtonElement).disabled,
     ).toBe(true);
   });
+
+  it('keeps mobile touch targets >= 40px on git log rows and panel checkbox labels (#328)', () => {
+    const panelsCss = readFileSync(
+      join(here, '..', 'public', 'styles', 'panels.css'),
+      'utf8',
+    );
+    expect(panelsCss).toContain('.git-log-head');
+    expect(panelsCss).toMatch(/\.git-file-head\s*\{[^}]*min-height:\s*42px/s);
+    expect(panelsCss).toMatch(/\.git-log-head\s*\{[^}]*min-height:\s*42px/s);
+    expect(panelsCss).toMatch(
+      /\.cfg-check-row label\s*\{[^}]*min-height:\s*40px/s,
+    );
+    expect(gitModuleJs).toContain(
+      "shaBtn.className = 'git-file-head git-log-head'",
+    );
+    expect(gitModuleJs).not.toContain("shaBtn.style.padding = '0'");
+  });
 });
