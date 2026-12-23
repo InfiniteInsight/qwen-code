@@ -828,3 +828,44 @@ describe('scheduledTasks and prTriage (#320)', () => {
     }
   });
 });
+
+describe('workspaceModels, workspaceExtensions, and workspaceSkillsManage (#325)', () => {
+  it('advertises all three flags for full audience only', async () => {
+    const owner = await mount({}, true, { id: 'o', scopes: ['owner'] });
+    const reader = await mount({}, true, {
+      id: 'r',
+      scopes: ['session:read'],
+    });
+    const guest = await mount({}, true, {
+      id: 'g',
+      scopes: ['session:read'],
+      sessionLockId: 'sess-1',
+    });
+    try {
+      const ownerBody = await (
+        await fetch(`${owner.base}/rc/capabilities`)
+      ).json();
+      expect(ownerBody.remoteControl.workspaceModels).toBe(true);
+      expect(ownerBody.remoteControl.workspaceExtensions).toBe(true);
+      expect(ownerBody.remoteControl.workspaceSkillsManage).toBe(true);
+
+      const readerBody = await (
+        await fetch(`${reader.base}/rc/capabilities`)
+      ).json();
+      expect(readerBody.remoteControl.workspaceModels).toBeUndefined();
+      expect(readerBody.remoteControl.workspaceExtensions).toBeUndefined();
+      expect(readerBody.remoteControl.workspaceSkillsManage).toBeUndefined();
+
+      const guestBody = await (
+        await fetch(`${guest.base}/rc/capabilities`)
+      ).json();
+      expect(guestBody.remoteControl.workspaceModels).toBeUndefined();
+      expect(guestBody.remoteControl.workspaceExtensions).toBeUndefined();
+      expect(guestBody.remoteControl.workspaceSkillsManage).toBeUndefined();
+    } finally {
+      await owner.close();
+      await reader.close();
+      await guest.close();
+    }
+  });
+});
