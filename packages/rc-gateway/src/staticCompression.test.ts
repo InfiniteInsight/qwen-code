@@ -317,6 +317,13 @@ describe('gateway /ui static asset compression & modular assets (#326)', () => {
     const expectedAssets: Array<[string, string]> = [
       ['/ui/styles/app.css', 'text/css; charset=utf-8'],
       ['/ui/styles/panels.css', 'text/css; charset=utf-8'],
+      ['/ui/modules/core-shell-nav.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/core-auth-boot.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/core-transcript.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/core-status-controls.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/core-composer.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/core-sessions.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/core-stream.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/html-preview.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/panel-bookmarks.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/panel-diag-storage.js', 'text/javascript; charset=utf-8'],
@@ -397,8 +404,8 @@ describe('gateway /ui static asset compression & modular assets (#326)', () => {
   });
 });
 
-describe('modular public/modules/*.js registration & live context bridge (#326, #331)', () => {
-  it('registers all 20 modules and wires live getters cleanly against index.html DOM', () => {
+describe('modular public/modules/*.js registration & live context bridge (#326, #331, #335)', () => {
+  it('registers all 27 modules and wires live getters cleanly against index.html DOM', () => {
     const html = readFileSync(join(publicDir, 'index.html'), 'utf8');
     const dom = new JSDOM(html, { url: 'http://127.0.0.1:4123/ui/' });
     const win = dom.window;
@@ -414,6 +421,13 @@ describe('modular public/modules/*.js registration & live context bridge (#326, 
       Object.create(null);
 
     const moduleFiles = [
+      ['core-shell-nav', 'core-shell-nav.js'],
+      ['core-auth-boot', 'core-auth-boot.js'],
+      ['core-transcript', 'core-transcript.js'],
+      ['core-status-controls', 'core-status-controls.js'],
+      ['core-composer', 'core-composer.js'],
+      ['core-sessions', 'core-sessions.js'],
+      ['core-stream', 'core-stream.js'],
       ['html-preview', 'html-preview.js'],
       ['bookmarks', 'panel-bookmarks.js'],
       ['diag-storage', 'panel-diag-storage.js'],
@@ -446,12 +460,14 @@ describe('modular public/modules/*.js registration & live context bridge (#326, 
           registered[name] = factory;
         },
         confirm: () => true,
+        fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
         addEventListener: () => {},
         removeEventListener: () => {},
         location: win.location,
         history: win.history,
       },
       document: doc,
+      navigator: win.navigator,
       localStorage: win.localStorage,
       sessionStorage: win.sessionStorage,
       location: win.location,
@@ -775,5 +791,74 @@ describe('modular public/modules/*.js registration & live context bridge (#326, 
     expect((githubApi['githubOn'] as () => boolean)()).toBe(true);
     expect((permsApi['permRulesGate'] as () => boolean)()).toBe(true);
     expect((wsFilesApi['daemonHasFeature'] as (f: string) => boolean)('workspace_file_read')).toBe(true);
+
+    // Phase 3 (#335): verify all 7 core modules register and expose their core APIs
+    expect(Object.keys(registered)).toHaveLength(27);
+    const coreCtx = new Proxy(
+      {
+        ...ctx,
+        PANE_QUERY: {
+          matches: false,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        },
+        isNativeShell: () => false,
+        bridge: {},
+        TOKEN_KEY: 'qwen-rc-token',
+        WATCHED_KEY: 'qwen-rc-watched',
+        WINDOW_KEY: 'qwen-rc-window',
+        UI_PREFIX: 'qwen-rc-ui:',
+        uiSessionRead: () => null,
+        uiSessionWrite: () => {},
+        endedOnPurpose: new Set(),
+        cards: new Map(),
+        selfEchoes: [],
+        runningToolIds: new Set(),
+        logLines: [],
+        appendCapped: () => {},
+        log: () => {},
+        tpsState: {},
+        liveStripOrder: [],
+        sessionErrors: new Map(),
+        daemonSessionDead: new Set(),
+        prewarmedIds: new Set(),
+        rosterCounts: new Map(),
+        warmHistory: [],
+        PLACE_NAME: 'place',
+        WAKE_STALE_STREAM_MS: 28000,
+        WORKSPACES_KEY: 'qwen-rc-workspaces',
+        MAX_RECENT: 5,
+      } as Record<string, unknown>,
+      {
+        get(target, prop) {
+          if (prop in target) return target[prop as string];
+          return () => {};
+        },
+        set(target, prop, value) {
+          target[prop as string] = value;
+          return true;
+        },
+      },
+    );
+    const shellNavApi = registered['core-shell-nav']!(coreCtx);
+    const authBootApi = registered['core-auth-boot']!(coreCtx);
+    const transcriptApi = registered['core-transcript']!(coreCtx);
+    const statusCtrlApi = registered['core-status-controls']!(coreCtx);
+    const composerApi = registered['core-composer']!(coreCtx);
+    const sessionsApi = registered['core-sessions']!(coreCtx);
+    const streamApi = registered['core-stream']!(coreCtx);
+    expect(typeof shellNavApi['setMoreOpen']).toBe('function');
+    expect(typeof shellNavApi['endSession']).toBe('function');
+    expect(typeof authBootApi['runAuthGate']).toBe('function');
+    expect(typeof transcriptApi['renderFrame']).toBe('function');
+    expect(typeof transcriptApi['describeFailure']).toBe('function');
+    expect(typeof statusCtrlApi['renderFooter']).toBe('function');
+    expect(typeof statusCtrlApi['syncBundleExportControls']).toBe('function');
+    expect(typeof composerApi['drainOutbox']).toBe('function');
+    expect(typeof composerApi['renderPendingAttachments']).toBe('function');
+    expect(typeof sessionsApi['renderList']).toBe('function');
+    expect(typeof sessionsApi['renderLiveStrip']).toBe('function');
+    expect(typeof streamApi['startWatch']).toBe('function');
+    expect(typeof streamApi['resumeConversation']).toBe('function');
   });
 });

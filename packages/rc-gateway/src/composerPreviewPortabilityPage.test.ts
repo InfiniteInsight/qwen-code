@@ -21,6 +21,14 @@ const accessSearchJs = readFileSync(
   join(here, '..', 'public', 'modules', 'panel-access-search.js'),
   'utf8',
 );
+const coreComposerJs = readFileSync(
+  join(here, '..', 'public', 'modules', 'core-composer.js'),
+  'utf8',
+);
+const coreStatusControlsJs = readFileSync(
+  join(here, '..', 'public', 'modules', 'core-status-controls.js'),
+  'utf8',
+);
 
 function sliceBetween(source: string, startMarker: string, endMarker: string) {
   const start = source.indexOf(startMarker);
@@ -160,11 +168,11 @@ describe('Composer draft image previews & session ZIP file portability UI (#334)
     const dom = new JSDOM(html);
     const doc = dom.window.document;
 
-    // Extract the actual pending attachments + preview + upload + paste block from index.html.
+    // Extract the actual pending attachments + preview + upload + paste block from core-composer.js.
     const pendingScript = sliceBetween(
-      html,
+      coreComposerJs,
       'const pendingAttachmentsBySession = new Map();',
-      '// Stored files, Artifacts sheet, Recap, BTW, and Worktree reset',
+      "$('send').onclick = async () => {",
     );
 
     let urlSeq = 0;
@@ -255,7 +263,18 @@ describe('Composer draft image previews & session ZIP file portability UI (#334)
       },
       token: () => 'tok-owner',
       setStatus: vi.fn(),
+      pendingNote: '',
+      formatBytes: (n: number) => `${n} B`,
     };
+    sandbox['ctx'] = new Proxy(sandbox, {
+      get(target, prop) {
+        return target[prop as string];
+      },
+      set(target, prop, value) {
+        target[prop as string] = value;
+        return true;
+      },
+    });
 
     vm.runInNewContext(
       `${pendingScript}
@@ -420,9 +439,9 @@ describe('Composer draft image previews & session ZIP file portability UI (#334)
     const doc = dom.window.document;
 
     const exportScript = sliceBetween(
-      html,
+      coreStatusControlsJs,
       '// #321/#334: resumable session ZIP bundle download',
-      '// Fork-lineage breadcrumb',
+      '// ---- Conversation GUID copy & per-conversation daemon controls',
     );
 
     const requestedUrls: string[] = [];
@@ -458,6 +477,15 @@ describe('Composer draft image previews & session ZIP file portability UI (#334)
         (sandbox.__features as string[]).includes(name),
       __features: [] as string[],
     };
+    sandbox['ctx'] = new Proxy(sandbox, {
+      get(target, prop) {
+        return target[prop as string];
+      },
+      set(target, prop, value) {
+        target[prop as string] = value;
+        return true;
+      },
+    });
 
     vm.runInNewContext(
       `${exportScript}

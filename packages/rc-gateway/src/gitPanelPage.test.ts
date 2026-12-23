@@ -17,6 +17,10 @@ const gitModuleJs = readFileSync(
   join(here, '..', 'public', 'modules', 'panel-git.js'),
   'utf8',
 );
+const statusControlsModuleJs = readFileSync(
+  join(here, '..', 'public', 'modules', 'core-status-controls.js'),
+  'utf8',
+);
 
 function extract(name: string): string {
   const start = gitModuleJs.search(
@@ -63,7 +67,7 @@ describe('public/index.html Git panel & Compact context UI (#324)', () => {
     expect(doc.getElementById('git-log-form')).not.toBeNull();
     expect(doc.getElementById('h1-menu-compact-transcript')).not.toBeNull();
     expect(doc.getElementById('compact-transcript-dialog')).not.toBeNull();
-    expect(html).toContain("btn.id = 'btn-compact-context'");
+    expect(statusControlsModuleJs).toContain("btn.id = 'btn-compact-context'");
     expect(gitModuleJs).toContain('/supported-commands/compact');
     expect(gitModuleJs).toContain("'/compact'");
   });

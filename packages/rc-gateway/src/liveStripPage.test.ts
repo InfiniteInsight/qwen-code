@@ -26,6 +26,22 @@ const moduleSources = [
     join(here, '..', 'public', 'modules', 'panel-runs-diag.js'),
     'utf8',
   ),
+  readFileSync(
+    join(here, '..', 'public', 'modules', 'core-sessions.js'),
+    'utf8',
+  ),
+  readFileSync(
+    join(here, '..', 'public', 'modules', 'core-stream.js'),
+    'utf8',
+  ),
+  readFileSync(
+    join(here, '..', 'public', 'modules', 'core-transcript.js'),
+    'utf8',
+  ),
+  readFileSync(
+    join(here, '..', 'public', 'modules', 'core-status-controls.js'),
+    'utf8',
+  ),
 ];
 
 /** A top-level function of the page's script or extracted module, through its closing brace. */

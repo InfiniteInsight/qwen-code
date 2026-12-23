@@ -727,7 +727,11 @@ describe('gateway app', () => {
     expect(res.status).toBe(200);
     const body = await res.text();
     expect(body).toContain('id="enable"');
-    expect(body).toContain('sw.js');
+    expect(body).toContain('/ui/modules/core-auth-boot.js');
+    const authBoot = await (
+      await fetch(`${url}/ui/modules/core-auth-boot.js`)
+    ).text();
+    expect(authBoot).toContain('sw.js');
   });
 
   it('404s unknown /ui assets', async () => {
@@ -2741,41 +2745,50 @@ describe('public/index.html regression checks (#469, #470, #471)', () => {
 
   it('preserves numeric cursor 0 in resumeConversation when calling startWatch (#471)', async () => {
     const { url } = await boot();
-    const html = await (await fetch(`${url}/ui/index.html`)).text();
-    expect(html).not.toContain(
-      'startWatch(j.sessionId, lastSeenEventId, title);',
+    const streamJs = await (
+      await fetch(`${url}/ui/modules/core-stream.js`)
+    ).text();
+    expect(streamJs).not.toContain(
+      'startWatch(j.sessionId, ctx.lastSeenEventId, title);',
     );
-    expect(html).toContain(
+    expect(streamJs).toContain(
       "typeof from === 'number' && Number.isFinite(from) && from >= 0",
     );
   });
 
   it('guards claimSelfEcho on insideReplay, unmarks self-send before 409 auto-resume, and marks unrecovered 409 as refused (#489)', async () => {
     const { url } = await boot();
-    const html = await (await fetch(`${url}/ui/index.html`)).text();
-    expect(html).toContain('if (insideReplay || !claimSelfEcho(text))');
-    expect(html).toContain(
-      "if (failBody409 && failBody409.code === 'session_not_loaded') {\n              unmarkSelfSend(prompt);",
+    const transcriptJs = await (
+      await fetch(`${url}/ui/modules/core-transcript.js`)
+    ).text();
+    const composerJs = await (
+      await fetch(`${url}/ui/modules/core-composer.js`)
+    ).text();
+    expect(transcriptJs).toContain('if (ctx.insideReplay || !claimSelfEcho(text))');
+    expect(composerJs).toContain(
+      "if (failBody409 && failBody409.code === 'session_not_loaded') {\n          unmarkSelfSend(prompt);",
     );
-    expect(html).toContain(
-      "else if (res.status === 409) {\n              const failBody = await res.json().catch(() => null);\n              setStatus(describeFailure(res, failBody, 'sending the prompt'));\n              refused = (failBody && failBody.code) || 'session not loaded';",
+    expect(composerJs).toContain(
+      "else if (res.status === 409) {\n          const failBody = await res.json().catch(() => null);\n          setStatus(describeFailure(res, failBody, 'sending the prompt'));\n          refused = (failBody && failBody.code) || 'session not loaded';",
     );
   });
 
   it('coalesces concurrent 404 session_not_found auto-resumes and keeps a per-window sentinel on clearPersistedWatch so unloaded tabs do not adopt another tab conversation', async () => {
     const { url } = await boot();
-    const html = await (await fetch(`${url}/ui/index.html`)).text();
-    expect(html).toContain('async function autoResumeGoneSession(sessionId, title)');
-    expect(html).toContain(
-      'if (resumeInFlight && resumeInFlight.sessionId === sessionId) {\n          return resumeInFlight.promise;\n        }',
+    const streamJs = await (
+      await fetch(`${url}/ui/modules/core-stream.js`)
+    ).text();
+    expect(streamJs).toContain('async function autoResumeGoneSession(sessionId, title)');
+    expect(streamJs).toContain(
+      'if (resumeInFlight && resumeInFlight.sessionId === sessionId) {\n      return resumeInFlight.promise;\n    }',
     );
-    expect(html).toContain(
-      'if (!early && resumeInFlight && resumeInFlight.sessionId === sessionId) {\n          return;\n        }',
+    expect(streamJs).toContain(
+      'if (!early && resumeInFlight && resumeInFlight.sessionId === sessionId) {\n      return;\n    }',
     );
-    expect(html).toContain(
-      'const emptyPointer = JSON.stringify({ sessionId: null });\n        sessionStorage.setItem(WINDOW_KEY, emptyPointer);',
+    expect(streamJs).toContain(
+      'const emptyPointer = JSON.stringify({ sessionId: null });\n    sessionStorage.setItem(WINDOW_KEY, emptyPointer);',
     );
-    expect(html).not.toContain('sessionStorage.removeItem(WINDOW_KEY);');
+    expect(streamJs).not.toContain('sessionStorage.removeItem(WINDOW_KEY);');
   });
 });
 

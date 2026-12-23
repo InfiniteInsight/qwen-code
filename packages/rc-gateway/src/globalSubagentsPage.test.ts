@@ -17,22 +17,28 @@ const agentsModuleJs = readFileSync(
   join(here, '..', 'public', 'modules', 'panel-agents.js'),
   'utf8',
 );
+const sessionsModuleJs = readFileSync(
+  join(here, '..', 'public', 'modules', 'core-sessions.js'),
+  'utf8',
+);
 
 function extract(name: string): string {
-  const modStart = agentsModuleJs.search(
-    new RegExp(`\\n {2}(async )?function ${name}\\(`),
-  );
-  if (modStart > -1) {
-    const modEnd = agentsModuleJs.indexOf('\n  }\n', modStart);
-    expect(modEnd).toBeGreaterThan(modStart);
-    return agentsModuleJs.slice(modStart, modEnd + '\n  }\n'.length);
+  for (const modJs of [agentsModuleJs, sessionsModuleJs]) {
+    const modStart = modJs.search(
+      new RegExp(`\\n {2}(async )?function ${name}\\(`),
+    );
+    if (modStart > -1) {
+      const modEnd = modJs.indexOf('\n  }\n', modStart);
+      expect(modEnd).toBeGreaterThan(modStart);
+      return modJs.slice(modStart, modEnd + '\n  }\n'.length);
+    }
   }
   const htmlStart = html.search(
     new RegExp(`\\n {6}(async )?function ${name}\\(`),
   );
   expect(
     htmlStart,
-    `function ${name} in index.html or panel-agents.js`,
+    `function ${name} in index.html, panel-agents.js, or core-sessions.js`,
   ).toBeGreaterThan(-1);
   const end = html.indexOf('\n      }\n', htmlStart);
   expect(end).toBeGreaterThan(htmlStart);
