@@ -331,6 +331,7 @@ import {
 import {
   createSessionBundleExportRoute,
   createSessionBundleImportRoute,
+  createSessionBundlePreviewRoute,
 } from './routes/sessionPortability.js';
 import { versionCheckMiddleware } from './middleware/versionCheck.js';
 import {
@@ -2317,13 +2318,31 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     requireScope(OWNER, audit),
     createSearchStreamRoute(deps.daemon, audit),
   );
+  // POST /rc/sessions/import/preview (#334): OWNER-only ZIP manifest preview.
+  app.post(
+    '/rc/sessions/import/preview',
+    requireScope(OWNER, audit),
+    express.raw({
+      type: [
+        'application/zip',
+        'application/octet-stream',
+        'application/x-zip-compressed',
+      ],
+      limit: '50mb',
+    }),
+    createSessionBundlePreviewRoute(),
+  );
   // POST /rc/sessions/import (#321): OWNER-only resumable session ZIP import.
   app.post(
     '/rc/sessions/import',
     requireScope(OWNER, audit),
     recordActivity(workingDevice),
     express.raw({
-      type: ['application/zip', 'application/octet-stream'],
+      type: [
+        'application/zip',
+        'application/octet-stream',
+        'application/x-zip-compressed',
+      ],
       limit: '50mb',
     }),
     createSessionBundleImportRoute(deps.daemon, audit),

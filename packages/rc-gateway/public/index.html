@@ -549,6 +549,11 @@
               <button id="more-export" type="button">Export or share this conversation</button>
               <button id="more-export-bundle" type="button">Export resumable bundle (.zip)</button>
             </div>
+            <label id="more-export-include-files-wrap" class="bundle-files-opt">
+              <input id="more-export-include-files" type="checkbox" />
+              <span>Include session files</span>
+            </label>
+            <div id="more-export-files-note" class="ops-note" hidden></div>
             <div id="bundle-export-note" class="ops-note" hidden></div>
             <section id="share-create" class="ops-card">
               <h2>Create share link</h2>
@@ -1093,6 +1098,20 @@
                   accept=".zip,application/zip"
                   hidden
                 />
+              </div>
+              <div id="session-import-preview" class="session-import-preview" hidden>
+                <div id="session-import-preview-title" class="session-import-preview-title"></div>
+                <div id="session-import-preview-meta" class="ops-note"></div>
+                <ul id="session-import-preview-files" class="session-import-preview-files" hidden></ul>
+                <label id="session-import-include-files-wrap" class="bundle-files-opt">
+                  <input id="session-import-include-files" type="checkbox" />
+                  <span>Restore included files into workspace</span>
+                </label>
+                <div id="session-import-files-note" class="ops-note" hidden></div>
+                <div class="session-import-preview-actions">
+                  <button id="session-import-confirm" type="button">Import</button>
+                  <button id="session-import-cancel" type="button">Cancel</button>
+                </div>
               </div>
               <div id="session-import-status" class="ops-note" hidden></div>
               <pre id="sessions">(not listed)</pre>
@@ -3010,6 +3029,21 @@
               <button id="queued-discard" type="button">drop</button>
             </div>
           </div>
+          <!-- #334. Inline draft image preview above #pending. Bounded height
+               and mobile-safe; closing returns focus to #prompt. -->
+          <div id="pending-img-preview" class="pending-img-preview" hidden>
+            <div class="pending-img-preview-bar">
+              <span id="pending-img-preview-caption" class="pending-img-preview-caption"></span>
+              <button
+                id="pending-img-preview-close"
+                type="button"
+                aria-label="Close image preview"
+              >
+                Close
+              </button>
+            </div>
+            <img id="pending-img-preview-img" class="pending-img-preview-img" alt="" />
+          </div>
           <!-- #109. What is riding along with the next prompt. The file is
                uploaded when it is picked rather than when Send is pressed,
                because the daemon's answer IS the thing the prompt has to carry,
@@ -3746,6 +3780,7 @@
         if (key === 'share') {
           $('more-export').disabled = !watchedSessionId;
           $('more-export-bundle').disabled = !watchedSessionId;
+          syncBundleExportControls();
         }
         if (key === 'sessions') {
           const isOwner =
@@ -8801,20 +8836,56 @@
         }
       }
 
-      // #321: resumable session ZIP bundle download (GET /session/:id/bundle).
+      // #321/#334: resumable session ZIP bundle download (GET /session/:id/bundle).
+      function canExportBundleFiles() {
+        return (
+          daemonHasFeature('workspace_session_bundle_export_files_v1') ||
+          !!(
+            caps &&
+            caps.remoteControl &&
+            caps.remoteControl.sessionBundleExportFiles === true
+          )
+        );
+      }
+
+      function syncBundleExportControls() {
+        const cb = $('more-export-include-files');
+        const note = $('more-export-files-note');
+        if (!cb) return;
+        const supported = canExportBundleFiles();
+        if (!supported) {
+          cb.checked = false;
+          cb.disabled = true;
+          if (note) {
+            note.textContent =
+              'Daemon does not support exporting session files (history-only export available).';
+            note.hidden = false;
+          }
+        } else {
+          cb.disabled = !watchedSessionId;
+          if (note) {
+            note.textContent = '';
+            note.hidden = true;
+          }
+        }
+      }
+
       async function exportSessionBundle() {
         const id = watchedSessionId;
         if (!id || !token()) return;
         const btn = $('more-export-bundle');
         const note = $('bundle-export-note');
+        const cb = $('more-export-include-files');
+        const includeFiles = !!(cb && cb.checked && !cb.disabled);
         if (btn) btn.disabled = true;
         if (note) {
           note.textContent = 'Exporting resumable bundle...';
           note.hidden = false;
         }
         try {
+          const qs = includeFiles ? '?includeArtifacts=1' : '';
           const res = await fetch(
-            '/session/' + encodeURIComponent(id) + '/bundle',
+            '/session/' + encodeURIComponent(id) + '/bundle' + qs,
             { headers: { Authorization: 'Bearer ' + token() } },
           );
           if (!res.ok) {
@@ -8834,6 +8905,9 @@
           const disp = res.headers.get('Content-Disposition') || '';
           const m = /filename="([^"]+)"/i.exec(disp);
           const filename = (m && m[1]) || id + '.zip';
+          const artifactMode = res.headers.get('X-Bundle-Artifact-Mode');
+          const includedRaw = res.headers.get('X-Bundle-Artifacts-Included');
+          const totalRaw = res.headers.get('X-Bundle-Artifacts-Total');
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
@@ -8843,8 +8917,16 @@
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 30000);
           if (note) {
-            note.textContent =
+            let summaryText =
               'Downloaded ' + filename + ' (' + formatBytes(blob.size) + ').';
+            if (artifactMode) {
+              const counts =
+                includedRaw != null && totalRaw != null
+                  ? ' (' + includedRaw + '/' + totalRaw + ' included)'
+                  : '';
+              summaryText += ' Files: ' + artifactMode + counts + '.';
+            }
+            note.textContent = summaryText;
             note.hidden = false;
           }
         } catch (e) {
@@ -8855,6 +8937,7 @@
           }
         } finally {
           if (btn) btn.disabled = !watchedSessionId;
+          syncBundleExportControls();
         }
       }
 
@@ -11079,6 +11162,7 @@
         // for. The files themselves are kept per conversation and the strip is
         // redrawn for the new one once watchedSessionId has moved.
         pendingNote = '';
+        closePendingImagePreview(false);
         renderPendingAttachments();
         // A page of history in flight is for the visit being left and is
         // dropped when it lands, so the one-at-a-time flag it holds goes now.
@@ -11798,10 +11882,7 @@
         noteConversationSwitch(); // #172: nothing for the gone one lands now
         // #201: its files can never be sent, the session is gone.
         if (watchedSessionId) {
-          for (const e of pendingFor(watchedSessionId)) {
-            if (e.up) abandonUpload(watchedSessionId, e);
-          }
-          pendingAttachmentsBySession.delete(watchedSessionId);
+          clearPendingAttachmentsForSession(watchedSessionId);
         }
         watchedSessionId = null;
         // #190: its cards go with it, as a switch takes them (a push deep
@@ -12733,6 +12814,124 @@
       const pendingFor = (sessionId) =>
         (sessionId && pendingAttachmentsBySession.get(sessionId)) || [];
       let pendingNote = '';
+      // #334: inline draft image preview state & ObjectURL lifecycle helpers.
+      let activePendingPreviewEntry = null;
+      let activePendingPreviewSessionId = null;
+
+      function createPendingPreviewUrl(file) {
+        if (!file || !/^image\//i.test(file.type || '')) return null;
+        if (
+          typeof URL === 'undefined' ||
+          typeof URL.createObjectURL !== 'function'
+        ) {
+          return null;
+        }
+        try {
+          return URL.createObjectURL(file);
+        } catch {
+          return null;
+        }
+      }
+
+      function closePendingImagePreview(restoreFocus) {
+        activePendingPreviewEntry = null;
+        activePendingPreviewSessionId = null;
+        const box = $('pending-img-preview');
+        const img = $('pending-img-preview-img');
+        const cap = $('pending-img-preview-caption');
+        if (box) box.hidden = true;
+        if (img) {
+          img.removeAttribute('src');
+          img.alt = '';
+        }
+        if (cap) cap.textContent = '';
+        const list = $('pending-list');
+        if (list) {
+          for (const btn of list.querySelectorAll('.pending-thumb-btn')) {
+            btn.setAttribute('aria-expanded', 'false');
+          }
+        }
+        if (restoreFocus) {
+          const ta = $('prompt');
+          if (ta && typeof ta.focus === 'function') ta.focus();
+        }
+      }
+
+      function togglePendingImagePreview(entry, sessionId) {
+        if (!entry || !entry.previewUrl) return;
+        if (activePendingPreviewEntry === entry) {
+          closePendingImagePreview(false);
+          return;
+        }
+        activePendingPreviewEntry = entry;
+        activePendingPreviewSessionId = sessionId;
+        const box = $('pending-img-preview');
+        const img = $('pending-img-preview-img');
+        const cap = $('pending-img-preview-caption');
+        if (img) {
+          img.src = entry.previewUrl;
+          img.alt = entry.name || 'Image attachment preview';
+        }
+        if (cap) cap.textContent = entry.name || 'Image';
+        if (box) box.hidden = false;
+        const list = $('pending-list');
+        if (list) {
+          for (const btn of list.querySelectorAll('.pending-thumb-btn')) {
+            btn.setAttribute(
+              'aria-expanded',
+              btn._pendingEntry === entry ? 'true' : 'false',
+            );
+          }
+        }
+      }
+
+      function revokePendingPreview(entry) {
+        if (!entry) return;
+        if (activePendingPreviewEntry === entry) {
+          closePendingImagePreview(false);
+        }
+        if (entry.previewUrl) {
+          const url = entry.previewUrl;
+          entry.previewUrl = null;
+          try {
+            if (
+              typeof URL !== 'undefined' &&
+              typeof URL.revokeObjectURL === 'function'
+            ) {
+              URL.revokeObjectURL(url);
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+
+      function clearPendingAttachmentsForSession(sessionId) {
+        if (!sessionId) return;
+        for (const e of pendingFor(sessionId)) {
+          if (e.up) abandonUpload(sessionId, e);
+          revokePendingPreview(e);
+        }
+        pendingAttachmentsBySession.delete(sessionId);
+        if (activePendingPreviewSessionId === sessionId) {
+          closePendingImagePreview(false);
+        }
+      }
+
+      function revokeAllPendingPreviews() {
+        closePendingImagePreview(false);
+        for (const list of pendingAttachmentsBySession.values()) {
+          for (const entry of list) revokePendingPreview(entry);
+        }
+      }
+
+      if ($('pending-img-preview-close')) {
+        $('pending-img-preview-close').addEventListener('click', () => {
+          closePendingImagePreview(true);
+        });
+      }
+      window.addEventListener('beforeunload', revokeAllPendingPreviews);
+      window.addEventListener('pagehide', revokeAllPendingPreviews);
 
       const formatBytes = (n) =>
         n >= 1024 * 1024
@@ -12748,11 +12947,45 @@
         list.textContent = '';
         const shownFor = watchedSessionId;
         const shown = pendingFor(shownFor);
+        if (
+          activePendingPreviewEntry &&
+          (activePendingPreviewSessionId !== shownFor ||
+            !shown.includes(activePendingPreviewEntry) ||
+            !activePendingPreviewEntry.previewUrl)
+        ) {
+          closePendingImagePreview(false);
+        }
         for (const entry of shown) {
           const row = document.createElement('span');
-          row.style.display = 'block';
-          row.style.marginTop = '4px';
+          row.className = 'pending-row';
+          if (entry.previewUrl) {
+            const thumbBtn = document.createElement('button');
+            thumbBtn.type = 'button';
+            thumbBtn.className = 'pending-thumb-btn';
+            thumbBtn._pendingEntry = entry;
+            thumbBtn.setAttribute(
+              'aria-label',
+              'Preview ' + (entry.name || 'image'),
+            );
+            thumbBtn.setAttribute('aria-controls', 'pending-img-preview');
+            thumbBtn.setAttribute(
+              'aria-expanded',
+              activePendingPreviewEntry === entry ? 'true' : 'false',
+            );
+            // Prevent stealing focus / dismissing mobile keyboard or breaking IME.
+            thumbBtn.addEventListener('mousedown', (e) => {
+              e.preventDefault();
+            });
+            thumbBtn.onclick = () => togglePendingImagePreview(entry, shownFor);
+            const thumbImg = document.createElement('img');
+            thumbImg.className = 'pending-thumb-img';
+            thumbImg.src = entry.previewUrl;
+            thumbImg.alt = entry.name || 'Image attachment';
+            thumbBtn.appendChild(thumbImg);
+            row.appendChild(thumbBtn);
+          }
           const label = document.createElement('span');
+          label.className = 'pending-label';
           // #130: a file still going up has no reference yet; its row shows how
           // far it is, and says so when it has stopped.
           label.textContent = entry.up
@@ -12776,6 +13009,7 @@
             // An upload still going is stopped, and what the gateway staged
             // for it is let go.
             if (entry.up) abandonUpload(shownFor, entry);
+            revokePendingPreview(entry);
             renderPendingAttachments();
           };
           row.appendChild(label);
@@ -13134,6 +13368,7 @@
         const left = pendingFor(target).filter((e) => e !== entry);
         if (left.length) pendingAttachmentsBySession.set(target, left);
         else pendingAttachmentsBySession.delete(target);
+        revokePendingPreview(entry);
       }
 
       // The entry was dropped (or its conversation went away) while a request
@@ -13238,6 +13473,8 @@
         if (resumableUploadsOn() && file.size > RESUMABLE_MIN_BYTES) {
           const entry = {
             name: file.name,
+            mimeType: file.type || '',
+            previewUrl: createPendingPreviewUrl(file),
             reference: null,
             up: {
               file,
@@ -13289,10 +13526,15 @@
           return;
         }
         // Filed under the conversation it was uploaded to, not the one on
-        // screen now.
+        // screen now. Keep previewUrl and mimeType directly on the entry (#334).
         pendingAttachmentsBySession.set(target, [
           ...pendingFor(target),
-          { name: file.name, reference: body.attachment },
+          {
+            name: file.name,
+            mimeType: file.type || '',
+            previewUrl: createPendingPreviewUrl(file),
+            reference: body.attachment,
+          },
         ]);
         // The reason this upload started is now spent. Left in place it reads
         // as still-running forever beside a file that is plainly listed. After
@@ -13314,6 +13556,53 @@
         $('attach-file').value = '';
         for (const file of picked) await uploadAttachment(file);
       };
+
+      // #334: clipboard image paste into #prompt. Plain text paste is left
+      // untouched; image files are prevented from pasting raw and uploaded.
+      $('prompt').addEventListener('paste', (e) => {
+        const cd = e && e.clipboardData;
+        if (!cd) return;
+        const images = [];
+        if (cd.files && cd.files.length) {
+          for (const file of Array.from(cd.files)) {
+            if (file && /^image\//i.test(file.type || '')) images.push(file);
+          }
+        }
+        if (!images.length && cd.items && cd.items.length) {
+          for (const item of Array.from(cd.items)) {
+            if (
+              item &&
+              item.kind === 'file' &&
+              /^image\//i.test(item.type || '')
+            ) {
+              const file =
+                typeof item.getAsFile === 'function' ? item.getAsFile() : null;
+              if (file) images.push(file);
+            }
+          }
+        }
+        if (!images.length) return;
+        e.preventDefault();
+        void (async () => {
+          for (const file of images) {
+            let toUpload = file;
+            if (!file.name && typeof File === 'function') {
+              const ext =
+                (file.type || 'image/png')
+                  .split('/')[1]
+                  ?.replace(/[^a-z0-9]/gi, '') || 'png';
+              try {
+                toUpload = new File([file], 'pasted-image.' + ext, {
+                  type: file.type || 'image/png',
+                });
+              } catch {
+                toUpload = file;
+              }
+            }
+            await uploadAttachment(toUpload);
+          }
+        })();
+      });
 
       // Stored files, Artifacts sheet, Recap, BTW, and Worktree reset live in /ui/modules/panel-artifacts.js.
       let storedFiles = [];
@@ -13881,12 +14170,14 @@
         // stay filed under it.
         // #130: a file still going up has no reference to send; it stays on
         // the strip and finishes into the next message.
-        const sentAttachments = pendingFor(watchedSessionId)
-          .filter((entry) => entry.reference)
-          .map((entry) => entry.reference);
+        const sentEntries = pendingFor(watchedSessionId).filter(
+          (entry) => entry.reference,
+        );
+        const sentAttachments = sentEntries.map((entry) => entry.reference);
         const unfinished = pendingFor(watchedSessionId).filter(
           (entry) => !entry.reference,
         );
+        for (const entry of sentEntries) revokePendingPreview(entry);
         if (unfinished.length)
           pendingAttachmentsBySession.set(watchedSessionId, unfinished);
         else pendingAttachmentsBySession.delete(watchedSessionId);
@@ -19452,10 +19743,7 @@
         if (!r.ok) return setStatus('delete failed: ' + rcDetail(r));
         const gone = (r.body && r.body.removed) || [];
         if (!gone.includes(sessionId)) return setStatus('not deleted');
-        for (const e of pendingFor(sessionId)) {
-          if (e.up) abandonUpload(sessionId, e);
-        }
-        pendingAttachmentsBySession.delete(sessionId);
+        clearPendingAttachmentsForSession(sessionId);
         purgeRemovedSessionFromClientState(sessionId);
         if (sessionId === watchedSessionId) $('stop').onclick();
         else {
@@ -19502,10 +19790,7 @@
         const already = (r.body && r.body.alreadyArchived) || [];
         if (!done.includes(sessionId))
           return setStatus(already.includes(sessionId) ? 'already archived' : 'not archived');
-        for (const e of pendingFor(sessionId)) {
-          if (e.up) abandonUpload(sessionId, e);
-        }
-        pendingAttachmentsBySession.delete(sessionId);
+        clearPendingAttachmentsForSession(sessionId);
         purgeRemovedSessionFromClientState(sessionId);
         // The transcript has moved out of the dir the watch re-attaches from, so
         // a watch left up here could never be restored. Tear it down the way
@@ -21522,10 +21807,7 @@
         });
         if (r.ok) {
           say('session ended');
-          for (const e of pendingFor(id)) {
-            if (e.up) abandonUpload(id, e);
-          }
-          pendingAttachmentsBySession.delete(id);
+          clearPendingAttachmentsForSession(id);
           evictWarmSession(id);
           // #294/#305: always strip the ended session from every folder's
           // live-state map immediately (both watched and unwatched) so both
