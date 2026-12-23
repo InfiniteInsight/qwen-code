@@ -286,6 +286,14 @@ export type AuditAction =
   | 'turn_bookmark_removed'
   | 'session_bundle_exported'
   | 'session_bundle_imported'
+  // #324: workspace git mutations and offline transcript compaction.
+  | 'workspace_git_checkout'
+  | 'workspace_git_branch_created'
+  | 'workspace_git_committed'
+  | 'workspace_git_pulled'
+  | 'workspace_git_pushed'
+  | 'workspace_git_worktree_removed'
+  | 'session_transcript_compacted'
   // #325: model configuration, preferences, extensions, and skills management.
   | 'workspace_model_updated'
   | 'workspace_model_deleted'
@@ -501,6 +509,13 @@ const AUDIT_ACTIONS_LIST = [
   'turn_bookmark_removed',
   'session_bundle_exported',
   'session_bundle_imported',
+  'workspace_git_checkout',
+  'workspace_git_branch_created',
+  'workspace_git_committed',
+  'workspace_git_pulled',
+  'workspace_git_pushed',
+  'workspace_git_worktree_removed',
+  'session_transcript_compacted',
   'workspace_model_updated',
   'workspace_model_deleted',
   'workspace_models_reloaded',
