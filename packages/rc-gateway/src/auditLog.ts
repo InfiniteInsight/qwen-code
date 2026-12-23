@@ -293,7 +293,23 @@ export type AuditAction =
   | 'workspace_git_pulled'
   | 'workspace_git_pushed'
   | 'workspace_git_worktree_removed'
-  | 'session_transcript_compacted';
+  | 'session_transcript_compacted'
+  // #325: model configuration, preferences, extensions, and skills management.
+  | 'workspace_model_updated'
+  | 'workspace_model_deleted'
+  | 'workspace_models_reloaded'
+  | 'workspace_model_preferences_updated'
+  | 'extension_installed'
+  | 'extension_updates_checked'
+  | 'extension_updated'
+  | 'extension_uninstalled'
+  | 'extension_activation_set'
+  | 'extension_runtime_refreshed'
+  | 'workspace_skill_toggled'
+  | 'user_skills_activation_set'
+  | 'workspace_skill_installed'
+  | 'workspace_skill_deleted'
+  | 'workspace_skills_refreshed';
 
 const AUDIT_ACTIONS_LIST = [
   'pairing_redeemed',
@@ -500,6 +516,21 @@ const AUDIT_ACTIONS_LIST = [
   'workspace_git_pushed',
   'workspace_git_worktree_removed',
   'session_transcript_compacted',
+  'workspace_model_updated',
+  'workspace_model_deleted',
+  'workspace_models_reloaded',
+  'workspace_model_preferences_updated',
+  'extension_installed',
+  'extension_updates_checked',
+  'extension_updated',
+  'extension_uninstalled',
+  'extension_activation_set',
+  'extension_runtime_refreshed',
+  'workspace_skill_toggled',
+  'user_skills_activation_set',
+  'workspace_skill_installed',
+  'workspace_skill_deleted',
+  'workspace_skills_refreshed',
 ] as const satisfies readonly AuditAction[];
 
 type MissingAuditActions = Exclude<

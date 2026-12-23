@@ -95,6 +95,7 @@ import {
   type BridgeEvent,
 } from '@qwen-code/acp-bridge/eventBus';
 import { resolveSessionRestoreTimeoutMs } from '@qwen-code/acp-bridge/sessionRestoreTimeout';
+import { resolveSessionAttachmentMaxItemBytes } from '@qwen-code/acp-bridge/sessionAttachments';
 import {
   DEFAULT_SERVE_MAX_SESSIONS_PER_CHILD,
   deriveShardRssHighWaterBytes,
@@ -2248,6 +2249,16 @@ export function currentServeFeaturesForRunQwenServe(
   });
 }
 
+function resolveBootstrapSessionAttachmentMaxItemBytes(
+  env: Readonly<Record<string, string | undefined>>,
+): number | undefined {
+  try {
+    return resolveSessionAttachmentMaxItemBytes(env);
+  } catch {
+    return undefined;
+  }
+}
+
 function createBootstrapCapabilities(input: {
   opts: ServeOptions;
   boundWorkspace: string;
@@ -2264,6 +2275,21 @@ function createBootstrapCapabilities(input: {
   shell: CapabilitiesEnvelope['shell'];
   executionSandboxEnabled?: boolean;
 }): CapabilitiesEnvelope {
+  const features = currentServeFeaturesForRunQwenServe(
+    input.opts,
+    input.sessionShellCommandEnabled,
+    input.sessionArtifactsPersistenceAvailable,
+    input.workspaceRuntimeAvailable,
+    input.currentSessionSchedulingAvailable,
+    input.workspaceGenerationOptionsAvailable,
+    input.env,
+    input.hostCapabilities,
+    input.gitWorkspaceCloneAvailable,
+    input.executionSandboxEnabled === true,
+  );
+  const maxSessionAttachmentItemBytes = features.includes('session_attachments')
+    ? resolveBootstrapSessionAttachmentMaxItemBytes(input.env)
+    : undefined;
   return {
     v: CAPABILITIES_SCHEMA_VERSION,
     protocolVersions: getServeProtocolVersions(),
@@ -2272,18 +2298,7 @@ function createBootstrapCapabilities(input: {
       : {}),
     shell: input.shell,
     mode: input.opts.mode,
-    features: currentServeFeaturesForRunQwenServe(
-      input.opts,
-      input.sessionShellCommandEnabled,
-      input.sessionArtifactsPersistenceAvailable,
-      input.workspaceRuntimeAvailable,
-      input.currentSessionSchedulingAvailable,
-      input.workspaceGenerationOptionsAvailable,
-      input.env,
-      input.hostCapabilities,
-      input.gitWorkspaceCloneAvailable,
-      input.executionSandboxEnabled === true,
-    ),
+    features,
     modelServices: [],
     workspaceCwd: input.boundWorkspace,
     transports: ['rest'],
@@ -2303,6 +2318,9 @@ function createBootstrapCapabilities(input: {
         input.opts.maxPendingPromptsPerSession,
       ),
       sessionRestoreTimeoutMs: resolveSessionRestoreTimeoutMs(input.opts),
+      ...(maxSessionAttachmentItemBytes !== undefined
+        ? { maxSessionAttachmentItemBytes }
+        : {}),
     },
   };
 }

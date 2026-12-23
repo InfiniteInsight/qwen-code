@@ -19,6 +19,7 @@ import { snapshotArgsUnavailable } from '@qwen-code/qwen-code-core/agents/workfl
 import {
   buildSessionAgentsStatus,
   buildSessionTasksStatus,
+  MAX_TASK_TEXT_PREVIEW_CHARS,
 } from './tasksSnapshot.js';
 import type { ServeSessionAgentTaskStatus } from '@qwen-code/acp-bridge/status';
 
@@ -1518,5 +1519,276 @@ describe('buildSessionTasksStatus agent canPause and pauseBlockedReason (#267)',
     } finally {
       fs.rmSync(projectDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('agent snapshot payload bounding (#323)', () => {
+  it('passes small prompts, previews, and messages through unmodified', async () => {
+    const messages = [
+      { role: 'user' as const, content: 'Inspect package.json', timestamp: 10 },
+      {
+        role: 'assistant' as const,
+        content: 'Thinking about dependencies',
+        timestamp: 20,
+        thought: true,
+      },
+      {
+        role: 'assistant' as const,
+        content: 'All dependencies look clean.',
+        timestamp: 30,
+      },
+    ];
+    const running = agentTask({
+      id: 'small-running',
+      agentId: 'small-running',
+      status: 'running',
+      isBackgrounded: true,
+      prompt: 'Inspect package.json',
+      messages,
+    });
+    const cfg = configWith([running]);
+
+    const tasksSnapshot = buildSessionTasksStatus('session-1', cfg, 2_000);
+    const task = tasksSnapshot.tasks[0] as ServeSessionAgentTaskStatus;
+    expect(task.prompt).toBe('Inspect package.json');
+    expect(task.latestText).toBe('All dependencies look clean.');
+    expect(task.latestThought).toBe('Thinking about dependencies');
+    expect(task.messages).toEqual(messages);
+
+    const agentsSnapshot = await buildSessionAgentsStatus(
+      'session-1',
+      cfg,
+      2_000,
+    );
+    expect(agentsSnapshot.tasks[0]?.messages).toEqual(messages);
+    expect(agentsSnapshot.tasks[0]?.prompt).toBe('Inspect package.json');
+    expect(agentsSnapshot.tasks[0]?.latestText).toBe(
+      'All dependencies look clean.',
+    );
+  });
+
+  it('caps prompt at head and latestText/latestThought at tail to 4,000 chars', () => {
+    const hugePrompt = `PROMPT_START_${'p'.repeat(10_000)}_PROMPT_END`;
+    const hugeText = `TEXT_START_${'t'.repeat(10_000)}_TEXT_END`;
+    const hugeThought = `THOUGHT_START_${'h'.repeat(10_000)}_THOUGHT_END`;
+    const task = buildSessionTasksStatus(
+      'session-1',
+      configWith([
+        agentTask({
+          id: 'long-fields',
+          agentId: 'long-fields',
+          status: 'running',
+          prompt: hugePrompt,
+          latestText: hugeText,
+          latestThought: hugeThought,
+        }),
+      ]),
+      2_000,
+    ).tasks[0] as ServeSessionAgentTaskStatus;
+
+    expect(task.prompt?.length).toBe(MAX_TASK_TEXT_PREVIEW_CHARS);
+    expect(task.prompt?.startsWith('PROMPT_START_')).toBe(true);
+    expect(task.prompt?.endsWith('...')).toBe(true);
+
+    expect(task.latestText?.length).toBe(MAX_TASK_TEXT_PREVIEW_CHARS);
+    expect(task.latestText?.startsWith('...')).toBe(true);
+    expect(task.latestText?.endsWith('_TEXT_END')).toBe(true);
+
+    expect(task.latestThought?.length).toBe(MAX_TASK_TEXT_PREVIEW_CHARS);
+    expect(task.latestThought?.startsWith('...')).toBe(true);
+    expect(task.latestThought?.endsWith('_THOUGHT_END')).toBe(true);
+  });
+
+  it('omits messages on terminal tasks in buildSessionTasksStatus while keeping summary fields and bounded /agents messages', async () => {
+    const messages = Array.from({ length: 25 }, (_, i) => ({
+      role: (i === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `msg-${i}-${'x'.repeat(250)}`,
+      timestamp: 1_000 + i,
+    }));
+    const stats = {
+      toolUses: 4,
+      durationMs: 12_000,
+      totalTokens: 5_000,
+      inputTokens: 3_000,
+      outputTokens: 2_000,
+    };
+    const recentActivities = [
+      { name: 'Read', description: 'src/index.ts', at: 1_500 },
+    ];
+    const terminalAgents = (['completed', 'failed', 'cancelled'] as const).map(
+      (status, idx) =>
+        agentTask({
+          id: `term-${status}`,
+          agentId: `term-${status}`,
+          status,
+          startTime: 1_000 + idx,
+          endTime: 2_000 + idx,
+          stats,
+          recentActivities,
+          messages,
+        }),
+    );
+    const cfg = configWith(terminalAgents);
+
+    const tasksSnapshot = buildSessionTasksStatus('session-1', cfg, 3_000);
+    expect(tasksSnapshot.tasks).toHaveLength(3);
+    for (const raw of tasksSnapshot.tasks) {
+      const task = raw as ServeSessionAgentTaskStatus;
+      expect(task.messages).toBeUndefined();
+      expect(task.latestText).toContain('msg-24-');
+      expect(task.stats).toEqual(stats);
+      expect(task.recentActivities).toEqual(recentActivities);
+    }
+
+    const agentsSnapshot = await buildSessionAgentsStatus(
+      'session-1',
+      cfg,
+      3_000,
+    );
+    expect(agentsSnapshot.tasks).toHaveLength(3);
+    for (const task of agentsSnapshot.tasks) {
+      expect(task.messages).toBeDefined();
+      expect(task.messages!.length).toBeLessThanOrEqual(16);
+      expect(task.messages!.at(-1)?.content).toContain('msg-24-');
+      expect(task.messages![0]?.content).toContain('msg-9-');
+    }
+  });
+
+  it('bounds active agent messages in buildSessionTasksStatus to tail 6 / 2k per msg / 8k total', () => {
+    const messages = Array.from({ length: 12 }, (_, i) => ({
+      role: 'assistant' as const,
+      content: `TURN_${i}_${'a'.repeat(5_000)}_END_${i}`,
+      timestamp: 1_000 + i,
+    }));
+    const task = buildSessionTasksStatus(
+      'session-1',
+      configWith([
+        agentTask({
+          id: 'active-heavy',
+          agentId: 'active-heavy',
+          status: 'running',
+          isBackgrounded: true,
+          messages,
+        }),
+      ]),
+      2_000,
+    ).tasks[0] as ServeSessionAgentTaskStatus;
+
+    expect(task.messages).toBeDefined();
+    expect(task.messages!.length).toBeLessThanOrEqual(6);
+    expect(task.messages!.length).toBeGreaterThan(0);
+    let totalChars = 0;
+    for (const msg of task.messages!) {
+      expect(msg.content.length).toBeLessThanOrEqual(2_000);
+      totalChars += msg.content.length;
+    }
+    expect(totalChars).toBeLessThanOrEqual(8_000);
+    expect(task.messages!.at(-1)?.content.endsWith('_END_11')).toBe(true);
+  });
+
+  it('bounds disk sidecar transcripts in buildSessionAgentsStatus without modifying files on disk', async () => {
+    const projectDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'agents-bound-disk-'),
+    );
+    const sessionDir = path.join(projectDir, 'subagents', 'session-bound');
+    fs.mkdirSync(sessionDir, { recursive: true });
+    const metaPath = path.join(sessionDir, 'agent-heavy.meta.json');
+    const transcriptPath = path.join(sessionDir, 'agent-heavy.jsonl');
+    const lines = [
+      JSON.stringify({
+        type: 'user',
+        timestamp: '2026-12-23T00:00:00.000Z',
+        message: {
+          role: 'user',
+          parts: [{ text: `USER_PROMPT_${'u'.repeat(8_000)}_TAIL` }],
+        },
+      }),
+      ...Array.from({ length: 24 }, (_, i) =>
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: `2026-12-23T00:00:${String(i + 1).padStart(2, '0')}.000Z`,
+          message: {
+            role: 'model',
+            parts: [
+              { text: `ASSISTANT_${i}_${'z'.repeat(8_000)}_TAIL_${i}` },
+            ],
+          },
+        }),
+      ),
+    ];
+    const originalTranscript = `${lines.join('\n')}\n`;
+    try {
+      fs.writeFileSync(
+        metaPath,
+        JSON.stringify({
+          agentId: 'heavy',
+          agentType: 'general-purpose',
+          description: 'heavy disk agent',
+          parentSessionId: 'session-bound',
+          parentAgentId: null,
+          createdAt: '2026-12-23T00:00:00.000Z',
+          lastUpdatedAt: '2026-12-23T00:01:00.000Z',
+          status: 'completed',
+          isBackgrounded: true,
+        }),
+      );
+      fs.writeFileSync(transcriptPath, originalTranscript);
+
+      const snapshot = await buildSessionAgentsStatus(
+        'session-bound',
+        configWith([], [], projectDir),
+        Date.parse('2026-12-23T00:02:00.000Z'),
+      );
+      const task = snapshot.tasks[0]!;
+      expect(task.prompt?.length).toBe(MAX_TASK_TEXT_PREVIEW_CHARS);
+      expect(task.prompt?.startsWith('USER_PROMPT_')).toBe(true);
+      expect(task.latestText?.length).toBe(MAX_TASK_TEXT_PREVIEW_CHARS);
+      expect(task.latestText?.endsWith('_TAIL_23')).toBe(true);
+      expect(task.messages).toBeDefined();
+      expect(task.messages!.length).toBeLessThanOrEqual(16);
+      const totalChars = task.messages!.reduce(
+        (sum, m) => sum + m.content.length,
+        0,
+      );
+      expect(totalChars).toBeLessThanOrEqual(24_000);
+      for (const msg of task.messages!) {
+        expect(msg.content.length).toBeLessThanOrEqual(4_000);
+      }
+      expect(task.messages!.at(-1)?.content.endsWith('_TAIL_23')).toBe(true);
+
+      // Full transcript on disk must remain completely untouched.
+      expect(fs.readFileSync(transcriptPath, 'utf8')).toBe(originalTranscript);
+    } finally {
+      fs.rmSync(projectDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a 23-agent session with 200 KB transcripts well below the 256 KB ACP frame threshold', () => {
+    const hugeMessages = Array.from({ length: 40 }, (_, i) => ({
+      role: (i === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `M_${i}_${'q'.repeat(5_000)}`,
+      timestamp: 1_000 + i,
+    }));
+    const agents = Array.from({ length: 23 }, (_, i) =>
+      agentTask({
+        id: `agent-${i}`,
+        agentId: `agent-${i}`,
+        description: `Worker ${i}`,
+        status: i < 20 ? 'completed' : 'running',
+        isBackgrounded: true,
+        startTime: 1_000 + i * 10,
+        endTime: i < 20 ? 2_000 + i * 10 : undefined,
+        prompt: `Analyze module ${i} thoroughly.`,
+        messages: hugeMessages,
+      }),
+    );
+
+    const snapshot = buildSessionTasksStatus(
+      'session-heavy-23',
+      configWith(agents),
+      5_000,
+    );
+    const serializedBytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
+    expect(serializedBytes).toBeLessThan(256 * 1024);
   });
 });

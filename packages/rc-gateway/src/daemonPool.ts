@@ -165,6 +165,31 @@ import {
   type DaemonGitPushResult,
   type DaemonSessionCompactOptions,
   type DaemonSessionCompactResult,
+  type DaemonModelConfiguration,
+  type DaemonModelConfigurationPatch,
+  type DaemonModelConfigurationUpdateResult,
+  type DaemonModelConnectionTestResult,
+  type DaemonModelDeleteRequest,
+  type DaemonModelDeleteResult,
+  type DaemonModelProviderRuntimeSyncResult,
+  type DaemonModelPreferences,
+  type DaemonModelPreferencesPatch,
+  type ExtensionCatalog,
+  type WorkspaceExtensionProjection,
+  type ExtensionManagementInstallRequest,
+  type ExtensionInitialActivation,
+  type ExtensionInstallResponse,
+  type ExtensionMutationResponse,
+  type ExtensionActivationState,
+  type ExtensionOperationStatus,
+  type DaemonSkillToggleResult,
+  type DaemonUserSkillActivation,
+  type DaemonUserSkillsActivationResult,
+  type DaemonSkillConfigInstallRequest,
+  type DaemonSkillArchiveInstallRequest,
+  type DaemonSkillArchiveInstallResult,
+  type DaemonSkillMutationResult,
+  type DaemonSkillRefreshResult,
 } from '@qwen-code/sdk/daemon';
 import type { AuditRecorder } from './auditLog.js';
 import { asDaemonHttpError, isSessionLevelGone } from './daemonHttpError.js';
@@ -1815,6 +1840,131 @@ export interface SessionDaemon {
     sessionId: string,
     opts?: DaemonSessionCompactOptions,
   ): Promise<DaemonSessionCompactResult>;
+  // -- Model configuration & preferences (#325) -------------------------
+  // Optional per D61 so lightweight test stubs and bare clients remain assignable.
+  modelConfigurations?(
+    scene?: 'video',
+    workspaceCwd?: string,
+  ): Promise<{
+    models: DaemonModelConfiguration[];
+    modelCatalogWarning?: string;
+  }>;
+  updateModelConfiguration?(
+    key: string,
+    patch: DaemonModelConfigurationPatch,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<DaemonModelConfigurationUpdateResult>;
+  testModelConnection?(
+    key: string,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<DaemonModelConnectionTestResult>;
+  deleteModel?(
+    target: DaemonModelDeleteRequest,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<DaemonModelDeleteResult>;
+  reloadModelProviders?(opts?: {
+    clientId?: string;
+    refreshModels?: boolean;
+    workspaceCwd?: string;
+  }): Promise<DaemonModelProviderRuntimeSyncResult>;
+  modelPreferences?(workspaceCwd?: string): Promise<DaemonModelPreferences>;
+  updateModelPreferences?(
+    patch: DaemonModelPreferencesPatch,
+    workspaceCwd?: string,
+  ): Promise<DaemonModelPreferences>;
+
+  // -- Workspace extensions management (#325) ---------------------------
+  extensionCatalog?(): Promise<ExtensionCatalog>;
+  workspaceExtensionsProjection?(
+    workspaceCwd?: string,
+  ): Promise<WorkspaceExtensionProjection>;
+  extensionOperation?(
+    operationId: string,
+    signal?: AbortSignal,
+  ): Promise<ExtensionOperationStatus>;
+  installUserExtension?(
+    params: ExtensionManagementInstallRequest,
+    clientId?: string,
+  ): Promise<ExtensionInstallResponse>;
+  installExtensionForWorkspace?(
+    params: Omit<ExtensionManagementInstallRequest, 'activation'> & {
+      activation?:
+        | ExtensionInitialActivation
+        | 'user'
+        | 'workspace'
+        | {
+            scope: 'workspace';
+            workspaceId?: string;
+            versioned?: boolean;
+            declarationOwned?: boolean;
+          };
+    },
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<ExtensionInstallResponse>;
+  checkUserExtensionUpdates?(
+    clientId?: string,
+  ): Promise<ExtensionInstallResponse>;
+  updateUserExtension?(
+    extensionId: string,
+    clientId?: string,
+  ): Promise<ExtensionMutationResponse>;
+  uninstallUserExtension?(
+    extensionId: string,
+    clientId?: string,
+  ): Promise<ExtensionMutationResponse | undefined>;
+  setExtensionDefaultActivation?(
+    extensionId: string,
+    state: ExtensionActivationState,
+    clientId?: string,
+  ): Promise<ExtensionMutationResponse>;
+  setWorkspaceExtensionActivation?(
+    extensionId: string,
+    state: ExtensionActivationState,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<ExtensionMutationResponse>;
+  clearWorkspaceExtensionActivation?(
+    extensionId: string,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<ExtensionMutationResponse>;
+  refreshExtensionRuntime?(opts?: {
+    clientId?: string;
+    sessionIds?: string[];
+    workspaceCwd?: string;
+  }): Promise<ExtensionMutationResponse>;
+
+  // -- Workspace skills management (#325) -------------------------------
+  workspaceConfigSkills?(
+    workspaceCwd?: string,
+  ): Promise<DaemonWorkspaceSkillsStatus>;
+  setWorkspaceSkillEnabled?(
+    skillName: string,
+    enabled: boolean,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<DaemonSkillToggleResult>;
+  setUserSkillsActivation?(
+    skillNames: readonly string[],
+    activation: DaemonUserSkillActivation,
+    opts?: { clientId?: string },
+  ): Promise<DaemonUserSkillsActivationResult>;
+  installSkillConfig?(
+    request: DaemonSkillConfigInstallRequest,
+    opts?: { workspaceCwd?: string; signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<DaemonSkillMutationResult>;
+  installSkillConfigArchive?(
+    scope: 'global' | 'workspace',
+    request: DaemonSkillArchiveInstallRequest,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonSkillArchiveInstallResult>;
+  deleteSkillConfig?(
+    skillName: string,
+    scope: 'global' | 'workspace',
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonSkillMutationResult>;
+  refreshWorkspaceSkills?(
+    options?: { sessionIds?: string[] },
+    clientId?: string,
+    workspaceCwd?: string,
+  ): Promise<DaemonSkillRefreshResult>;
 }
 
 export interface DaemonPoolOptions {
@@ -5672,6 +5822,355 @@ export class DaemonPool implements SessionDaemon {
     return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
       client.compactSessionTranscript(sessionId, opts),
     );
+  }
+
+  // -- Model configuration & preferences (#325) -------------------------
+
+  modelConfigurations(
+    scene?: 'video',
+    workspaceCwd?: string,
+  ): Promise<{
+    models: DaemonModelConfiguration[];
+    modelCatalogWarning?: string;
+  }> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.modelConfigurations(scene),
+    );
+  }
+
+  updateModelConfiguration(
+    key: string,
+    patch: DaemonModelConfigurationPatch,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<DaemonModelConfigurationUpdateResult> {
+    const { workspaceCwd, clientId } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.updateModelConfiguration(
+        key,
+        patch,
+        clientId ? { clientId } : undefined,
+      ),
+    );
+  }
+
+  testModelConnection(
+    key: string,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<DaemonModelConnectionTestResult> {
+    const { workspaceCwd, clientId } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.testModelConnection(key, clientId ? { clientId } : undefined),
+    );
+  }
+
+  deleteModel(
+    target: DaemonModelDeleteRequest,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<DaemonModelDeleteResult> {
+    const { workspaceCwd, clientId } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.deleteModel(target, clientId ? { clientId } : undefined),
+    );
+  }
+
+  reloadModelProviders(opts?: {
+    clientId?: string;
+    refreshModels?: boolean;
+    workspaceCwd?: string;
+  }): Promise<DaemonModelProviderRuntimeSyncResult> {
+    const { workspaceCwd, clientId, refreshModels } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, async (client) => {
+      const target = await primaryWorkspaceOf(client);
+      return target.reloadModelProviders({
+        ...(clientId ? { clientId } : {}),
+        ...(refreshModels !== undefined ? { refreshModels } : {}),
+      });
+    });
+  }
+
+  modelPreferences(workspaceCwd?: string): Promise<DaemonModelPreferences> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.modelPreferences(),
+    );
+  }
+
+  updateModelPreferences(
+    patch: DaemonModelPreferencesPatch,
+    workspaceCwd?: string,
+  ): Promise<DaemonModelPreferences> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.updateModelPreferences(patch),
+    );
+  }
+
+  // -- Workspace extensions management (#325) ---------------------------
+
+  extensionCatalog(): Promise<ExtensionCatalog> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.extensionCatalog(),
+    );
+  }
+
+  workspaceExtensionsProjection(
+    workspaceCwd?: string,
+  ): Promise<WorkspaceExtensionProjection> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, async (client) => {
+      const target = await primaryWorkspaceOf(client);
+      return target.workspaceExtensions();
+    });
+  }
+
+  extensionOperation(
+    operationId: string,
+    signal?: AbortSignal,
+  ): Promise<ExtensionOperationStatus> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.extensionOperation(operationId, signal),
+    );
+  }
+
+  installUserExtension(
+    params: ExtensionManagementInstallRequest,
+    clientId?: string,
+  ): Promise<ExtensionInstallResponse> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.installUserExtension(params, clientId),
+    );
+  }
+
+  installExtensionForWorkspace(
+    params: Omit<ExtensionManagementInstallRequest, 'activation'> & {
+      activation?:
+        | ExtensionInitialActivation
+        | 'user'
+        | 'workspace'
+        | {
+            scope: 'workspace';
+            workspaceId?: string;
+            versioned?: boolean;
+            declarationOwned?: boolean;
+          };
+    },
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<ExtensionInstallResponse> {
+    const { workspaceCwd, clientId } = opts ?? {};
+    const { activation: rawActivation, ...rest } = params;
+    const isWorkspaceScope =
+      rawActivation === 'workspace' ||
+      (typeof rawActivation === 'object' &&
+        rawActivation !== null &&
+        rawActivation.scope === 'workspace');
+    return this.withWorkspaceDeathTrigger(
+      isWorkspaceScope ? workspaceCwd : undefined,
+      async (client) => {
+        let resolvedActivation: ExtensionInitialActivation;
+        if (!isWorkspaceScope) {
+          resolvedActivation = { scope: 'user' };
+        } else {
+          const obj =
+            typeof rawActivation === 'object' && rawActivation !== null
+              ? rawActivation
+              : { scope: 'workspace' as const };
+          const workspaceId =
+            typeof obj.workspaceId === 'string' && obj.workspaceId.trim()
+              ? obj.workspaceId.trim()
+              : await primaryWorkspaceSelectorOf(client);
+          resolvedActivation =
+            obj.versioned === true
+              ? {
+                  scope: 'workspace',
+                  workspaceId,
+                  versioned: true,
+                  ...(obj.declarationOwned !== undefined
+                    ? { declarationOwned: obj.declarationOwned }
+                    : {}),
+                }
+              : { scope: 'workspace', workspaceId };
+        }
+        return client.installUserExtension(
+          { ...rest, consent: true, activation: resolvedActivation },
+          clientId,
+        );
+      },
+    );
+  }
+
+  checkUserExtensionUpdates(
+    clientId?: string,
+  ): Promise<ExtensionInstallResponse> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.checkUserExtensionUpdates(clientId),
+    );
+  }
+
+  updateUserExtension(
+    extensionId: string,
+    clientId?: string,
+  ): Promise<ExtensionMutationResponse> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.updateUserExtension(extensionId, clientId),
+    );
+  }
+
+  uninstallUserExtension(
+    extensionId: string,
+    clientId?: string,
+  ): Promise<ExtensionMutationResponse | undefined> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.uninstallUserExtension(extensionId, clientId),
+    );
+  }
+
+  setExtensionDefaultActivation(
+    extensionId: string,
+    state: ExtensionActivationState,
+    clientId?: string,
+  ): Promise<ExtensionMutationResponse> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.setExtensionDefaultActivation(extensionId, state, clientId),
+    );
+  }
+
+  setWorkspaceExtensionActivation(
+    extensionId: string,
+    state: ExtensionActivationState,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<ExtensionMutationResponse> {
+    const { workspaceCwd, clientId } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, async (client) => {
+      const target = await primaryWorkspaceOf(client);
+      return target.setExtensionActivation(extensionId, state, clientId);
+    });
+  }
+
+  clearWorkspaceExtensionActivation(
+    extensionId: string,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<ExtensionMutationResponse> {
+    const { workspaceCwd, clientId } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, async (client) => {
+      const target = await primaryWorkspaceOf(client);
+      return target.clearExtensionActivation(extensionId, clientId);
+    });
+  }
+
+  refreshExtensionRuntime(opts?: {
+    clientId?: string;
+    sessionIds?: string[];
+    workspaceCwd?: string;
+  }): Promise<ExtensionMutationResponse> {
+    const { workspaceCwd, clientId, sessionIds } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, async (client) => {
+      const target = await primaryWorkspaceOf(client);
+      return target.refreshExtensionRuntime(
+        clientId,
+        sessionIds !== undefined ? { sessionIds } : undefined,
+      );
+    });
+  }
+
+  // -- Workspace skills management (#325) -------------------------------
+
+  workspaceConfigSkills(
+    workspaceCwd?: string,
+  ): Promise<DaemonWorkspaceSkillsStatus> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.workspaceConfigSkills(),
+    );
+  }
+
+  setWorkspaceSkillEnabled(
+    skillName: string,
+    enabled: boolean,
+    opts?: { clientId?: string; workspaceCwd?: string },
+  ): Promise<DaemonSkillToggleResult> {
+    const { workspaceCwd, clientId } = opts ?? {};
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.setWorkspaceSkillEnabled(
+        skillName,
+        enabled,
+        clientId ? { clientId } : undefined,
+      ),
+    );
+  }
+
+  setUserSkillsActivation(
+    skillNames: readonly string[],
+    activation: DaemonUserSkillActivation,
+    opts?: { clientId?: string },
+  ): Promise<DaemonUserSkillsActivationResult> {
+    return this.withWorkspaceDeathTrigger(undefined, (client) =>
+      client.setUserSkillsActivation(skillNames, activation, opts),
+    );
+  }
+
+  installSkillConfig(
+    request: DaemonSkillConfigInstallRequest,
+    opts?: { workspaceCwd?: string; signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<DaemonSkillMutationResult> {
+    const { workspaceCwd, ...installOpts } = opts ?? {};
+    const hasInstallOpts =
+      installOpts.signal !== undefined || installOpts.timeoutMs !== undefined;
+    if (request.scope === 'global') {
+      return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+        client.installWorkspaceConfigSkill(
+          request as DaemonSkillConfigInstallRequest & { scope: 'global' },
+          hasInstallOpts ? installOpts : undefined,
+        ),
+      );
+    }
+    return this.withWorkspaceDeathTrigger(workspaceCwd, async (client) => {
+      const target = await primaryWorkspaceOf(client);
+      return target.installWorkspaceConfigSkill(
+        request as DaemonSkillConfigInstallRequest & { scope: 'workspace' },
+        hasInstallOpts ? installOpts : undefined,
+      );
+    });
+  }
+
+  installSkillConfigArchive(
+    scope: 'global' | 'workspace',
+    request: DaemonSkillArchiveInstallRequest,
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonSkillArchiveInstallResult> {
+    const { workspaceCwd } = opts ?? {};
+    if (scope === 'global') {
+      return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+        client.installWorkspaceConfigSkillArchive(request),
+      );
+    }
+    return this.withWorkspaceDeathTrigger(workspaceCwd, async (client) => {
+      const target = await primaryWorkspaceOf(client);
+      return target.installWorkspaceConfigSkillArchive(request);
+    });
+  }
+
+  deleteSkillConfig(
+    skillName: string,
+    scope: 'global' | 'workspace',
+    opts?: { workspaceCwd?: string },
+  ): Promise<DaemonSkillMutationResult> {
+    const { workspaceCwd } = opts ?? {};
+    if (scope === 'global') {
+      return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+        client.deleteWorkspaceConfigSkill(skillName, 'global'),
+      );
+    }
+    return this.withWorkspaceDeathTrigger(workspaceCwd, async (client) => {
+      const target = await primaryWorkspaceOf(client);
+      return target.deleteWorkspaceConfigSkill(skillName, 'workspace');
+    });
+  }
+
+  refreshWorkspaceSkills(
+    options?: { sessionIds?: string[] },
+    clientId?: string,
+    workspaceCwd?: string,
+  ): Promise<DaemonSkillRefreshResult> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, async (client) => {
+      const target = await primaryWorkspaceOf(client);
+      return target.refreshSkillRuntime(options, clientId);
+    });
   }
 
   /** Live pooled daemons (excl. default). */

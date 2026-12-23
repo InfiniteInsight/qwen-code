@@ -116,6 +116,12 @@ import {
   createWorkspaceProvidersRoute,
   createWorkspaceSkillsRoute,
 } from './routes/workspaceInventory.js';
+import { createWorkspaceModelsRoutes } from './routes/workspaceModels.js';
+import { createWorkspaceExtensionsRoutes } from './routes/workspaceExtensions.js';
+import {
+  createSkillArchiveBody,
+  createWorkspaceSkillsManageRoutes,
+} from './routes/workspaceSkills.js';
 import {
   createWorkspaceAgentCreateRoute,
   createWorkspaceAgentDeleteRoute,
@@ -3300,6 +3306,195 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     subActorBan,
     subActorRateLimit,
     createWorkspaceHooksRoute(deps.daemon),
+  );
+  // #325: Model configuration & preferences routes (OWNER floor for all reads
+  // and writes because baseUrl/envKey are operator configuration).
+  const workspaceModels = createWorkspaceModelsRoutes(deps.daemon, { audit });
+  app.get(
+    '/rc/workspace/models',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceModels.list,
+  );
+  app.patch(
+    '/rc/workspace/models',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceModels.update,
+  );
+  app.post(
+    '/rc/workspace/models/test',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceModels.test,
+  );
+  app.delete(
+    '/rc/workspace/models',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceModels.remove,
+  );
+  app.post(
+    '/rc/workspace/models/reload',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceModels.reload,
+  );
+  app.get(
+    '/rc/workspace/model-preferences',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceModels.getPreferences,
+  );
+  app.patch(
+    '/rc/workspace/model-preferences',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceModels.updatePreferences,
+  );
+  // #325: Workspace extensions management routes. Read sits at WRITE floor
+  // alongside inventory/mcp/tools; operation polling and mutations sit at OWNER.
+  const workspaceExtensions = createWorkspaceExtensionsRoutes(deps.daemon, {
+    audit,
+  });
+  app.get(
+    '/rc/workspace/extensions',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceExtensions.list,
+  );
+  app.get(
+    '/rc/workspace/extensions/operations/:operationId',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceExtensions.operation,
+  );
+  app.post(
+    '/rc/workspace/extensions/install',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceExtensions.install,
+  );
+  app.post(
+    '/rc/workspace/extensions/check-updates',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceExtensions.checkUpdates,
+  );
+  app.post(
+    '/rc/workspace/extensions/refresh',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceExtensions.refresh,
+  );
+  app.post(
+    '/rc/workspace/extensions/:extensionId/update',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceExtensions.update,
+  );
+  app.put(
+    '/rc/workspace/extensions/:extensionId/activation',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceExtensions.setActivation,
+  );
+  app.delete(
+    '/rc/workspace/extensions/:extensionId',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceExtensions.uninstall,
+  );
+  // #325: Workspace skills management routes (preserves existing GET /rc/workspace/skills).
+  const workspaceSkillsManage = createWorkspaceSkillsManageRoutes(deps.daemon, {
+    audit,
+  });
+  app.get(
+    '/rc/workspace/skills/config',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceSkillsManage.config,
+  );
+  app.put(
+    '/rc/workspace/skills/activation',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceSkillsManage.setUserActivation,
+  );
+  app.post(
+    '/rc/workspace/skills/install',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceSkillsManage.install,
+  );
+  app.post(
+    '/rc/workspace/skills/install-archive',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    ...createSkillArchiveBody(),
+    workspaceSkillsManage.installArchive,
+  );
+  app.post(
+    '/rc/workspace/skills/refresh',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceSkillsManage.refresh,
+  );
+  app.post(
+    '/rc/workspace/skills/:name/enable',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceSkillsManage.enable,
+  );
+  app.delete(
+    '/rc/workspace/skills/:name',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceSkillsManage.remove,
   );
   // Workspace context reads (rc-workspace-context, #123). WRITE floor, same
   // #107 line as the batches above: a memory entry is a host `path` plus a
