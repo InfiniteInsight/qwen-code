@@ -295,6 +295,10 @@ export function createCapabilityRoute(deps: {
             searchStream: true,
             turnBookmarks: true,
             sessionBundlePortability: true,
+            // #325: model configuration & preferences, extensions, and skills management.
+            workspaceModels: true,
+            workspaceExtensions: true,
+            workspaceSkillsManage: true,
           }
         : {}),
       // A host path: owner and write only (#165).
