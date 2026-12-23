@@ -1791,4 +1791,237 @@ describe('agent snapshot payload bounding (#323)', () => {
     const serializedBytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
     expect(serializedBytes).toBeLessThan(256 * 1024);
   });
+
+  it('keeps 23 worst-case saturated agent tasks well below 180 KB on buildSessionTasksStatus (#327)', () => {
+    const hugeActivities = Array.from({ length: 50 }, (_, idx) => ({
+      name: `ToolName_${idx}_${'n'.repeat(300)}`,
+      description: `ActivityDesc_${idx}_${'d'.repeat(1_024)}`,
+      at: 1_000 + idx,
+    }));
+    const hugeMessages = Array.from({ length: 20 }, (_, i) => ({
+      role: (i === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `MSG_${i}_${'m'.repeat(5_000)}`,
+      timestamp: 1_000 + i,
+    }));
+    const agents = Array.from({ length: 23 }, (_, i) =>
+      agentTask({
+        id: `sat-agent-${i}`,
+        agentId: `sat-agent-${i}`,
+        description: `Saturated worker ${i}`,
+        status: i < 20 ? 'failed' : 'running',
+        isBackgrounded: true,
+        startTime: 1_000 + i * 10,
+        endTime: i < 20 ? 2_000 + i * 10 : undefined,
+        prompt: `PROMPT_${i}_${'p'.repeat(10 * 1024)}`,
+        latestText: `TEXT_${i}_${'t'.repeat(10 * 1024)}`,
+        latestThought: `THOUGHT_${i}_${'h'.repeat(10 * 1024)}`,
+        error: `ERROR_${i}_${'e'.repeat(10 * 1024)}`,
+        recentActivities: hugeActivities,
+        messages: hugeMessages,
+      }),
+    );
+
+    const snapshot = buildSessionTasksStatus(
+      'session-saturated-23',
+      configWith(agents),
+      5_000,
+    );
+    const serializedBytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
+    expect(snapshot.tasks).toHaveLength(23);
+    expect(serializedBytes).toBeLessThan(160 * 1024);
+    expect(serializedBytes).toBeLessThan(180 * 1024);
+
+    // Every task retains bounded tail activities and truncated head/tail previews.
+    for (const raw of snapshot.tasks) {
+      const task = raw as ServeSessionAgentTaskStatus;
+      expect(task.recentActivities?.length).toBeLessThanOrEqual(4);
+      expect(task.recentActivities?.at(-1)?.name.startsWith('ToolName_49_')).toBe(
+        true,
+      );
+      expect(task.recentActivities?.at(-1)?.description.length).toBeLessThanOrEqual(
+        160,
+      );
+      expect(task.error?.startsWith('ERROR_')).toBe(true);
+      expect(task.error?.length).toBeLessThanOrEqual(400);
+    }
+  });
+
+  it('leaves small normal agent, shell, and monitor tasks completely unmodified (#327)', () => {
+    const normalActivities = [
+      { name: 'Read', description: 'src/index.ts', at: 1_100 },
+      { name: 'Edit', description: 'src/app.ts', at: 1_200 },
+    ];
+    const normalEvents = [
+      { at: 1_100, line: 'build started' },
+      { at: 1_200, line: 'build green' },
+    ];
+    const cfg = {
+      storage: { getProjectDir: () => '/tmp' },
+      getBackgroundTaskRegistry: () => ({
+        getAll: () => [
+          agentTask({
+            id: 'normal-agent',
+            agentId: 'normal-agent',
+            description: 'Small review',
+            status: 'completed',
+            endTime: 1_500,
+            prompt: 'Review src/index.ts',
+            latestText: 'Looks clean.',
+            latestThought: 'Checked edge cases.',
+            error: 'minor warning',
+            recentActivities: normalActivities,
+          }),
+        ],
+      }),
+      getBackgroundShellRegistry: () => ({
+        getAll: () => [
+          {
+            id: 'sh-normal',
+            shellId: 'sh-normal',
+            kind: 'shell',
+            description: 'Run unit tests',
+            command: 'npm test',
+            cwd: '/repo',
+            status: 'failed',
+            startTime: 1_000,
+            endTime: 1_200,
+            outputFile: '/tmp/sh.log',
+            exitCode: 1,
+            error: 'exit code 1',
+          },
+        ],
+      }),
+      getMonitorRegistry: () => ({
+        getAll: () => [
+          {
+            kind: 'monitor',
+            id: 'mon-normal',
+            monitorId: 'mon-normal',
+            description: 'watch build',
+            command: 'npm run watch',
+            status: 'running',
+            startTime: 1_000,
+            eventCount: 2,
+            lastEventTime: 1_200,
+            droppedLines: 0,
+            recentEvents: normalEvents,
+            error: 'transient hiccup',
+          } as MonitorTask,
+        ],
+      }),
+      getWorkflowRunRegistry: () => ({ list: () => [] }),
+    } as unknown as Config;
+
+    const snapshot = buildSessionTasksStatus('session-normal', cfg, 2_000);
+    const agent = snapshot.tasks.find(
+      (t) => t.kind === 'agent',
+    ) as ServeSessionAgentTaskStatus;
+    expect(agent.prompt).toBe('Review src/index.ts');
+    expect(agent.latestText).toBe('Looks clean.');
+    expect(agent.latestThought).toBe('Checked edge cases.');
+    expect(agent.error).toBe('minor warning');
+    expect(agent.recentActivities).toEqual(normalActivities);
+
+    const shell = snapshot.tasks.find((t) => t.kind === 'shell');
+    expect(shell).toMatchObject({
+      command: 'npm test',
+      error: 'exit code 1',
+    });
+
+    const monitor = snapshot.tasks.find((t) => t.kind === 'monitor');
+    expect(monitor).toMatchObject({
+      command: 'npm run watch',
+      error: 'transient hiccup',
+      recentEvents: normalEvents,
+    });
+  });
+
+  it('bounds oversized recentActivities, shell/monitor command & error, and monitor recentEvents (#327)', () => {
+    const cfg = {
+      storage: { getProjectDir: () => '/tmp' },
+      getBackgroundTaskRegistry: () => ({
+        getAll: () => [
+          agentTask({
+            id: 'a-big-act',
+            agentId: 'a-big-act',
+            status: 'completed',
+            endTime: 1_500,
+            error: `ERR_${'x'.repeat(2_000)}`,
+            recentActivities: Array.from({ length: 15 }, (_, i) => ({
+              name: `N_${i}_${'a'.repeat(200)}`,
+              description: `D_${i}_${'b'.repeat(600)}`,
+              at: 1_000 + i,
+            })),
+          }),
+        ],
+      }),
+      getBackgroundShellRegistry: () => ({
+        getAll: () => [
+          {
+            id: 'sh-big',
+            shellId: 'sh-big',
+            kind: 'shell',
+            description: '',
+            command: `CMD_${'c'.repeat(2_500)}`,
+            cwd: '/repo',
+            status: 'failed',
+            startTime: 1_000,
+            endTime: 1_200,
+            outputFile: '/tmp/sh-big.log',
+            exitCode: 1,
+            error: `SHERR_${'e'.repeat(2_500)}`,
+          },
+        ],
+      }),
+      getMonitorRegistry: () => ({
+        getAll: () => [
+          {
+            kind: 'monitor',
+            id: 'mon-big',
+            monitorId: 'mon-big',
+            description: 'noisy monitor',
+            command: `MONCMD_${'m'.repeat(2_500)}`,
+            status: 'running',
+            startTime: 1_000,
+            eventCount: 35,
+            lastEventTime: 1_500,
+            droppedLines: 0,
+            recentEvents: Array.from({ length: 35 }, (_, i) => ({
+              at: 1_000 + i,
+              line: `LINE_${i}_${'l'.repeat(1_000)}`,
+            })),
+          } as MonitorTask,
+        ],
+      }),
+      getWorkflowRunRegistry: () => ({ list: () => [] }),
+    } as unknown as Config;
+
+    const snapshot = buildSessionTasksStatus('session-bounds', cfg, 2_000);
+    const agent = snapshot.tasks.find(
+      (t) => t.kind === 'agent',
+    ) as ServeSessionAgentTaskStatus;
+    expect(agent.error?.length).toBe(1_000);
+    expect(agent.recentActivities).toHaveLength(8);
+    expect(agent.recentActivities?.[0]?.name.startsWith('N_7_')).toBe(true);
+    expect(agent.recentActivities?.[0]?.name.length).toBe(120);
+    expect(agent.recentActivities?.[0]?.description.length).toBe(240);
+
+    const shell = snapshot.tasks.find((t) => t.kind === 'shell') as {
+      command: string;
+      label: string;
+      error?: string;
+    };
+    expect(shell.command.length).toBe(1_000);
+    expect(shell.label.length).toBe(1_000);
+    expect(shell.error?.length).toBe(1_000);
+
+    const monitor = snapshot.tasks.find((t) => t.kind === 'monitor') as {
+      command: string;
+      recentEvents?: Array<{ at: number; line: string }>;
+    };
+    expect(monitor.command.length).toBe(1_000);
+    expect(monitor.recentEvents).toHaveLength(20);
+    expect(monitor.recentEvents?.[0]?.line.startsWith('LINE_15_')).toBe(true);
+    expect(monitor.recentEvents?.[0]?.line.length).toBe(500);
+  });
 });
