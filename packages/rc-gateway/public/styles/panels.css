@@ -1,0 +1,2166 @@
+/* Secondary panels, sheets, and dialogs styles (extracted from public/index.html). */
+
+/* #321: sandboxed HTML artifact preview dialog */
+#html-preview-dialog {
+  padding: 0;
+  border: 1px solid #333;
+  border-radius: 10px;
+  width: min(96vw, 960px);
+  height: min(88vh, 760px);
+  max-width: 96vw;
+  max-height: 88vh;
+  background: #14171c;
+  color: var(--g1-ink-hi, #e8eaed);
+}
+#html-preview-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+#html-preview-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.65);
+}
+#html-preview-dialog .hp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #2b303a;
+  flex: none;
+}
+#html-preview-dialog .hp-title-wrap {
+  min-width: 0;
+  flex: 1 1 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#html-preview-dialog .hp-title {
+  font-weight: 600;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+#html-preview-dialog .hp-meta {
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  color: #9aa0a6;
+  overflow-wrap: anywhere;
+}
+#html-preview-dialog .hp-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+#html-preview-dialog .hp-note {
+  padding: 8px 12px;
+  font-size: 0.85rem;
+  color: #9aa0a6;
+  border-bottom: 1px solid #2b303a;
+  flex: none;
+}
+#html-preview-dialog .hp-note[data-tone='err'] {
+  color: #f28b82;
+}
+#html-preview-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #ffffff;
+}
+#html-preview-source {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 12px;
+  min-height: 0;
+  overflow: auto;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #0f1216;
+  color: #e8eaed;
+}
+
+/* #110. The agents chip: "2 agents", in the status line's own 44px
+   row after the status button, so it costs no height and no transcript
+   row moves when it comes or goes (the #177/#190 rule). A tap opens the
+   Agents sheet. */
+#agents-chip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-left: 1px solid var(--g1-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-link);
+  font-size: 13px;
+  white-space: nowrap;
+}
+#agents-chip[data-state='paused'] {
+  color: var(--g1-warn);
+}
+#agents-chip[hidden],
+#global-subagents-chip[hidden],
+#live-strip-chip[hidden] {
+  display: none;
+}
+/* #315. Global subagent count chip in the status line and summary bar /
+   sheet for active, paused, completed, and failed subagents across all
+   workspaces. */
+#global-subagents-chip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-left: 1px solid var(--g1-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#global-subagents-chip:hover {
+  color: var(--g1-ink-hi);
+  background: var(--g1-raise);
+}
+#global-subagents-chip[data-state='active'] {
+  color: var(--g1-link);
+}
+#global-subagents-chip[data-state='paused'] {
+  color: var(--g1-warn);
+}
+#global-subagents-chip[data-state='failed'] {
+  color: var(--g1-danger);
+}
+#global-subagents-chip .dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--g1-dot-dim);
+}
+#global-subagents-chip[data-state='active'] .dot {
+  background: var(--g1-dot-run);
+  animation: ag-pulse 1.4s ease-in-out infinite;
+}
+#global-subagents-chip[data-state='paused'] .dot {
+  background: var(--g1-dot-wait);
+}
+#global-subagents-chip[data-state='completed'] .dot {
+  background: var(--g1-dot-idle);
+}
+#global-subagents-chip[data-state='failed'] .dot {
+  background: var(--g1-dot-off);
+}
+#list-subagents-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--g1-line);
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+#list-subagents-bar[hidden] {
+  display: none;
+}
+#list-subagents-bar:hover {
+  background: var(--g1-surf);
+}
+#list-subagents-bar .gsb-title {
+  font-weight: 600;
+  white-space: nowrap;
+}
+#list-subagents-bar .gsb-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#list-subagents-bar .gsb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--g1-line);
+  background: var(--g1-bg);
+  color: var(--g1-ink-mid);
+  font-size: 11px;
+  white-space: nowrap;
+}
+#list-subagents-bar .gsb-pill[data-state='active'] {
+  color: var(--g1-link);
+}
+#list-subagents-bar .gsb-pill[data-state='paused'] {
+  color: var(--g1-warn);
+}
+#list-subagents-bar .gsb-pill[data-state='completed'] {
+  color: var(--g1-dot-idle);
+}
+#list-subagents-bar .gsb-pill[data-state='failed'] {
+  color: var(--g1-danger);
+}
+#global-subagents-sheet .gs-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+#global-subagents-sheet .gs-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border: 1px solid var(--g1-line);
+  border-radius: 10px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-mid);
+  cursor: pointer;
+}
+#global-subagents-sheet .gs-stat[aria-pressed='true'] {
+  border-color: var(--g1-link);
+  background: var(--g1-bg);
+}
+#global-subagents-sheet .gs-stat-n {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--g1-ink-hi);
+}
+#global-subagents-sheet .gs-stat[data-state='active'] .gs-stat-n {
+  color: var(--g1-link);
+}
+#global-subagents-sheet .gs-stat[data-state='paused'] .gs-stat-n {
+  color: var(--g1-warn);
+}
+#global-subagents-sheet .gs-stat[data-state='completed'] .gs-stat-n {
+  color: var(--g1-dot-idle);
+}
+#global-subagents-sheet .gs-stat[data-state='failed'] .gs-stat-n {
+  color: var(--g1-danger);
+}
+#global-subagents-sheet .gs-stat-lbl {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+#global-subagents-sheet .gs-grp {
+  margin: 12px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--g1-ink-mid);
+}
+#global-subagents-sheet .gs-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--g1-line);
+  border-radius: 10px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  text-align: left;
+  cursor: pointer;
+}
+#global-subagents-sheet .gs-row:hover {
+  border-color: var(--g1-link);
+}
+#global-subagents-sheet .gs-l1 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+#global-subagents-sheet .gs-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--g1-dot-dim);
+}
+#global-subagents-sheet .gs-dot[data-state='active'] {
+  background: var(--g1-dot-run);
+}
+#global-subagents-sheet .gs-dot[data-state='paused'] {
+  background: var(--g1-dot-wait);
+}
+#global-subagents-sheet .gs-dot[data-state='completed'] {
+  background: var(--g1-dot-idle);
+}
+#global-subagents-sheet .gs-dot[data-state='failed'] {
+  background: var(--g1-dot-off);
+}
+#global-subagents-sheet .gs-name {
+  font-weight: 600;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+#global-subagents-sheet .gs-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--g1-line);
+  font-size: 10px;
+  color: var(--g1-ink-mid);
+}
+#global-subagents-sheet .gs-meta {
+  font-size: 11px;
+  color: var(--g1-ink-mid);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#global-subagents-sheet .gs-desc {
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#global-subagents-sheet .gs-empty {
+  margin: 16px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--g1-ink-mid);
+}
+#live-strip-chip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-left: 1px solid var(--g1-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#live-strip-chip:hover {
+  color: var(--g1-ink-hi);
+  background: var(--g1-raise);
+}
+#live-strip-chip .dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--g1-dot-dim);
+}
+#live-strip-chip[data-state='idle'] .dot {
+  background: var(--g1-dot-idle);
+}
+#live-strip-chip[data-state='run'] .dot {
+  background: var(--g1-dot-run);
+}
+#live-strip-chip[data-state='wait'] .dot,
+#live-strip-chip[data-state='paused'] .dot {
+  background: var(--g1-dot-wait);
+}
+#live-strip-chip[data-state='bg'] .dot {
+  background: var(--g1-dot-bg);
+}
+#live-strip-chip[data-state='off'] .dot {
+  background: var(--g1-dot-off);
+}
+/* #110. A More row that is not offered: the row rule sets display, which
+   beats the hidden attribute, so this says it again. */
+#more-screen .row[hidden] {
+  display: none;
+}
+/* #123. What the daemon answered to Reload workspace, under its row. */
+#more-reload-result {
+  padding: 6px 16px 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--g1-ink-mid);
+  overflow-wrap: anywhere;
+}
+#more-reload-result:empty {
+  display: none;
+}
+#more-reload-result[data-tone='error'] {
+  color: var(--g1-danger);
+}
+#agents-chip .dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--g1-dot-run);
+  animation: ag-pulse 1.6s ease-in-out infinite;
+}
+#agents-chip[data-state='paused'] .dot {
+  background: var(--g1-dot-wait);
+  animation: none;
+}
+@keyframes ag-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #agents-chip .dot,
+  #global-subagents-chip .dot {
+    animation: none;
+  }
+}
+/* #110. A workflow run in the Runs list (owner and write tokens only):
+   its name, a line of facts, then its controls at 44px. The name is a
+   button too, because tapping it opens the saved workflow it came from. */
+#runs-body .wf-run {
+  padding: 6px 0 10px;
+  border-top: 1px solid var(--g1-line);
+}
+#runs-body .wf-run .wf-name {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--g1-link, inherit);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#runs-body .wf-run span.wf-name {
+  color: var(--g1-ink-hi);
+}
+#runs-body .wf-run .wf-facts {
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#runs-body .wf-run .wf-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+#runs-body .wf-run button.wf-act {
+  min-width: 64px;
+  min-height: 44px;
+  padding: 0 16px;
+}
+#runs-body .wf-run button.wf-act[data-act='stop'] {
+  color: #ff7b72;
+}
+#runs-body .wf-run .wf-note {
+  margin-top: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#runs-body .wf-run .wf-note:empty {
+  display: none;
+}
+#wf-sheet .wf-meta,
+#task-output-sheet .wf-meta {
+  margin: 8px 16px 0;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#wf-sheet .wf-steps {
+  margin: 4px 0 0;
+  padding: 0 16px 0 40px;
+}
+#wf-sheet .wf-steps li {
+  padding: 8px 0;
+  border-top: 1px solid var(--g1-line);
+  overflow-wrap: anywhere;
+}
+#wf-sheet .wf-steps .wf-st-t {
+  font-weight: 600;
+  color: var(--g1-ink-hi);
+}
+#wf-sheet .wf-steps .wf-st-d {
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+}
+#wf-sheet .wf-script,
+#task-output-sheet .wf-script {
+  margin: 8px 16px 0;
+  padding: 10px 12px;
+  max-height: 45vh;
+  overflow: auto;
+  border: 1px solid var(--g1-line);
+  border-radius: 8px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#task-output-refresh {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+#runs-body button.run-act {
+  min-width: 56px;
+  min-height: 44px;
+  padding: 0 12px;
+  margin-left: 6px;
+}
+/* #110. The Agents sheet: at the foot of the screen over a scrim, the
+   shape of the Fork question's sheet, so the list and the trace's Stop
+   are in the thumb zone. One card, two views: the roster, and one
+   agent's trace with its Stop pinned under the steps. */
+#agents-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  background: rgba(1, 4, 9, 0.6);
+}
+#agents-sheet[hidden] {
+  display: none;
+}
+#agents-sheet .ag-card {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 94vh;
+  height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px);
+  max-height: 94vh;
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px);
+  min-height: 88vh;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: var(--g1-band);
+  border-top: 1px solid var(--g1-edge);
+  border-radius: 16px 16px 0 0;
+  color: var(--g1-ink);
+}
+:root.kb-open #agents-sheet {
+  bottom: auto;
+  height: var(--app-h, 100dvh);
+}
+:root.kb-open #agents-sheet .ag-card {
+  height: calc(var(--app-h, 100dvh) - env(safe-area-inset-top, 0px) - 8px);
+  max-height: calc(var(--app-h, 100dvh) - env(safe-area-inset-top, 0px) - 8px);
+  min-height: 0;
+  padding-bottom: 0;
+}
+#agents-sheet .ag-head {
+  flex: none;
+  height: 56px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--g1-line);
+  color: var(--g1-ink-hi);
+}
+#agents-sheet .ag-head > button {
+  min-width: 44px;
+  height: 44px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--g1-line);
+  border-radius: 10px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+/* The way back keeps its place when there is nowhere to go back to, so
+   the title stays centred. */
+#agents-sheet .ag-head > button[hidden] {
+  display: inline-flex;
+  visibility: hidden;
+}
+#agents-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#agents-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0 16px;
+}
+#agents-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--g1-line);
+}
+#agents-foot[hidden] {
+  display: none;
+}
+#agent-msg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#agent-foot-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+#agent-msg-row[hidden],
+#agent-foot-bar[hidden] {
+  display: none;
+}
+#agent-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  font-size: 16px;
+}
+#agent-send,
+#agent-pause,
+#agent-resume,
+#agents-sheet .ag-pause,
+#agents-sheet .ag-resume {
+  flex: none;
+  min-width: 60px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+  font-weight: 600;
+}
+#agent-stop-note {
+  flex: 1 1 140px;
+  min-width: 0;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#agent-stop-note:empty {
+  display: none;
+}
+#agent-abandon,
+#agent-stop,
+#agents-sheet .ag-abandon,
+#agents-sheet .ag-stop {
+  flex: none;
+  min-width: 60px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+  background: var(--g1-raise);
+  color: #ff7b72;
+  font-size: 14px;
+  font-weight: 600;
+}
+#agent-send[hidden],
+#agent-pause[hidden],
+#agent-resume[hidden],
+#agent-abandon[hidden],
+#agent-stop[hidden],
+#agents-sheet .ag-pause[hidden],
+#agents-sheet .ag-resume[hidden],
+#agents-sheet .ag-abandon[hidden],
+#agents-sheet .ag-stop[hidden] {
+  display: none;
+}
+#agent-msg:disabled {
+  cursor: not-allowed;
+  color: var(--g1-ink-lo);
+}
+#agent-send:disabled,
+#agent-pause:disabled,
+#agent-resume:disabled,
+#agent-abandon:disabled,
+#agent-stop:disabled,
+#agents-sheet .ag-pause:disabled,
+#agents-sheet .ag-resume:disabled,
+#agents-sheet .ag-abandon:disabled,
+#agents-sheet .ag-stop:disabled {
+  opacity: 0.5;
+}
+#agents-sheet .ag-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 6px 0;
+}
+#agents-sheet .ag-note {
+  max-width: 100%;
+  color: var(--g1-warn);
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#agents-sheet .ag-note:empty {
+  display: none;
+}
+#agents-sheet .ag-grp {
+  padding: 14px 16px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--g1-ink-mid);
+}
+#agents-sheet .ag-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 12px;
+  border-top: 1px solid var(--g1-line);
+}
+#agents-sheet .ag-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 56px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 4px 6px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  text-align: left;
+}
+#agents-sheet .ag-l1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+#agents-sheet .ag-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+/* #208 / #308. The model the agent runs with, muted, on its own line
+   under the name/status/clock row so Pause/Stop buttons or narrow mobile
+   widths can never crush it to 0px. Ellipsizes in the list; wraps in the
+   detail header so the full model ID is always readable. */
+#agents-sheet .ag-model {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+}
+#agents-sheet .ag-sum .ag-model {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#agents-sheet .ag-st,
+#agents-sheet .ag-clock {
+  flex: none;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+}
+#agents-sheet .ag-l2,
+#agents-sheet .ag-l3 {
+  max-width: 100%;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#agents-sheet .ag-l2:empty,
+#agents-sheet .ag-l3:empty {
+  display: none;
+}
+#agents-sheet .ag-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--g1-dot-dim);
+}
+#agents-sheet .ag-dot[data-state='running'] {
+  background: var(--g1-dot-run);
+}
+#agents-sheet .ag-dot[data-state='completed'] {
+  background: var(--g1-dot-idle);
+}
+#agents-sheet .ag-dot[data-state='failed'] {
+  background: var(--g1-dot-off);
+}
+#agents-sheet .ag-dot[data-state='cancelled'],
+#agents-sheet .ag-dot[data-state='paused'] {
+  background: var(--g1-dot-wait);
+}
+#agents-sheet .ag-empty {
+  padding: 16px;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+}
+#agents-sheet .ag-sum {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 16px 4px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#agents-sheet .ag-sum .ag-l1 {
+  font-size: 14px;
+}
+#agents-sheet .ag-warn {
+  color: var(--g1-warn);
+}
+#agents-sheet .ag-task {
+  white-space: pre-wrap;
+  color: var(--g1-ink);
+}
+#agents-sheet .ag-more {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 8px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  font-size: 13px;
+}
+#agents-sheet .ag-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#agents-sheet .ag-step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#agents-sheet .ag-step-head,
+#agents-sheet .ag-step-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+#agents-sheet .ag-step-who {
+  font-size: 13px;
+  font-weight: 600;
+  font-style: normal;
+  color: var(--g1-ink-mid);
+}
+#agents-sheet .ag-step.thought .ag-step-who[data-streaming='true'] {
+  color: var(--g1-link);
+}
+#agents-sheet .ag-step-time {
+  margin-left: auto;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  font-style: normal;
+  color: var(--g1-ink-mid);
+  white-space: nowrap;
+}
+#agents-sheet .ag-step.tool,
+#agents-sheet .ag-step.act {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  color: var(--g1-ink-hi);
+}
+#agents-sheet .ag-step .st {
+  color: var(--g1-ink-mid);
+}
+#agents-sheet .ag-live-ind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 16px 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#agents-sheet .ag-live-ind .ag-live-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--g1-dot-run);
+  animation: ag-pulse 1.6s ease-in-out infinite;
+}
+#agents-sheet .ag-live-ind[data-phase='waiting_approval'] .ag-live-dot {
+  background: var(--g1-dot-wait);
+  animation: none;
+}
+#agents-sheet .ag-live-ind .ag-clock {
+  margin-left: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  #agents-sheet .ag-live-ind .ag-live-dot {
+    animation: none;
+  }
+}
+#agents-sheet .ag-step.msg {
+  padding-left: 10px;
+  border-left: 2px solid #3a4a7a;
+  color: var(--g1-ink);
+}
+#agents-sheet .ag-step.msg .tx,
+#agents-sheet .ag-step.thought .tx,
+#agents-sheet .ag-step.user .tx {
+  white-space: pre-wrap;
+}
+#agents-sheet .ag-step.thought {
+  padding-left: 10px;
+  border-left: 2px solid var(--g1-edge);
+  color: var(--g1-ink-mid);
+  font-style: italic;
+}
+#agents-sheet .ag-step.user {
+  padding-left: 10px;
+  border-left: 2px solid #3fb950;
+  color: var(--g1-ink-hi);
+}
+#agents-sheet .ag-live-say {
+  color: var(--g1-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#agents-sheet .ag-live-now {
+  color: var(--g1-ink-hi);
+  font-weight: 500;
+}
+/* #110. On the laptop layout the sheet is the chat column's, as the
+   Fork question's is: the panes beside it stay where they are. */
+@media (min-width: 1100px) {
+  #agents-sheet {
+    left: var(--h1-left);
+    right: var(--h1-right);
+  }
+  #agents-sheet .ag-card {
+    width: 100%;
+    max-width: min(96ch, calc(100% - 24px));
+    height: 92vh;
+    height: 92dvh;
+    max-height: 92vh;
+    max-height: 92dvh;
+    align-self: center;
+  }
+}
+/* #110. The Organize and Sources sheets (More > This conversation):
+   the Agents sheet's shape, at the foot of the screen over a scrim, a
+   56px head, a scrolled body of 48px rows, and for Sources the add
+   row pinned under the list in the thumb zone. */
+.cv-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(1, 4, 9, 0.6);
+}
+.cv-sheet[hidden] {
+  display: none;
+}
+.cv-sheet .cv-card {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-height: 85%;
+  min-height: 40%;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: var(--g1-band);
+  border-top: 1px solid var(--g1-edge);
+  border-radius: 16px 16px 0 0;
+  color: var(--g1-ink);
+}
+.cv-sheet .cv-head {
+  flex: none;
+  height: 56px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--g1-line);
+  color: var(--g1-ink-hi);
+}
+.cv-sheet .cv-head > button,
+.cv-sheet .cv-head > .cv-sp {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+}
+.cv-sheet .cv-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cv-sheet .cv-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0 16px;
+}
+.cv-sheet .cv-lede {
+  margin: 12px 16px 4px;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+}
+.cv-sheet .cv-grp {
+  padding: 14px 16px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--g1-ink-mid);
+}
+.cv-sheet .cv-note {
+  margin: 8px 16px 0;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cv-sheet .cv-note:empty {
+  display: none;
+}
+.cv-sheet .cv-note[data-tone='err'] {
+  color: #ff7b72;
+}
+.cv-sheet .cv-btn {
+  flex: none;
+  min-width: 64px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  font-weight: 600;
+}
+.cv-sheet .cv-btn:disabled {
+  opacity: 0.5;
+}
+.cv-sheet .cv-in {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+  background: var(--g1-raise);
+  color: inherit;
+  /* 16px, so a phone does not zoom the page when the field is focused. */
+  font-size: 16px;
+}
+.cv-sheet .gd {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--g1-ink-mid);
+}
+#org-groups .org-row {
+  width: 100%;
+  min-height: 48px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border: 0;
+  border-top: 1px solid var(--g1-line);
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  text-align: left;
+}
+#org-groups .org-row .gn {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#org-groups .org-row .tick {
+  flex: none;
+  visibility: hidden;
+  color: var(--g1-ink-hi);
+}
+#org-groups .org-row[aria-pressed='true'] .tick {
+  visibility: visible;
+}
+#org-groups .org-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+  border-top: 1px solid var(--g1-line);
+}
+#org-groups .org-item .org-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-top: 0;
+}
+#org-groups .org-grp-act {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--g1-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+}
+#org-groups .org-grp-act.danger {
+  color: var(--danger);
+}
+#org-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--g1-line);
+}
+#org-new[hidden] {
+  display: none;
+}
+#org-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 16px 0;
+}
+#org-colors .org-sw {
+  width: 44px;
+  height: 44px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+}
+#org-colors .org-sw .gd {
+  width: 24px;
+  height: 24px;
+}
+#org-colors .org-sw[aria-pressed='true'] {
+  border-color: var(--g1-ink-hi);
+}
+#src-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+#src-list .src-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 6px 12px 6px 16px;
+  border-top: 1px solid var(--g1-line);
+}
+#src-list .src-txt {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#src-list .src-t,
+#src-list .src-l {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#src-list .src-t {
+  font-size: 15px;
+  color: var(--g1-ink-hi);
+}
+#src-list .src-l {
+  font-size: 13px;
+  color: var(--g1-ink-mid);
+}
+#src-list .src-k {
+  font-weight: 600;
+  margin-right: 6px;
+}
+#src-list .src-l a {
+  color: inherit;
+}
+#src-list .src-rm {
+  color: #ff7b72;
+}
+#src-add {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--g1-line);
+}
+#src-add[hidden] {
+  display: none;
+}
+#src-add .src-in-row {
+  display: flex;
+  gap: 8px;
+}
+/* #127. The Artifacts sheet, the Sources sheet's shape. A row is a
+   button, the title over its kind, size, age and who recorded it, that
+   shows the artifact's actions under it. Nothing an artifact holds is
+   ever drawn here. */
+#art-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+#art-list .art-row {
+  border-top: 1px solid var(--g1-line);
+}
+#art-list .art-hd {
+  width: 100%;
+  min-height: 56px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+#art-list .art-hd[aria-expanded='true'] {
+  background: var(--g1-raise);
+}
+#art-list .art-t,
+#art-list .art-l {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#art-list .art-t {
+  font-size: 15px;
+  color: var(--g1-ink-hi);
+}
+#art-list .art-l {
+  font-size: 13px;
+  color: var(--g1-ink-mid);
+}
+#art-list .art-k {
+  font-weight: 600;
+  margin-right: 6px;
+}
+#art-list .art-d {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 16px 12px;
+  font-size: 13px;
+  color: var(--g1-ink-mid);
+  overflow-wrap: anywhere;
+}
+#art-list .art-d p {
+  margin: 0;
+}
+#art-list .art-d a {
+  color: inherit;
+}
+#art-list .art-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#art-list .art-rm {
+  color: #ff7b72;
+}
+#art-note {
+  flex: none;
+  margin-bottom: 8px;
+}
+#art-add {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--g1-line);
+}
+#art-add[hidden] {
+  display: none;
+}
+#art-add .art-in-row {
+  display: flex;
+  gap: 8px;
+}
+/* #135. The Goal sheet: the goal's words in a bordered block, its status
+   and turns under them, the reason it is in that status under that,
+   Clear below, and the field that sets a new one pinned in the thumb
+   zone like Sources' add row. */
+#goal-now {
+  margin: 12px 16px 0;
+  padding: 12px;
+  border: 1px solid var(--g1-line);
+  border-radius: 10px;
+  background: var(--g1-raise);
+}
+#goal-objective {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  color: var(--g1-ink-hi);
+}
+#goal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--g1-ink-mid);
+}
+#goal-status {
+  font-weight: 600;
+}
+#goal-status[data-status='active'] {
+  color: var(--g1-link);
+}
+#goal-status[data-status='paused'],
+#goal-status[data-status='usage_limited'] {
+  color: var(--g1-warn);
+}
+#goal-status[data-status='blocked'] {
+  color: #ff7b72;
+}
+#goal-status[data-status='complete'] {
+  color: #3fb950;
+}
+#goal-reason {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--g1-ink);
+  overflow-wrap: anywhere;
+}
+#goal-reason[hidden] {
+  display: none;
+}
+#goal-reason .gr-k {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--g1-ink-mid);
+}
+#goal-now[hidden],
+#goal-clear[hidden] {
+  display: none;
+}
+#goal-clear {
+  display: block;
+  margin: 12px 16px 0;
+  color: #ff7b72;
+}
+#goal-edit {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--g1-line);
+}
+#goal-edit[hidden] {
+  display: none;
+}
+#goal-edit .goal-in-row {
+  display: flex;
+  gap: 8px;
+}
+#goal-edit .cv-note {
+  margin: 0;
+}
+/* #135. The Hooks sheet: what is configured to run at points in the
+   agent's work, one bordered card per hook (event and matcher first, what
+   it runs under that, then source, kind and timeout), the daemon's own
+   words for any hook problem above them, Refresh pinned in the thumb
+   zone. */
+#hooks-banner,
+#hooks-problems {
+  margin: 12px 16px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--g1-warn);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--g1-ink);
+  overflow-wrap: anywhere;
+}
+#hooks-banner[hidden],
+#hooks-problems[hidden] {
+  display: none;
+}
+#hooks-problems .hp {
+  margin: 0;
+}
+#hooks-problems .hp + .hp {
+  margin-top: 8px;
+}
+#hooks-problems .hp-k {
+  font-weight: 600;
+  color: var(--g1-warn);
+}
+#hooks-list .hk {
+  margin: 8px 16px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--g1-line);
+  border-radius: 10px;
+  background: var(--g1-raise);
+  overflow-wrap: anywhere;
+}
+#hooks-list .hk[data-enabled='false'] {
+  opacity: 0.7;
+}
+#hooks-list .hk-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+#hooks-list .hk-ev {
+  font-size: 15px;
+  color: var(--g1-ink-hi);
+}
+#hooks-list .hk-m {
+  font-size: 13px;
+  color: var(--g1-link);
+}
+#hooks-list .hk-off {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--g1-warn);
+}
+#hooks-list .hk-what {
+  margin-top: 4px;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  color: var(--g1-ink);
+}
+#hooks-list .hk-desc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--g1-ink);
+}
+#hooks-list .hk-meta {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+#hooks-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--g1-line);
+}
+#hooks-foot .cv-note {
+  margin: 0;
+}
+#more-hooks-val .hv-bad {
+  color: var(--g1-warn);
+}
+@media (min-width: 1100px) {
+  .cv-sheet {
+    left: var(--h1-left);
+    right: var(--h1-right);
+  }
+  .cv-sheet .cv-card {
+    width: 100%;
+    max-width: 80ch;
+    align-self: center;
+  }
+}
+/* #320: Scheduled tasks and Pull request triage panels */
+.sched-item,
+.pr-card {
+  border: 1px solid var(--g1-line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--g1-card, var(--g1-page));
+}
+.sched-head,
+.pr-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sched-title,
+.pr-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--g1-ink-hi);
+  word-break: break-word;
+}
+.sched-meta,
+.pr-meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+  line-height: 1.4;
+  word-break: break-word;
+}
+.sched-actions,
+.pr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.sched-actions button,
+.pr-actions button,
+.pr-merge-row select,
+.pr-merge-row button {
+  min-height: 36px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.sched-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--g1-ink-hi);
+  cursor: pointer;
+}
+.sched-form label {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--g1-ink-mid);
+}
+.sched-form input[type='text'],
+.sched-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--g1-line);
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+  font-family: inherit;
+}
+.sched-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.sched-presets button {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+.pr-card-btn {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.pr-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.pr-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--g1-line);
+  color: var(--g1-ink-mid);
+}
+.pr-badge.ok {
+  color: #15803d;
+  border-color: #15803d;
+}
+.pr-badge.bad {
+  color: var(--g1-warn, #b91c1c);
+  border-color: var(--g1-warn, #b91c1c);
+}
+.pr-badge.warn {
+  color: #b45309;
+  border-color: #b45309;
+}
+.pr-detail {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--g1-line);
+}
+.pr-merge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.pr-confirm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--g1-warn, #b91c1c);
+  font-size: 13px;
+}
+.pr-fleet-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pr-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.pr-toolbar select,
+.pr-toolbar button {
+  min-height: 38px;
+  border-radius: 8px;
+}
+/* #325: Models, preferences, extensions, and skills management panel */
+.cfg-subtabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.cfg-subtab {
+  min-height: 38px;
+  padding: 6px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--g1-line);
+  background: var(--g1-card, var(--g1-page));
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+.cfg-subtab[aria-selected='true'] {
+  background: var(--g1-accent, #2563eb);
+  border-color: var(--g1-accent, #2563eb);
+  color: #fff;
+}
+.cfg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.cfg-toolbar button,
+.cfg-toolbar select {
+  min-height: 36px;
+  border-radius: 8px;
+}
+.cfg-item {
+  padding: 10px 12px;
+  border: 1px solid var(--g1-line);
+  border-radius: 10px;
+  margin-bottom: 8px;
+  background: var(--g1-page);
+}
+.cfg-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cfg-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--g1-ink-hi);
+  word-break: break-word;
+}
+.cfg-meta {
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+  margin-top: 2px;
+  word-break: break-word;
+}
+.cfg-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.cfg-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--g1-line);
+  color: var(--g1-ink-mid);
+}
+.cfg-badge.ok {
+  color: #15803d;
+  border-color: #15803d;
+}
+.cfg-badge.bad {
+  color: var(--g1-warn, #b91c1c);
+  border-color: var(--g1-warn, #b91c1c);
+}
+.cfg-badge.warn {
+  color: #b45309;
+  border-color: #b45309;
+}
+.cfg-badge.locked {
+  color: #6b7280;
+  border-color: #9ca3af;
+}
+.cfg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cfg-actions button,
+.cfg-actions select {
+  min-height: 34px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.cfg-edit-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--g1-line);
+}
+.cfg-form label {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+.cfg-form input[type='text'],
+.cfg-form input[type='number'],
+.cfg-form input[type='url'],
+.cfg-form input[type='file'],
+.cfg-form select {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--g1-line);
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 13px;
+  font-family: inherit;
+}
+.cfg-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.cfg-check-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 0;
+  font-size: 13px;
+  color: var(--g1-ink-hi);
+  cursor: pointer;
+}
+.cfg-op-banner {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--g1-line);
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.cfg-pref-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+/* #324: One-tap context compact pill + Git panel */
+.ctx-head-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+.compact-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  min-height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--bd, rgba(128, 128, 128, 0.35));
+  background: var(--bg2, rgba(128, 128, 128, 0.12));
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.compact-pill:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.compact-note {
+  font-size: 12px;
+  color: var(--muted, #888);
+  margin-top: 4px;
+}
+.compact-note.err {
+  color: var(--g1-warn, #b91c1c);
+}
+.git-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.git-toolbar select {
+  flex: 1 1 180px;
+  min-height: 38px;
+  border-radius: 8px;
+  min-width: 0;
+}
+.git-toolbar button {
+  min-height: 38px;
+  border-radius: 8px;
+}
+.git-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--bd, rgba(128, 128, 128, 0.28));
+  background: var(--bg2, rgba(128, 128, 128, 0.08));
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.git-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(128, 128, 128, 0.16);
+}
+.git-badge.branch {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.git-badge.ok {
+  background: rgba(22, 163, 74, 0.18);
+  color: #16a34a;
+}
+.git-badge.warn {
+  background: rgba(217, 119, 6, 0.18);
+  color: #d97706;
+}
+.git-badge.danger {
+  background: rgba(220, 38, 38, 0.18);
+  color: #dc2626;
+}
+.git-subtabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg2, rgba(128, 128, 128, 0.1));
+}
+.git-subtabs button {
+  min-height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+.git-subtabs button[aria-selected='true'] {
+  background: var(--bg, #fff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+.git-conflict-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--g1-warn, #b91c1c);
+  font-size: 13px;
+}
+.git-file-row {
+  border: 1px solid var(--bd, rgba(128, 128, 128, 0.22));
+  border-radius: 8px;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+.git-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font-size: 13px;
+}
+.git-file-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  word-break: break-all;
+  flex: 1 1 auto;
+}
+.git-stat-add {
+  color: #16a34a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+}
+.git-stat-del {
+  color: #dc2626;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+}
+.git-diff-view {
+  border-top: 1px solid var(--bd, rgba(128, 128, 128, 0.2));
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--bg2, rgba(128, 128, 128, 0.06));
+}
+.git-hunk-hdr {
+  padding: 3px 8px;
+  color: var(--muted, #777);
+  background: rgba(59, 130, 246, 0.1);
+  white-space: pre;
+}
+.git-diff-line {
+  padding: 1px 8px;
+  white-space: pre;
+}
+.git-diff-add {
+  background: rgba(22, 163, 74, 0.16);
+  color: #15803d;
+}
+.git-diff-del {
+  background: rgba(220, 38, 38, 0.16);
+  color: #b91c1c;
+}
+@media (prefers-color-scheme: dark) {
+  .git-subtabs button[aria-selected='true'] {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .git-diff-add {
+    color: #86efac;
+  }
+  .git-diff-del {
+    color: #fca5a5;
+  }
+  .git-stat-add {
+    color: #4ade80;
+  }
+  .git-stat-del {
+    color: #f87171;
+  }
+}
+.git-item {
+  border: 1px solid var(--bd, rgba(128, 128, 128, 0.22));
+  border-radius: 8px;
+  padding: 9px 10px;
+  margin-bottom: 8px;
+}
+.git-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.git-item-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  word-break: break-word;
+}
+.git-item-meta {
+  font-size: 12px;
+  color: var(--muted, #888);
+  margin-top: 3px;
+  word-break: break-word;
+}
+.git-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.git-actions button {
+  min-height: 34px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.git-commit-detail {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--bd, rgba(128, 128, 128, 0.2));
+  font-size: 12.5px;
+}
+.git-commit-body {
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  margin: 6px 0;
+}

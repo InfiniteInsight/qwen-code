@@ -13,13 +13,19 @@ import { JSDOM } from 'jsdom';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, '..', 'public', 'index.html'), 'utf8');
+const configModuleJs = readFileSync(
+  join(here, '..', 'public', 'modules', 'panel-config.js'),
+  'utf8',
+);
 
 function extract(name: string): string {
-  const start = html.search(new RegExp(`\\n {6}(async )?function ${name}\\(`));
-  expect(start, `function ${name} in index.html`).toBeGreaterThan(-1);
-  const end = html.indexOf('\n      }\n', start);
+  const start = configModuleJs.search(
+    new RegExp(`\\n {2}(async )?function ${name}\\(`),
+  );
+  expect(start, `function ${name} in panel-config.js`).toBeGreaterThan(-1);
+  const end = configModuleJs.indexOf('\n  }\n', start);
   expect(end).toBeGreaterThan(start);
-  return html.slice(start, end + '\n      }\n'.length);
+  return configModuleJs.slice(start, end + '\n  }\n'.length);
 }
 
 describe('public/index.html #panel-config UI (#325)', () => {
@@ -33,6 +39,8 @@ describe('public/index.html #panel-config UI (#325)', () => {
       if (!code.trim()) continue;
       expect(() => new vm.Script(code)).not.toThrow();
     }
+    expect(() => new vm.Script(configModuleJs)).not.toThrow();
+    expect(html).toContain('/ui/modules/panel-config.js');
 
     const dom = new JSDOM(html);
     const doc = dom.window.document;
@@ -187,16 +195,22 @@ describe('public/index.html #panel-config UI (#325)', () => {
       confirmDeleteSkillKey: null,
     };
 
+    const capsObj = {
+      remoteControl: {
+        ownerScope: true,
+        writeScope: true,
+        workspaceModels: true,
+        workspaceExtensions: true,
+        workspaceSkillsManage: true,
+      },
+    };
     const sandbox: Record<string, unknown> = {
       document: doc,
       $,
-      caps: {
-        remoteControl: {
-          ownerScope: true,
-          writeScope: true,
-          workspaceModels: true,
-          workspaceExtensions: true,
-          workspaceSkillsManage: true,
+      caps: capsObj,
+      ctx: {
+        get caps() {
+          return capsObj;
         },
       },
       cfgState,
@@ -298,6 +312,7 @@ describe('public/index.html #panel-config UI (#325)', () => {
       'setCfgNote',
       'installConfigSkillFromForm',
     ];
+    const capsObj = { remoteControl: { ownerScope: true } };
     const sandbox: Record<string, unknown> = {
       document: doc,
       $,
@@ -310,7 +325,12 @@ describe('public/index.html #panel-config UI (#325)', () => {
       failureOf: () => 'failed',
       loadConfigSkills: loadSkillsSpy,
       cfgState: { note: '' },
-      caps: { remoteControl: { ownerScope: true } },
+      caps: capsObj,
+      ctx: {
+        get caps() {
+          return capsObj;
+        },
+      },
     };
 
     vm.runInNewContext(

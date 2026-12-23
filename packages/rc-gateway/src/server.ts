@@ -317,6 +317,7 @@ import { createSessionCompactRoute } from './routes/sessionCompact.js';
 import { createRoutingRouter } from './routes/routing.js';
 import { createSearchRoute, type RankedSearch } from './routes/search.js';
 import { createSearchStreamRoute } from './routes/searchStream.js';
+import { createStaticAssetServer } from './staticAssets.js';
 import {
   createSessionBookmarkDeleteRoute,
   createSessionBookmarkPutRoute,
@@ -1082,20 +1083,17 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
 
   const webRoot =
     deps.webRoot ?? fileURLToPath(new URL('../public', import.meta.url));
+  const staticAssets = createStaticAssetServer(webRoot);
 
   // Guest share landing page. Served for BOTH /ui/share/<token> (first visit)
   // and /ui/share (after the page scrubs the token from the URL, so a reload
   // still resolves the page; the page then reads the token from sessionStorage).
-  // Registered BEFORE the fallthrough:false static mount (which would otherwise
-  // 404 these paths). It is a DUMB sendFile: the `:token` is never read/logged/
-  // validated server-side - GET /rc/share/whoami is the sole auth gate. The
-  // error callback is required (no global error middleware → a sendFile error
-  // must not hang/throw the request).
+  // Registered BEFORE the static mount (which would otherwise 404 these paths).
+  // It is a dumb file response: the `:token` is never read/logged/validated
+  // server-side - GET /rc/share/whoami is the sole auth gate.
   const sharePage = join(webRoot, 'share.html');
-  const serveSharePage: express.RequestHandler = (_req, res) => {
-    res.sendFile(sharePage, (err) => {
-      if (err && !res.headersSent) res.status(404).end();
-    });
+  const serveSharePage: express.RequestHandler = (req, res) => {
+    void staticAssets.serveFile(req, res, sharePage);
   };
   app.get('/ui/share', serveSharePage);
   app.get('/ui/share/:token', serveSharePage);
@@ -1117,7 +1115,7 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     );
   }
 
-  app.use('/ui', express.static(webRoot, { fallthrough: false }));
+  app.use('/ui', staticAssets.middleware);
 
   app.use(bearerResolve(deps.store, audit, unauthAudit));
   // The JSON parser, only now that the caller is authenticated (#163). It is

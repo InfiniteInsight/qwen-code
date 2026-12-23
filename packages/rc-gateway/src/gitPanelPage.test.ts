@@ -13,13 +13,19 @@ import { JSDOM } from 'jsdom';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, '..', 'public', 'index.html'), 'utf8');
+const gitModuleJs = readFileSync(
+  join(here, '..', 'public', 'modules', 'panel-git.js'),
+  'utf8',
+);
 
 function extract(name: string): string {
-  const start = html.search(new RegExp(`\\n {6}(async )?function ${name}\\(`));
-  expect(start, `function ${name} in index.html`).toBeGreaterThan(-1);
-  const end = html.indexOf('\n      }\n', start);
+  const start = gitModuleJs.search(
+    new RegExp(`\\n {2}(async )?function ${name}\\(`),
+  );
+  expect(start, `function ${name} in panel-git.js`).toBeGreaterThan(-1);
+  const end = gitModuleJs.indexOf('\n  }\n', start);
   expect(end).toBeGreaterThan(start);
-  return html.slice(start, end + '\n      }\n'.length);
+  return gitModuleJs.slice(start, end + '\n  }\n'.length);
 }
 
 describe('public/index.html Git panel & Compact context UI (#324)', () => {
@@ -33,6 +39,8 @@ describe('public/index.html Git panel & Compact context UI (#324)', () => {
       if (!code.trim()) continue;
       expect(() => new vm.Script(code)).not.toThrow();
     }
+    expect(() => new vm.Script(gitModuleJs)).not.toThrow();
+    expect(html).toContain('/ui/modules/panel-git.js');
   });
 
   it('declares #panel-git, sub-tabs, workspace selector, #btn-compact-context wiring, and offline compact dialog', () => {
@@ -56,8 +64,8 @@ describe('public/index.html Git panel & Compact context UI (#324)', () => {
     expect(doc.getElementById('h1-menu-compact-transcript')).not.toBeNull();
     expect(doc.getElementById('compact-transcript-dialog')).not.toBeNull();
     expect(html).toContain("btn.id = 'btn-compact-context'");
-    expect(html).toContain('/supported-commands/compact');
-    expect(html).toContain("'/compact'");
+    expect(gitModuleJs).toContain('/supported-commands/compact');
+    expect(gitModuleJs).toContain("'/compact'");
   });
 
   it('renders git status, unified diff hunks, branches, log, and worktrees safely (XSS-proof)', () => {
@@ -100,10 +108,16 @@ describe('public/index.html Git panel & Compact context UI (#324)', () => {
       'renderGitWorktrees',
     ];
     const xss = '<img src=x onerror=alert(1)>';
+    const capsObj = { remoteControl: { workspaceGit: true, ownerScope: true } };
     const sandbox: Record<string, unknown> = {
       document: doc,
       $,
-      caps: { remoteControl: { workspaceGit: true, ownerScope: true } },
+      caps: capsObj,
+      ctx: {
+        get caps() {
+          return capsObj;
+        },
+      },
       gitState: {
         status: {
           branch: `feat/${xss}`,
@@ -328,19 +342,32 @@ describe('public/index.html Git panel & Compact context UI (#324)', () => {
     const renderFooter = vi.fn();
     const fetchContextUsage = vi.fn();
     const setStatus = vi.fn();
+    const capsObj = {
+      remoteControl: {
+        writeScope: true,
+        sessionTranscriptCompact: true,
+      },
+    };
+    const ctxInfoObj = { cwd: '/repo' };
     const sandbox: Record<string, unknown> = {
       document: doc,
       $,
       fetch: fetchMock,
       encodeURIComponent,
-      caps: {
-        remoteControl: {
-          writeScope: true,
-          sessionTranscriptCompact: true,
+      caps: capsObj,
+      watchedSessionId: 'sess-1',
+      ctxInfo: ctxInfoObj,
+      ctx: {
+        get caps() {
+          return capsObj;
+        },
+        get watchedSessionId() {
+          return 'sess-1';
+        },
+        get ctxInfo() {
+          return ctxInfoObj;
         },
       },
-      watchedSessionId: 'sess-1',
-      ctxInfo: { cwd: '/repo' },
       token: () => 'tok',
       panelAuthHeaders: () => ({ Authorization: 'Bearer tok' }),
       activePanelWorkspaceCwd: () => '/repo',
