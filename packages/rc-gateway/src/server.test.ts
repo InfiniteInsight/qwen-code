@@ -2641,17 +2641,21 @@ describe('GET /session/:id/turns/current (#131) behind the gateway', () => {
 describe('public/index.html regression checks (#469, #470, #471)', () => {
   it('uses got.sessionCount and got.fileCount in #list-commands onclick (#469)', async () => {
     const { url } = await boot();
-    const html = await (await fetch(`${url}/ui/index.html`)).text();
-    expect(html).not.toContain(
-      "sessionCmds.length +\n            ' session, '",
+    const modJs = await (
+      await fetch(`${url}/ui/modules/panel-access-search.js`)
+    ).text();
+    expect(modJs).not.toContain(
+      "sessionCmds.length +\n        ' session, '",
     );
-    expect(html).toContain('got.sessionCount');
-    expect(html).toContain('got.fileCount');
+    expect(modJs).toContain('got.sessionCount');
+    expect(modJs).toContain('got.fileCount');
   });
 
   it('prioritizes v.row.messages and running status over stale sub.done in agentView and agentSteps (#470)', async () => {
     const { url } = await boot();
-    const html = await (await fetch(`${url}/ui/index.html`)).text();
+    const modJs = await (
+      await fetch(`${url}/ui/modules/panel-agents.js`)
+    ).text();
     const strOr = (v: unknown, fb: string) =>
       typeof v === 'string' && v.trim() ? v : fb;
     const agentsState = { readAt: 1000, liveSubs: new Set<string>() };
@@ -2660,11 +2664,11 @@ describe('public/index.html regression checks (#469, #470, #471)', () => {
     const agentRef = (r: { toolUseId?: string; id?: string } | null) =>
       (r && (r.toolUseId || r.id)) || '';
 
-    const viewMatch = html.match(
-      /function agentView\(row, item\) \{[\s\S]*?\n {6}\}/,
+    const viewMatch = modJs.match(
+      /function agentView\(row, item\) \{[\s\S]*?\n {2}\}/,
     );
-    const stepsMatch = html.match(
-      /function agentSteps\(v\) \{[\s\S]*?\n {6}\}/,
+    const stepsMatch = modJs.match(
+      /function agentSteps\(v\) \{[\s\S]*?\n {2}\}/,
     );
     expect(viewMatch).not.toBeNull();
     expect(stepsMatch).not.toBeNull();

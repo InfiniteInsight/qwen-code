@@ -13,13 +13,30 @@ import { JSDOM } from 'jsdom';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, '..', 'public', 'index.html'), 'utf8');
+const agentsModuleJs = readFileSync(
+  join(here, '..', 'public', 'modules', 'panel-agents.js'),
+  'utf8',
+);
 
 function extract(name: string): string {
-  const start = html.search(new RegExp(`\\n {6}(async )?function ${name}\\(`));
-  expect(start, `function ${name} in index.html`).toBeGreaterThan(-1);
-  const end = html.indexOf('\n      }\n', start);
-  expect(end).toBeGreaterThan(start);
-  return html.slice(start, end + '\n      }\n'.length);
+  const modStart = agentsModuleJs.search(
+    new RegExp(`\\n {2}(async )?function ${name}\\(`),
+  );
+  if (modStart > -1) {
+    const modEnd = agentsModuleJs.indexOf('\n  }\n', modStart);
+    expect(modEnd).toBeGreaterThan(modStart);
+    return agentsModuleJs.slice(modStart, modEnd + '\n  }\n'.length);
+  }
+  const htmlStart = html.search(
+    new RegExp(`\\n {6}(async )?function ${name}\\(`),
+  );
+  expect(
+    htmlStart,
+    `function ${name} in index.html or panel-agents.js`,
+  ).toBeGreaterThan(-1);
+  const end = html.indexOf('\n      }\n', htmlStart);
+  expect(end).toBeGreaterThan(htmlStart);
+  return html.slice(htmlStart, end + '\n      }\n'.length);
 }
 
 function makeSandbox(opts: {
@@ -92,6 +109,20 @@ function makeSandbox(opts: {
     pastConvos: opts.pastConvos ?? [],
     globalSubagentsState,
     relativeTime: () => '2 min ago',
+  };
+  sandbox['ctx'] = {
+    get caps() {
+      return sandbox['caps'];
+    },
+    get watchedSessionId() {
+      return sandbox['watchedSessionId'];
+    },
+    get curDirPath() {
+      return sandbox['curDirPath'];
+    },
+    get pastConvos() {
+      return sandbox['pastConvos'];
+    },
   };
 
   vm.runInNewContext(
