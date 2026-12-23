@@ -903,6 +903,46 @@ describe('workspaceModels, workspaceExtensions, and workspaceSkillsManage (#325)
   });
 });
 
+describe('usageDashboard and workspaceMcpControl (#329)', () => {
+  it('advertises usageDashboard and workspaceMcpControl for full audience only', async () => {
+    const owner = await mount({}, true, { id: 'o', scopes: ['owner'] });
+    const writer = await mount({}, true, { id: 'w', scopes: ['write'] });
+    const reader = await mount({}, true, {
+      id: 'r',
+      scopes: ['session:read'],
+    });
+    const guest = await mount({}, true, {
+      id: 'g',
+      scopes: ['session:read'],
+      sessionLockId: 'sess-1',
+    });
+    try {
+      for (const full of [owner, writer]) {
+        const body = await (await fetch(`${full.base}/rc/capabilities`)).json();
+        expect(body.remoteControl.usageDashboard).toBe(true);
+        expect(body.remoteControl.workspaceMcpControl).toBe(true);
+      }
+
+      const readerBody = await (
+        await fetch(`${reader.base}/rc/capabilities`)
+      ).json();
+      expect(readerBody.remoteControl.usageDashboard).toBeUndefined();
+      expect(readerBody.remoteControl.workspaceMcpControl).toBeUndefined();
+
+      const guestBody = await (
+        await fetch(`${guest.base}/rc/capabilities`)
+      ).json();
+      expect(guestBody.remoteControl.usageDashboard).toBeUndefined();
+      expect(guestBody.remoteControl.workspaceMcpControl).toBeUndefined();
+    } finally {
+      await owner.close();
+      await writer.close();
+      await reader.close();
+      await guest.close();
+    }
+  });
+});
+
 describe('workspaceSettingsWrite and webTerminal (#330)', () => {
   it('advertises both flags for full audience only', async () => {
     const owner = await mount({}, true, { id: 'o', scopes: ['owner'] });

@@ -117,6 +117,26 @@ export interface StubDaemon {
   lastToolToggleName: string | undefined;
   /** Body of the most recent POST /workspace/mcp/reload request. */
   lastMcpReloadBody: unknown;
+  /** Most recent GET /workspace/mcp/:server/tools serverName. */
+  lastMcpToolsServer: string | undefined;
+  /** Most recent GET /workspace/mcp/:server/resources serverName. */
+  lastMcpResourcesServer: string | undefined;
+  /** Count of POST /workspace/mcp/initialize requests. */
+  mcpInitializeCalls: number;
+  /** Most recent POST /workspace/mcp/:server/restart request details. */
+  lastMcpRestart:
+    | { server: string; entryIndex?: string }
+    | undefined;
+  /** Most recent POST /workspace/mcp/:server/:action request details. */
+  lastMcpManage:
+    | { server: string; action: string }
+    | undefined;
+  /** Most recent durable MCP config enable/disable request details. */
+  lastMcpConfigToggle:
+    | { scope: 'workspace' | 'user'; server: string; action: string; workspace?: string }
+    | undefined;
+  /** Query of the most recent GET /usage/dashboard request. */
+  lastUsageDashboardQuery: Record<string, unknown> | undefined;
   /** Query the most recent GET /list request carried. */
   lastListQuery: Record<string, unknown> | undefined;
   /** Query the most recent GET /glob request carried. */
@@ -765,10 +785,35 @@ export interface StubDaemonOptions {
   workspaceMcpStatus?: number;
   /** Full body for GET /workspace/mcp (overrides the default v:1 shape). */
   workspaceMcpResult?: unknown;
-  /** Status for POST /workspace/mcp/reload (default 200). Non-200 → { error }. */
+  /** Status for POST /workspace/mcp/reload (default 200). Non-200 -> { error }. */
   mcpReloadStatus?: number;
   /** Full body for POST /workspace/mcp/reload on success. */
   mcpReloadResult?: { accepted: boolean };
+  /** Status & result for GET /workspace/mcp/:server/tools (#329). */
+  mcpToolsStatus?: number;
+  mcpToolsResult?: unknown;
+  /** Status & result for GET /workspace/mcp/:server/resources (#329). */
+  mcpResourcesStatus?: number;
+  mcpResourcesResult?: unknown;
+  /** Status & result for POST /workspace/mcp/initialize (#329). */
+  mcpInitializeStatus?: number;
+  mcpInitializeResult?: { accepted: boolean };
+  /** Status, error body & result for POST /workspace/mcp/:server/restart (#329). */
+  mcpRestartStatus?: number;
+  mcpRestartErrorBody?: unknown;
+  mcpRestartResult?: unknown;
+  /** Status, error body & result for POST /workspace/mcp/:server/:action (#329). */
+  mcpManageStatus?: number;
+  mcpManageErrorBody?: unknown;
+  mcpManageResult?: unknown;
+  /** Status, error body & result for durable config MCP enable/disable (#329). */
+  mcpConfigToggleStatus?: number;
+  mcpConfigToggleErrorBody?: unknown;
+  mcpConfigToggleResult?: unknown;
+  /** Status, error body & result for GET /usage/dashboard (#329). */
+  usageDashboardStatus?: number;
+  usageDashboardErrorBody?: unknown;
+  usageDashboardResult?: unknown;
   /** Status for GET /workspace/voice (#123, default 200). */
   workspaceVoiceStatus?: number;
   /** Full body for GET /workspace/voice (#123). */
@@ -1153,6 +1198,26 @@ export async function startStubDaemon(
     lastToolToggleBody: undefined as unknown,
     lastToolToggleName: undefined as string | undefined,
     lastMcpReloadBody: undefined as unknown,
+    lastMcpToolsServer: undefined as string | undefined,
+    lastMcpResourcesServer: undefined as string | undefined,
+    mcpInitializeCalls: 0,
+    lastMcpRestart: undefined as
+      | { server: string; entryIndex?: string }
+      | undefined,
+    lastMcpManage: undefined as
+      | { server: string; action: string }
+      | undefined,
+    lastMcpConfigToggle: undefined as
+      | {
+          scope: 'workspace' | 'user';
+          server: string;
+          action: string;
+          workspace?: string;
+        }
+      | undefined,
+    lastUsageDashboardQuery: undefined as
+      | Record<string, unknown>
+      | undefined,
     lastListQuery: undefined as Record<string, unknown> | undefined,
     lastGlobQuery: undefined as Record<string, unknown> | undefined,
     lastMemoryQuery: undefined as Record<string, unknown> | undefined,
@@ -1936,6 +2001,217 @@ export async function startStubDaemon(
       return;
     }
     res.json(opts.mcpReloadResult ?? { accepted: true });
+  });
+
+  app.post('/workspace/mcp/initialize', (_req, res) => {
+    state.mcpInitializeCalls++;
+    const status = opts.mcpInitializeStatus ?? 200;
+    if (status !== 200) {
+      res.status(status).json({ error: 'stub error' });
+      return;
+    }
+    res.json(opts.mcpInitializeResult ?? { accepted: true });
+  });
+
+  app.get('/workspace/mcp/:server/tools', (req, res) => {
+    state.lastMcpToolsServer = req.params.server;
+    const status = opts.mcpToolsStatus ?? 200;
+    if (status !== 200) {
+      res.status(status).json({ error: 'stub error' });
+      return;
+    }
+    res.json(
+      opts.mcpToolsResult ?? {
+        v: 1,
+        workspaceCwd: opts.workspaceCwd ?? '/stub/workspace',
+        serverName: req.params.server,
+        initialized: true,
+        acpChannelLive: true,
+        tools: [],
+      },
+    );
+  });
+
+  app.get('/workspace/mcp/:server/resources', (req, res) => {
+    state.lastMcpResourcesServer = req.params.server;
+    const status = opts.mcpResourcesStatus ?? 200;
+    if (status !== 200) {
+      res.status(status).json({ error: 'stub error' });
+      return;
+    }
+    res.json(
+      opts.mcpResourcesResult ?? {
+        v: 1,
+        workspaceCwd: opts.workspaceCwd ?? '/stub/workspace',
+        serverName: req.params.server,
+        initialized: true,
+        acpChannelLive: true,
+        resources: [],
+      },
+    );
+  });
+
+  app.post('/workspace/mcp/:server/restart', (req, res) => {
+    state.lastMcpRestart = {
+      server: req.params.server,
+      ...(typeof req.query.entryIndex === 'string'
+        ? { entryIndex: req.query.entryIndex }
+        : {}),
+    };
+    const status = opts.mcpRestartStatus ?? 200;
+    if (status !== 200) {
+      res.status(status).json(opts.mcpRestartErrorBody ?? { error: 'stub error' });
+      return;
+    }
+    res.json(
+      opts.mcpRestartResult ?? {
+        serverName: req.params.server,
+        restarted: true,
+        durationMs: 42,
+      },
+    );
+  });
+
+  app.post('/workspace/mcp/:server/:action', (req, res) => {
+    state.lastMcpManage = {
+      server: req.params.server,
+      action: req.params.action,
+    };
+    const status = opts.mcpManageStatus ?? 200;
+    if (status !== 200) {
+      res.status(status).json(opts.mcpManageErrorBody ?? { error: 'stub error' });
+      return;
+    }
+    res.json(
+      opts.mcpManageResult ?? {
+        serverName: req.params.server,
+        action: req.params.action,
+        ok: true,
+        changed: true,
+      },
+    );
+  });
+
+  app.post('/workspace/config/mcp/:server/:action', (req, res) => {
+    state.lastMcpConfigToggle = {
+      scope: 'user',
+      server: req.params.server,
+      action: req.params.action,
+    };
+    const status = opts.mcpConfigToggleStatus ?? 200;
+    if (status !== 200) {
+      res
+        .status(status)
+        .json(opts.mcpConfigToggleErrorBody ?? { error: 'stub error' });
+      return;
+    }
+    res.json(
+      opts.mcpConfigToggleResult ?? {
+        serverName: req.params.server,
+        scope: 'user',
+        action: req.params.action,
+        ok: true,
+        changed: true,
+        activation: 'applied',
+      },
+    );
+  });
+
+  app.post('/workspaces/:workspace/config/mcp/:server/:action', (req, res) => {
+    state.lastMcpConfigToggle = {
+      scope: 'workspace',
+      server: req.params.server,
+      action: req.params.action,
+      workspace: req.params.workspace,
+    };
+    const status = opts.mcpConfigToggleStatus ?? 200;
+    if (status !== 200) {
+      res
+        .status(status)
+        .json(opts.mcpConfigToggleErrorBody ?? { error: 'stub error' });
+      return;
+    }
+    res.json(
+      opts.mcpConfigToggleResult ?? {
+        serverName: req.params.server,
+        scope: 'workspace',
+        action: req.params.action,
+        ok: true,
+        changed: true,
+        activation: 'applied',
+      },
+    );
+  });
+
+  app.get('/usage/dashboard', (req, res) => {
+    state.lastUsageDashboardQuery = { ...req.query };
+    const status = opts.usageDashboardStatus ?? 200;
+    if (status !== 200) {
+      res
+        .status(status)
+        .json(opts.usageDashboardErrorBody ?? { error: 'stub error' });
+      return;
+    }
+    if (opts.usageDashboardResult !== undefined) {
+      res.json(opts.usageDashboardResult);
+      return;
+    }
+    const range =
+      typeof req.query.range === 'string' ? req.query.range : 'today';
+    const rawDate =
+      typeof req.query.date === 'string' ? req.query.date : undefined;
+    const resolvedDate =
+      rawDate === 'yesterday' ? '2026-12-22' : rawDate;
+    const heatmapDays =
+      typeof req.query.heatmapDays === 'string'
+        ? Number.parseInt(req.query.heatmapDays, 10)
+        : 183;
+    res.json({
+      generatedAt: '2026-12-23T12:00:00.000Z',
+      range,
+      ...(resolvedDate ? { date: resolvedDate } : {}),
+      summary: {
+        totalTokens: 125000,
+        inputTokens: 100000,
+        outputTokens: 25000,
+        cachedTokens: 60000,
+        thoughtsTokens: 4000,
+        requests: 18,
+        sessions: 3,
+        toolCalls: 42,
+        linesAdded: 310,
+        linesRemoved: 95,
+        cacheReadRate: 0.6,
+      },
+      models: [
+        {
+          model: 'qwen3-coder',
+          totalTokens: 100000,
+          cacheReadRate: 0.65,
+          share: 0.8,
+        },
+        {
+          model: 'qwen3-flash',
+          totalTokens: 25000,
+          cacheReadRate: 0.4,
+          share: 0.2,
+        },
+      ],
+      skills: [{ name: 'triage', count: 5 }],
+      daily: [
+        { date: '2026-12-22', tokens: 80000, sessions: 2 },
+        { date: '2026-12-23', tokens: 125000, sessions: 3 },
+      ],
+      recentDaily: [
+        { date: '2026-12-22', tokens: 80000, sessions: 2 },
+        { date: '2026-12-23', tokens: 125000, sessions: 3 },
+      ],
+      heatmap: {
+        '2026-12-22': { tokens: 80000, cacheReadRate: 0.5 },
+        '2026-12-23': { tokens: 125000, cacheReadRate: 0.6 },
+      },
+      heatmapDays,
+    });
   });
 
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
@@ -5532,6 +5808,27 @@ export async function startStubDaemon(
     },
     get lastMcpReloadBody() {
       return state.lastMcpReloadBody;
+    },
+    get lastMcpToolsServer() {
+      return state.lastMcpToolsServer;
+    },
+    get lastMcpResourcesServer() {
+      return state.lastMcpResourcesServer;
+    },
+    get mcpInitializeCalls() {
+      return state.mcpInitializeCalls;
+    },
+    get lastMcpRestart() {
+      return state.lastMcpRestart;
+    },
+    get lastMcpManage() {
+      return state.lastMcpManage;
+    },
+    get lastMcpConfigToggle() {
+      return state.lastMcpConfigToggle;
+    },
+    get lastUsageDashboardQuery() {
+      return state.lastUsageDashboardQuery;
     },
     get lastListQuery() {
       return state.lastListQuery;

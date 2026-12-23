@@ -1747,16 +1747,18 @@
   min-height: 38px;
   border-radius: 8px;
 }
-/* #325: Models, preferences, extensions, and skills management panel */
+/* #325 & #329: Models, preferences, extensions, skills, and MCP panel */
 .cfg-subtabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 12px;
 }
 .cfg-subtab {
+  flex: 1 1 auto;
+  min-width: 60px;
   min-height: 38px;
-  padding: 6px 6px;
+  padding: 6px 8px;
   border-radius: 8px;
   border: 1px solid var(--g1-line);
   background: var(--g1-card, var(--g1-page));
@@ -1890,7 +1892,8 @@
 .cfg-check-row label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-height: 40px;
   margin-top: 0;
   font-size: 13px;
   color: var(--g1-ink-hi);
@@ -2048,6 +2051,7 @@
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  min-height: 42px;
   padding: 9px 10px;
   border: 0;
   background: transparent;
@@ -2055,6 +2059,19 @@
   text-align: left;
   cursor: pointer;
   font-size: 13px;
+}
+.git-log-head {
+  padding: 6px 2px;
+  min-height: 42px;
+  justify-content: flex-start;
+  gap: 8px;
+}
+.git-toolbar label,
+#git-commit-form label {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .git-file-path {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -2163,6 +2180,228 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   margin: 6px 0;
+}
+/* #329: MCP inspection drawer & Usage analytics dashboard */
+.cfg-mcp-drawer {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--g1-line);
+  min-width: 0;
+}
+.cfg-mcp-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.cfg-mcp-drawer-head button {
+  min-height: 30px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.cfg-mcp-subhead {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--g1-ink-hi);
+  margin: 8px 0 4px;
+}
+.cfg-mcp-entry {
+  padding: 6px 8px;
+  border: 1px solid var(--g1-line);
+  border-radius: 8px;
+  margin-bottom: 6px;
+  min-width: 0;
+}
+.cfg-mcp-entry-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--g1-ink-hi);
+  word-break: break-word;
+}
+.usage-ranges {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.usage-range-btn {
+  min-height: 38px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--g1-line);
+  background: var(--g1-card, var(--g1-page));
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+.usage-range-btn[aria-selected='true'] {
+  background: var(--g1-accent, #2563eb);
+  border-color: var(--g1-accent, #2563eb);
+  color: #fff;
+}
+.usage-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.usage-kpi {
+  padding: 10px 12px;
+  border: 1px solid var(--g1-line);
+  border-radius: 10px;
+  background: var(--g1-page);
+  min-width: 0;
+}
+.usage-kpi-label {
+  font-size: 11.5px;
+  color: var(--g1-ink-mid);
+}
+.usage-kpi-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--g1-ink-hi);
+  margin-top: 2px;
+  word-break: break-word;
+}
+.usage-kpi-sub {
+  font-size: 11px;
+  color: var(--g1-ink-mid);
+  margin-top: 2px;
+  word-break: break-word;
+}
+.usage-model-row {
+  margin-bottom: 10px;
+  min-width: 0;
+}
+.usage-model-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.usage-model-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--g1-ink-hi);
+  word-break: break-word;
+  min-width: 0;
+}
+.usage-model-stats {
+  font-size: 11.5px;
+  color: var(--g1-ink-mid);
+  white-space: nowrap;
+}
+.usage-bar-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--g1-line);
+  overflow: hidden;
+}
+.usage-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--g1-accent, #2563eb);
+  min-width: 0;
+}
+.usage-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 120px;
+  padding-top: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.usage-bar-col {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+.usage-bar-slot {
+  width: 100%;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.usage-bar-vert {
+  width: 100%;
+  max-width: 18px;
+  border-radius: 3px 3px 0 0;
+  background: var(--g1-accent, #2563eb);
+  opacity: 0.85;
+}
+.usage-bar-vert.is-current {
+  opacity: 1;
+}
+.usage-bar-lbl {
+  font-size: 9.5px;
+  color: var(--g1-ink-mid);
+  height: 14px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.usage-heatmap-wrap {
+  margin-top: 8px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 4px;
+}
+.usage-heatmap-grid {
+  display: grid;
+  grid-template-rows: repeat(7, 10px);
+  grid-auto-flow: column;
+  grid-auto-columns: 10px;
+  gap: 3px;
+  width: max-content;
+}
+.usage-hm-cell {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--g1-line);
+}
+.usage-hm-cell.lvl-1 {
+  background: rgba(37, 99, 235, 0.25);
+}
+.usage-hm-cell.lvl-2 {
+  background: rgba(37, 99, 235, 0.5);
+}
+.usage-hm-cell.lvl-3 {
+  background: rgba(37, 99, 235, 0.75);
+}
+.usage-hm-cell.lvl-4 {
+  background: var(--g1-accent, #2563eb);
+}
+.usage-skill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--g1-line);
+  min-width: 0;
+}
+.usage-skill-row:last-child {
+  border-bottom: none;
+}
+.usage-skill-name {
+  font-size: 13px;
+  color: var(--g1-ink-hi);
+  word-break: break-word;
+  min-width: 0;
 }
 
 /* #330: Workspace settings & permissions editor panel */

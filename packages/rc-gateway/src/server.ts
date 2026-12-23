@@ -78,6 +78,7 @@ import {
   createCancelReviewRoute,
 } from './routes/review.js';
 import { createUsageRoute, type UsageReader } from './routes/usage.js';
+import { createUsageDashboardRoute } from './routes/usageDashboard.js';
 import { createCapabilityRoute } from './routes/capabilities.js';
 import { createClientsManifestRoute } from './routes/clientsManifest.js';
 import {
@@ -1958,6 +1959,16 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
       }),
     );
   }
+  // GET /rc/usage/dashboard (#329) - aggregate daemon token-usage analytics
+  // dashboard (WRITE floor, distinct from gateway-local SQLite GET /rc/usage).
+  app.get(
+    '/rc/usage/dashboard',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    createUsageDashboardRoute(deps.daemon, { audit }),
+  );
   // GET /rc/capabilities - always mounted (mDNS reports here even when cost
   // tracking is off). costTracking sub-block is present only when a usage store
   // is wired, so it never claims enabled:true while disabled.
@@ -3640,6 +3651,14 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     workspaceMcp.get,
   );
   app.post(
+    '/rc/workspace/mcp/initialize',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceMcp.initialize,
+  );
+  app.post(
     '/rc/workspace/mcp/reload',
     requireScope(OWNER, audit),
     recordActivity(workingDevice),
@@ -3654,6 +3673,38 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     subActorBan,
     subActorRateLimit,
     workspaceMcp.servers,
+  );
+  app.get(
+    '/rc/workspace/mcp/:server/tools',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceMcp.tools,
+  );
+  app.get(
+    '/rc/workspace/mcp/:server/resources',
+    requireScope(WRITE, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceMcp.resources,
+  );
+  app.post(
+    '/rc/workspace/mcp/:server/restart',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceMcp.restart,
+  );
+  app.post(
+    '/rc/workspace/mcp/:server/action',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceMcp.action,
   );
 
   // Workspace file browser (add-capability-parity #107, read-only first

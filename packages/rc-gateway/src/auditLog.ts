@@ -310,6 +310,10 @@ export type AuditAction =
   | 'workspace_skill_installed'
   | 'workspace_skill_deleted'
   | 'workspace_skills_refreshed'
+  // #329: MCP server lifecycle control.
+  | 'workspace_mcp_initialized'
+  | 'workspace_mcp_server_restarted'
+  | 'workspace_mcp_server_action'
   // #330: workspace settings mutations and OWNER interactive web terminal.
   | 'workspace_setting_updated'
   | 'workspace_setting_unset'
@@ -536,6 +540,9 @@ const AUDIT_ACTIONS_LIST = [
   'workspace_skill_installed',
   'workspace_skill_deleted',
   'workspace_skills_refreshed',
+  'workspace_mcp_initialized',
+  'workspace_mcp_server_restarted',
+  'workspace_mcp_server_action',
   'workspace_setting_updated',
   'workspace_setting_unset',
   'web_terminal_attached',

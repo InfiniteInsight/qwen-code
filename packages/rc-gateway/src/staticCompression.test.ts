@@ -324,6 +324,7 @@ describe('gateway /ui static asset compression & modular assets (#326)', () => {
       ['/ui/modules/panel-prs.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/panel-config.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/panel-git.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-usage.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/panel-settings-perms.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/panel-terminal.js', 'text/javascript; charset=utf-8'],
     ];
@@ -387,7 +388,7 @@ describe('gateway /ui static asset compression & modular assets (#326)', () => {
 });
 
 describe('modular public/modules/*.js registration & live context bridge (#326)', () => {
-  it('registers all 7 modules and wires live getters cleanly against index.html DOM', () => {
+  it('registers all 8 modules and wires live getters cleanly against index.html DOM', () => {
     const html = readFileSync(join(publicDir, 'index.html'), 'utf8');
     const dom = new JSDOM(html);
     const win = dom.window;
@@ -410,6 +411,7 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
       ['prs', 'panel-prs.js'],
       ['config', 'panel-config.js'],
       ['git', 'panel-git.js'],
+      ['usage', 'panel-usage.js'],
       ['settings-perms', 'panel-settings-perms.js'],
       ['terminal', 'panel-terminal.js'],
     ] as const;
@@ -496,6 +498,7 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
     const prsApi = registered['prs']!(ctx);
     const cfgApi = registered['config']!(ctx);
     const gitApi = registered['git']!(ctx);
+    const usageApi = registered['usage']!(ctx);
     const spApi = registered['settings-perms']!(ctx);
     const termApi = registered['terminal']!(ctx);
     registered['html-preview']!(ctx);
@@ -508,6 +511,7 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
     expect((cfgApi['configPanelOn'] as () => boolean)()).toBe(false);
     expect((gitApi['workspaceGitOn'] as () => boolean)()).toBe(false);
     expect((gitApi['canCompactContext'] as () => boolean)()).toBe(false);
+    expect((usageApi['usageDashboardOn'] as () => boolean)()).toBe(false);
     expect((spApi['settingsPanelOn'] as () => boolean)()).toBe(false);
     expect((termApi['webTerminalOn'] as () => boolean)()).toBe(false);
 
@@ -522,6 +526,8 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
         workspaceModels: true,
         workspaceGit: true,
         sessionTranscriptCompact: true,
+        usageDashboard: true,
+        workspaceMcpControl: true,
         workspaceSettingsWrite: true,
         webTerminal: true,
       },
@@ -534,6 +540,7 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
     expect((cfgApi['configPanelOn'] as () => boolean)()).toBe(true);
     expect((gitApi['workspaceGitOn'] as () => boolean)()).toBe(true);
     expect((gitApi['canCompactContext'] as () => boolean)()).toBe(true);
+    expect((usageApi['usageDashboardOn'] as () => boolean)()).toBe(true);
     expect((spApi['settingsPanelOn'] as () => boolean)()).toBe(true);
     expect((termApi['webTerminalOn'] as () => boolean)()).toBe(true);
   });

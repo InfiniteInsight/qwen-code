@@ -783,7 +783,7 @@ describe('GET /rc/workspaces (rc-workspace-scoping, #28)', () => {
     expect((await res.json()).code).toBe('scope_required');
   });
 
-  it('daemon down → 502 daemon_unavailable', async () => {
+  it('daemon down -> 502 daemon_unavailable', async () => {
     const ctx = await setup();
     await ctx.stub.crash();
     const res = await fetch(`${ctx.baseUrl}/rc/workspaces`, {
@@ -791,5 +791,323 @@ describe('GET /rc/workspaces (rc-workspace-scoping, #28)', () => {
     });
     expect(res.status).toBe(502);
     expect((await res.json()).code).toBe('daemon_unavailable');
+  });
+});
+
+describe('MCP lifecycle control & inspection (#329)', () => {
+  it('POST /rc/workspace/mcp/reload forwards forceReconnectAll and forceReconnectWhich and rejects conflicts', async () => {
+    const ctx = await setup();
+
+    const rAll = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/reload`, {
+      method: 'POST',
+      headers: authed(ctx.ownerToken),
+      body: JSON.stringify({ forceReconnectAll: true }),
+    });
+    expect(rAll.status).toBe(200);
+    expect(ctx.stub.lastMcpReloadBody).toEqual({ forceReconnectAll: true });
+
+    const rWhich = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/reload`, {
+      method: 'POST',
+      headers: authed(ctx.ownerToken),
+      body: JSON.stringify({ forceReconnectWhich: ['docs', 'memory'] }),
+    });
+    expect(rWhich.status).toBe(200);
+    expect(ctx.stub.lastMcpReloadBody).toEqual({
+      forceReconnectWhich: ['docs', 'memory'],
+    });
+
+    const rConflict = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/reload`, {
+      method: 'POST',
+      headers: authed(ctx.ownerToken),
+      body: JSON.stringify({
+        forceReconnectAll: true,
+        forceReconnectWhich: ['docs'],
+      }),
+    });
+    expect(rConflict.status).toBe(400);
+    expect((await rConflict.json()).code).toBe(
+      'conflicting_force_reconnect_options',
+    );
+
+    const rBadWhich = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/reload`, {
+      method: 'POST',
+      headers: authed(ctx.ownerToken),
+      body: JSON.stringify({ forceReconnectWhich: ['docs', 42] }),
+    });
+    expect(rBadWhich.status).toBe(400);
+    expect((await rBadWhich.json()).code).toBe('invalid_force_reconnect_which');
+  });
+
+  it('GET /rc/workspace/mcp/:server/tools and /resources allow WRITE, validate name length, and map 404 to 502', async () => {
+    const ctx = await setup({
+      mcpToolsResult: {
+        v: 1,
+        workspaceCwd: '/stub/workspace',
+        serverName: 'memory',
+        initialized: true,
+        acpChannelLive: true,
+        tools: [{ name: 'mem_get', description: 'Read key', isValid: true }],
+      },
+      mcpResourcesResult: {
+        v: 1,
+        workspaceCwd: '/stub/workspace',
+        serverName: 'memory',
+        initialized: true,
+        acpChannelLive: true,
+        resources: [{ uri: 'mem://notes', name: 'Notes', mimeType: 'text/plain' }],
+      },
+    });
+    const { token: readToken } = await ctx.store.issue(['session:read'], 'r');
+
+    // session:read denied (WRITE floor)
+    const rDenied = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/memory/tools`, {
+      headers: authed(readToken),
+    });
+    expect(rDenied.status).toBe(403);
+
+    // WRITE allowed for tools & resources
+    const rTools = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/memory/tools`, {
+      headers: authed(ctx.writeToken),
+    });
+    expect(rTools.status).toBe(200);
+    expect((await rTools.json()).tools).toHaveLength(1);
+    expect(ctx.stub.lastMcpToolsServer).toBe('memory');
+
+    const rRes = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/memory/resources`, {
+      headers: authed(ctx.writeToken),
+    });
+    expect(rRes.status).toBe(200);
+    expect((await rRes.json()).resources).toHaveLength(1);
+    expect(ctx.stub.lastMcpResourcesServer).toBe('memory');
+
+    // Overlong server name (> 256 chars) -> 400 invalid_server_name
+    const overlong = 'a'.repeat(257);
+    const rLong = await fetch(
+      `${ctx.baseUrl}/rc/workspace/mcp/${overlong}/tools`,
+      { headers: authed(ctx.writeToken) },
+    );
+    expect(rLong.status).toBe(400);
+    expect((await rLong.json()).code).toBe('invalid_server_name');
+
+    // Blank server name -> 400 invalid_server_name
+    const rBlank = await fetch(
+      `${ctx.baseUrl}/rc/workspace/mcp/%20%20/resources`,
+      { headers: authed(ctx.writeToken) },
+    );
+    expect(rBlank.status).toBe(400);
+    expect((await rBlank.json()).code).toBe('invalid_server_name');
+  });
+
+  it('maps 404 on tools and resources to 502 mcp_tools_unsupported / mcp_resources_unsupported', async () => {
+    const ctx = await setup({ mcpToolsStatus: 404, mcpResourcesStatus: 404 });
+    const rTools = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/docs/tools`, {
+      headers: authed(ctx.writeToken),
+    });
+    expect(rTools.status).toBe(502);
+    expect((await rTools.json()).code).toBe('mcp_tools_unsupported');
+
+    const rRes = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/docs/resources`, {
+      headers: authed(ctx.writeToken),
+    });
+    expect(rRes.status).toBe(502);
+    expect((await rRes.json()).code).toBe('mcp_resources_unsupported');
+  });
+
+  it('POST /rc/workspace/mcp/initialize is OWNER-only and audited', async () => {
+    const ctx = await setup({ mcpInitializeResult: { accepted: true } });
+    const rWrite = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/initialize`, {
+      method: 'POST',
+      headers: authed(ctx.writeToken),
+      body: '{}',
+    });
+    expect(rWrite.status).toBe(403);
+    expect(ctx.stub.mcpInitializeCalls).toBe(0);
+
+    const rOwner = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/initialize`, {
+      method: 'POST',
+      headers: authed(ctx.ownerToken),
+      body: '{}',
+    });
+    expect(rOwner.status).toBe(200);
+    expect(await rOwner.json()).toEqual({ accepted: true });
+    expect(ctx.stub.mcpInitializeCalls).toBe(1);
+
+    const rows = (await auditRows()).filter(
+      (r) => r.action === 'workspace_mcp_initialized',
+    );
+    expect(rows).toHaveLength(1);
+  });
+
+  it('POST /rc/workspace/mcp/:server/restart validates entryIndex, requires OWNER, and audits', async () => {
+    const ctx = await setup();
+
+    const rWrite = await fetch(
+      `${ctx.baseUrl}/rc/workspace/mcp/docs/restart`,
+      {
+        method: 'POST',
+        headers: authed(ctx.writeToken),
+        body: '{}',
+      },
+    );
+    expect(rWrite.status).toBe(403);
+
+    const rBadEntry = await fetch(
+      `${ctx.baseUrl}/rc/workspace/mcp/docs/restart`,
+      {
+        method: 'POST',
+        headers: authed(ctx.ownerToken),
+        body: JSON.stringify({ entryIndex: -1 }),
+      },
+    );
+    expect(rBadEntry.status).toBe(400);
+    expect((await rBadEntry.json()).code).toBe('invalid_entry_index');
+
+    const rOk = await fetch(`${ctx.baseUrl}/rc/workspace/mcp/docs/restart`, {
+      method: 'POST',
+      headers: authed(ctx.ownerToken),
+      body: JSON.stringify({ entryIndex: '*' }),
+    });
+    expect(rOk.status).toBe(200);
+    expect(await rOk.json()).toMatchObject({
+      serverName: 'docs',
+      restarted: true,
+    });
+    expect(ctx.stub.lastMcpRestart).toEqual({ server: 'docs', entryIndex: '*' });
+
+    const rows = (await auditRows()).filter(
+      (r) => r.action === 'workspace_mcp_server_restarted',
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].detail).toEqual({ name: 'docs', entryIndex: '*' });
+  });
+
+  it('POST /rc/workspace/mcp/:server/action prefers durable enable/disable, falls back on 404, and preserves 409 mcp_excluded_by_pattern', async () => {
+    // 1. Durable workspace toggle
+    const ctx1 = await setup();
+    const rDisable = await fetch(
+      `${ctx1.baseUrl}/rc/workspace/mcp/docs/action`,
+      {
+        method: 'POST',
+        headers: authed(ctx1.ownerToken),
+        body: JSON.stringify({ action: 'disable', scope: 'workspace' }),
+      },
+    );
+    expect(rDisable.status).toBe(200);
+    expect(ctx1.stub.lastMcpConfigToggle).toMatchObject({
+      scope: 'workspace',
+      server: 'docs',
+      action: 'disable',
+    });
+
+    // 2. Durable user toggle
+    const rUserEnable = await fetch(
+      `${ctx1.baseUrl}/rc/workspace/mcp/docs/action`,
+      {
+        method: 'POST',
+        headers: authed(ctx1.ownerToken),
+        body: JSON.stringify({ action: 'enable', scope: 'user' }),
+      },
+    );
+    expect(rUserEnable.status).toBe(200);
+    expect(ctx1.stub.lastMcpConfigToggle).toMatchObject({
+      scope: 'user',
+      server: 'docs',
+      action: 'enable',
+    });
+
+    // 3. Approve / authenticate / clear-auth relay authUrl/pending/messages without auditing authUrl
+    const ctxAuth = await setup({
+      mcpManageResult: {
+        serverName: 'oauth-srv',
+        action: 'authenticate',
+        ok: true,
+        pending: true,
+        authUrl: 'https://auth.example.com/start?secret=tok123',
+        messages: ['Complete OAuth in your browser'],
+      },
+    });
+    const rAuth = await fetch(
+      `${ctxAuth.baseUrl}/rc/workspace/mcp/oauth-srv/action`,
+      {
+        method: 'POST',
+        headers: authed(ctxAuth.ownerToken),
+        body: JSON.stringify({ action: 'authenticate' }),
+      },
+    );
+    expect(rAuth.status).toBe(200);
+    expect(await rAuth.json()).toMatchObject({
+      serverName: 'oauth-srv',
+      action: 'authenticate',
+      pending: true,
+      authUrl: 'https://auth.example.com/start?secret=tok123',
+      messages: ['Complete OAuth in your browser'],
+    });
+    const actionRows = (await auditRows()).filter(
+      (r) => r.action === 'workspace_mcp_server_action',
+    );
+    expect(actionRows.some((r) => (r.detail as Record<string, unknown>)?.name === 'oauth-srv')).toBe(true);
+    expect(JSON.stringify(actionRows)).not.toContain('secret=tok123');
+
+    // 4. Fallback to manageMcpServer when durable config route returns bare 404
+    const ctxFallback = await setup({ mcpConfigToggleStatus: 404 });
+    const rFb = await fetch(
+      `${ctxFallback.baseUrl}/rc/workspace/mcp/legacy/action`,
+      {
+        method: 'POST',
+        headers: authed(ctxFallback.ownerToken),
+        body: JSON.stringify({ action: 'enable' }),
+      },
+    );
+    expect(rFb.status).toBe(200);
+    expect(ctxFallback.stub.lastMcpManage).toEqual({
+      server: 'legacy',
+      action: 'enable',
+    });
+
+    // 5. Preserve 409 mcp_excluded_by_pattern with patterns
+    const ctxExcl = await setup({
+      mcpConfigToggleStatus: 409,
+      mcpConfigToggleErrorBody: {
+        code: 'mcp_excluded_by_pattern',
+        error: 'Server is excluded by policy pattern',
+        patterns: ['blocked-*'],
+      },
+    });
+    const rExcl = await fetch(
+      `${ctxExcl.baseUrl}/rc/workspace/mcp/blocked-db/action`,
+      {
+        method: 'POST',
+        headers: authed(ctxExcl.ownerToken),
+        body: JSON.stringify({ action: 'enable' }),
+      },
+    );
+    expect(rExcl.status).toBe(409);
+    expect(await rExcl.json()).toEqual({
+      error: 'Server is excluded by policy pattern',
+      code: 'mcp_excluded_by_pattern',
+      patterns: ['blocked-*'],
+    });
+
+    // 6. Reject invalid action / scope / non-OWNER
+    const rWrite = await fetch(
+      `${ctxExcl.baseUrl}/rc/workspace/mcp/docs/action`,
+      {
+        method: 'POST',
+        headers: authed(ctxExcl.writeToken),
+        body: JSON.stringify({ action: 'enable' }),
+      },
+    );
+    expect(rWrite.status).toBe(403);
+
+    const rBadAction = await fetch(
+      `${ctxExcl.baseUrl}/rc/workspace/mcp/docs/action`,
+      {
+        method: 'POST',
+        headers: authed(ctxExcl.ownerToken),
+        body: JSON.stringify({ action: 'nuke' }),
+      },
+    );
+    expect(rBadAction.status).toBe(400);
+    expect((await rBadAction.json()).code).toBe('invalid_mcp_action');
   });
 });
