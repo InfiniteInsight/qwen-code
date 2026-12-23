@@ -52,6 +52,128 @@ import {
 
 const MAX_AGENT_SIDECAR_CACHE_ENTRIES = 20;
 const MAX_AGENT_SIDECAR_READ_CONCURRENCY = 8;
+
+/**
+ * Maximum preview length for single-string agent fields (`prompt`,
+ * `latestText`, `latestThought`) serialized over ACP JSON-RPC snapshots.
+ * Full transcripts remain untouched on disk for `/tasks/:taskId/output`
+ * and `/agent-transcript`.
+ */
+export const MAX_TASK_TEXT_PREVIEW_CHARS = 4_000;
+
+const TRUNCATION_ELLIPSIS = '...';
+const MIN_PARTIAL_MESSAGE_BUDGET_CHARS = 64;
+
+interface AgentMessageBounds {
+  maxMessages: number;
+  maxMessageChars: number;
+  maxTotalMessageChars: number;
+}
+
+interface SerializeAgentTaskOptions extends Partial<AgentMessageBounds> {
+  includeMessages?: boolean;
+}
+
+/**
+ * Message bounds for active/paused agent tasks in `GET /session/:id/tasks`.
+ * Terminal agent tasks omit `messages` altogether in `/tasks` (their summary,
+ * `latestText`, `stats`, and `recentActivities` remain present, and full
+ * transcripts remain on disk and in `/agents` or `/tasks/:id/output`).
+ */
+const TASKS_ACTIVE_AGENT_MESSAGE_LIMITS: AgentMessageBounds = {
+  maxMessages: 6,
+  maxMessageChars: 2_000,
+  maxTotalMessageChars: 8_000,
+};
+
+/**
+ * Message bounds for live and disk-sidecar agent entries in
+ * `GET /session/:id/agents`.
+ */
+const AGENTS_STATUS_MESSAGE_LIMITS: AgentMessageBounds = {
+  maxMessages: 16,
+  maxMessageChars: 4_000,
+  maxTotalMessageChars: 24_000,
+};
+
+function isTerminalAgentStatus(status: AgentTask['status']): boolean {
+  return (
+    status === 'completed' || status === 'failed' || status === 'cancelled'
+  );
+}
+
+/** Keeps the leading `maxChars` of `text`, appending `...` when truncated. */
+function truncateHead(
+  text: string | undefined,
+  maxChars: number,
+): string | undefined {
+  if (text === undefined || text.length <= maxChars) return text;
+  if (maxChars <= TRUNCATION_ELLIPSIS.length) {
+    return text.slice(0, Math.max(0, maxChars));
+  }
+  return `${text.slice(0, maxChars - TRUNCATION_ELLIPSIS.length)}${TRUNCATION_ELLIPSIS}`;
+}
+
+/** Keeps the trailing `maxChars` of `text`, prefixing `...` when truncated. */
+function truncateTail(
+  text: string | undefined,
+  maxChars: number,
+): string | undefined {
+  if (text === undefined || text.length <= maxChars) return text;
+  if (maxChars <= TRUNCATION_ELLIPSIS.length) {
+    return text.slice(-Math.max(0, maxChars));
+  }
+  return `${TRUNCATION_ELLIPSIS}${text.slice(-(maxChars - TRUNCATION_ELLIPSIS.length))}`;
+}
+
+/**
+ * Bounds an agent's serialized `messages[]` window to the most recent tail
+ * while enforcing per-message and total character budgets. Small transcripts
+ * within the budgets pass through unmodified.
+ */
+function boundAgentMessages(
+  messages: readonly BackgroundAgentMessage[],
+  bounds: AgentMessageBounds,
+): BackgroundAgentMessage[] {
+  if (
+    messages.length === 0 ||
+    bounds.maxMessages <= 0 ||
+    bounds.maxMessageChars <= 0 ||
+    bounds.maxTotalMessageChars <= 0
+  ) {
+    return [];
+  }
+  const tail =
+    messages.length > bounds.maxMessages
+      ? messages.slice(-bounds.maxMessages)
+      : messages;
+  const boundedReversed: BackgroundAgentMessage[] = [];
+  let remainingChars = bounds.maxTotalMessageChars;
+  for (let i = tail.length - 1; i >= 0 && remainingChars > 0; i--) {
+    const msg = tail[i]!;
+    if (
+      boundedReversed.length > 0 &&
+      msg.content.length > remainingChars &&
+      remainingChars < MIN_PARTIAL_MESSAGE_BUDGET_CHARS
+    ) {
+      break;
+    }
+    const perMessageBudget = Math.min(bounds.maxMessageChars, remainingChars);
+    const content =
+      msg.content.length <= perMessageBudget
+        ? msg.content
+        : msg.role === 'user'
+          ? (truncateHead(msg.content, perMessageBudget) ?? '')
+          : (truncateTail(msg.content, perMessageBudget) ?? '');
+    remainingChars -= content.length;
+    boundedReversed.push({
+      ...msg,
+      content,
+    });
+  }
+  boundedReversed.reverse();
+  return boundedReversed;
+}
 const agentSidecarCache = new Map<
   string,
   {
@@ -181,6 +303,7 @@ function computePauseBlockedReason(entry: AgentTask): string | undefined {
 function serializeAgentTask(
   entry: AgentTask,
   now: number,
+  opts?: SerializeAgentTaskOptions,
 ): ServeSessionAgentTaskStatus {
   const pauseBlockedReason = computePauseBlockedReason(entry);
   const canPause =
@@ -196,37 +319,59 @@ function serializeAgentTask(
     : (diskTranscript?.messages ?? []);
   const liveThought = entry.liveThought || diskTranscript?.liveThought;
   const liveText = entry.liveText || diskTranscript?.liveText;
-  const messages: BackgroundAgentMessage[] = baseMessages.map((m) => ({
-    ...m,
-  }));
-  if (entry.status === 'running') {
-    if (liveThought && liveThought.trim().length > 0) {
-      messages.push({
-        role: 'assistant',
-        content: liveThought,
-        timestamp: now,
-        thought: true,
-        streaming: true,
-      });
+  const includeMessages = opts?.includeMessages !== false;
+  let messages: BackgroundAgentMessage[] = [];
+  if (includeMessages) {
+    const rawMessages: BackgroundAgentMessage[] = baseMessages.map((m) => ({
+      ...m,
+    }));
+    if (entry.status === 'running') {
+      if (liveThought && liveThought.trim().length > 0) {
+        rawMessages.push({
+          role: 'assistant',
+          content: liveThought,
+          timestamp: now,
+          thought: true,
+          streaming: true,
+        });
+      }
+      if (liveText && liveText.trim().length > 0) {
+        rawMessages.push({
+          role: 'assistant',
+          content: liveText,
+          timestamp: now,
+          streaming: true,
+        });
+      }
     }
-    if (liveText && liveText.trim().length > 0) {
-      messages.push({
-        role: 'assistant',
-        content: liveText,
-        timestamp: now,
-        streaming: true,
-      });
-    }
+    messages = boundAgentMessages(rawMessages, {
+      maxMessages:
+        opts?.maxMessages ?? AGENTS_STATUS_MESSAGE_LIMITS.maxMessages,
+      maxMessageChars:
+        opts?.maxMessageChars ?? AGENTS_STATUS_MESSAGE_LIMITS.maxMessageChars,
+      maxTotalMessageChars:
+        opts?.maxTotalMessageChars ??
+        AGENTS_STATUS_MESSAGE_LIMITS.maxTotalMessageChars,
+    });
   }
-  const latestText =
+  const latestText = truncateTail(
     liveText ||
-    entry.latestText ||
-    entry.result ||
-    findLatestAssistantContent(baseMessages, false);
-  const latestThought =
+      entry.latestText ||
+      entry.result ||
+      findLatestAssistantContent(baseMessages, false),
+    MAX_TASK_TEXT_PREVIEW_CHARS,
+  );
+  const latestThought = truncateTail(
     liveThought ||
-    entry.latestThought ||
-    findLatestAssistantContent(baseMessages, true);
+      entry.latestThought ||
+      findLatestAssistantContent(baseMessages, true),
+    MAX_TASK_TEXT_PREVIEW_CHARS,
+  );
+  const prompt = truncateHead(
+    entry.prompt ??
+      (baseMessages[0]?.role === 'user' ? baseMessages[0].content : undefined),
+    MAX_TASK_TEXT_PREVIEW_CHARS,
+  );
   const activityPhase =
     entry.activityPhase ??
     (entry.status === 'running'
@@ -271,13 +416,7 @@ function serializeAgentTask(
           })),
         }
       : {}),
-    ...optionalField(
-      'prompt',
-      entry.prompt ??
-        (baseMessages[0]?.role === 'user'
-          ? baseMessages[0].content
-          : undefined),
-    ),
+    ...optionalField('prompt', prompt),
     ...optionalField('toolUseId', entry.toolUseId),
     ...optionalField('activityPhase', activityPhase),
     ...optionalField('latestText', latestText),
@@ -477,7 +616,15 @@ export function buildSessionTasksStatus(
     ...config
       .getBackgroundTaskRegistry()
       .getAll()
-      .map((entry) => serializeAgentTask(entry, now)),
+      .map((entry) =>
+        serializeAgentTask(
+          entry,
+          now,
+          isTerminalAgentStatus(entry.status)
+            ? { includeMessages: false }
+            : { includeMessages: true, ...TASKS_ACTIVE_AGENT_MESSAGE_LIMITS },
+        ),
+      ),
     ...config
       .getBackgroundShellRegistry()
       .getAll()
@@ -627,12 +774,24 @@ export async function buildSessionAgentsStatus(
         );
         const diskTranscript = readTranscriptMessagesSync(outputFile, false);
         const diskMessages = diskTranscript.messages;
-        const latestText = findLatestAssistantContent(diskMessages, false);
-        const latestThought = findLatestAssistantContent(diskMessages, true);
-        const initialPrompt =
+        const latestText = truncateTail(
+          findLatestAssistantContent(diskMessages, false),
+          MAX_TASK_TEXT_PREVIEW_CHARS,
+        );
+        const latestThought = truncateTail(
+          findLatestAssistantContent(diskMessages, true),
+          MAX_TASK_TEXT_PREVIEW_CHARS,
+        );
+        const initialPrompt = truncateHead(
           diskMessages[0]?.role === 'user'
             ? diskMessages[0].content
-            : undefined;
+            : undefined,
+          MAX_TASK_TEXT_PREVIEW_CHARS,
+        );
+        const boundedMessages = boundAgentMessages(
+          diskMessages,
+          AGENTS_STATUS_MESSAGE_LIMITS,
+        );
         agents.set(meta.agentId, {
           kind: 'agent',
           id: meta.agentId,
@@ -670,7 +829,7 @@ export async function buildSessionAgentsStatus(
           ...optionalField('depth', meta.depth),
           ...optionalField('latestText', latestText),
           ...optionalField('latestThought', latestThought),
-          ...(diskMessages.length > 0 ? { messages: diskMessages } : {}),
+          ...(boundedMessages.length > 0 ? { messages: boundedMessages } : {}),
         });
       }),
     ),
@@ -696,7 +855,13 @@ export async function buildSessionAgentsStatus(
   }
 
   for (const entry of config.getBackgroundTaskRegistry().getAll()) {
-    agents.set(entry.id, serializeAgentTask(entry, now));
+    agents.set(
+      entry.id,
+      serializeAgentTask(entry, now, {
+        includeMessages: true,
+        ...AGENTS_STATUS_MESSAGE_LIMITS,
+      }),
+    );
   }
 
   return {
