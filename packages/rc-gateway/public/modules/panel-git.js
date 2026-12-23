@@ -714,8 +714,7 @@
 
       const shaBtn = document.createElement('button');
       shaBtn.type = 'button';
-      shaBtn.className = 'git-file-head';
-      shaBtn.style.padding = '0';
+      shaBtn.className = 'git-file-head git-log-head';
       shaBtn.setAttribute(
         'aria-expanded',
         String(gitState.expandedSha === c.sha),
