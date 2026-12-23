@@ -13,6 +13,10 @@ import { JSDOM } from 'jsdom';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, '..', 'public', 'index.html'), 'utf8');
+const diagStorageModuleJs = readFileSync(
+  join(here, '..', 'public', 'modules', 'panel-diag-storage.js'),
+  'utf8',
+);
 
 function extract(name: string): string {
   const start = html.search(new RegExp(`\\n {6}(async )?function ${name}\\(`));
@@ -20,6 +24,18 @@ function extract(name: string): string {
   const end = html.indexOf('\n      }\n', start);
   expect(end).toBeGreaterThan(start);
   return html.slice(start, end + '\n      }\n'.length);
+}
+
+function extractStorage(name: string): string {
+  const start = diagStorageModuleJs.search(
+    new RegExp(`\\n {2}(async )?function ${name}\\(`),
+  );
+  expect(start, `function ${name} in panel-diag-storage.js`).toBeGreaterThan(
+    -1,
+  );
+  const end = diagStorageModuleJs.indexOf('\n  }\n', start);
+  expect(end).toBeGreaterThan(start);
+  return diagStorageModuleJs.slice(start, end + '\n  }\n'.length);
 }
 
 describe('public/index.html model health & storage cleanup UI (#319)', () => {
@@ -33,6 +49,8 @@ describe('public/index.html model health & storage cleanup UI (#319)', () => {
       if (!code.trim()) continue;
       expect(() => new vm.Script(code)).not.toThrow();
     }
+    expect(() => new vm.Script(diagStorageModuleJs)).not.toThrow();
+    expect(html).toContain('/ui/modules/panel-diag-storage.js');
   });
 
   it('matches model health routes and renders health + residency pills safely', () => {
@@ -161,15 +179,21 @@ describe('public/index.html model health & storage cleanup UI (#319)', () => {
       'renderDaemonStorageData',
       'renderDaemonCleanupResult',
     ];
+    const capsObj = {
+      remoteControl: { daemonStorageCleanup: true, ownerScope: true },
+    };
     const sandbox: Record<string, unknown> = {
       document: doc,
       $,
-      caps: {
-        remoteControl: { daemonStorageCleanup: true, ownerScope: true },
+      caps: capsObj,
+      ctx: {
+        get caps() {
+          return capsObj;
+        },
       },
     };
     vm.runInNewContext(
-      fns.map(extract).join('\n') +
+      fns.map(extractStorage).join('\n') +
         fns.map((n) => `\nthis.${n} = ${n};`).join(''),
       sandbox,
     );

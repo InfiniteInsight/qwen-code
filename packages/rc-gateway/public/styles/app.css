@@ -1,0 +1,4815 @@
+/* Core qwen-rc web viewer styles (extracted from public/index.html). */
+
+/* The g1 shell (#117): a dark, full-bleed application frame instead of the
+   centred light column this page shipped as. The shell owns the page grid
+   (bar over a body row of rail + middle column), the dark ground, and the
+   three named containers the region tasks fill. No region's content lives
+   here. */
+/* The sheet draws the shell as a fixed viewport frame
+   (html,body{height:100%} with body{overflow:hidden}). The shell does not
+   copy that: #pane-ops, #pane-settings and #pane-diag have no scroller of
+   their own and scroll with the document today, so clipping the document
+   would make everything below their fold unreachable. The shell fills the
+   viewport and grows with the page instead. A definite height here would
+   also let the flex items shrink below their content, which is the same
+   class of failure that made the bounded conversation column be reverted. */
+/* #177. The g1 sheet's palette, named once. Every value is the sheet's
+   own (g1-ops-console-drawer-1to1.html), so a rule that uses one of these
+   is drawing the sheet rather than a near miss of it. The page still
+   carries older literal hexes in rules this pass did not need to touch;
+   new and restyled rules use the names.
+   color-scheme is what makes the browser's own parts of a control (the
+   select's open list, the date picker's icon, checkboxes, scrollbars)
+   render for a dark page. Without it those parts stay light whatever the
+   author colours say, which is the mix of white and black this fixes. */
+:root {
+  color-scheme: dark;
+  /* Grounds, darkest to lightest: the page, a band (rail, drawer,
+     composer, every card), and a control or the bar. */
+  --g1-page: #0d1117;
+  --g1-band: #10151c;
+  --g1-raise: #161b22;
+  /* The rule between bands, and a control's edge. */
+  --g1-line: #21262d;
+  --g1-edge: #30363d;
+  /* Ink, brightest to dimmest. On the band ground, ink, ink-mid and
+     ink-lo all clear 4.5:1 and are fit for body text; ink-dim measures
+     3.99:1 and is for small labels only, which is how the sheet uses it. */
+  --g1-ink-hi: #e6edf3;
+  --g1-ink: #cbd5e1;
+  --g1-ink-mid: #8b949e;
+  --g1-ink-lo: #7d8590;
+  --g1-ink-dim: #6e7681;
+  --g1-accent: #1f6feb;
+  --g1-link: #58a6ff;
+  --g1-warn: #d29922;
+  /* #180. The rail's selected-row ground, and the tint the sheet gives
+     the one verb that destroys something (its .ic.end). */
+  --g1-on: #1f2937;
+  --g1-danger: #f38ba8;
+  /* Canonical status-dot palette shared by #h1-status, #past-list,
+     #live-strip, #agents-chip, and #agents-sheet. */
+  --g1-dot-idle: #3fb950;
+  --g1-dot-run: var(--g1-link);
+  --g1-dot-wait: var(--g1-warn);
+  --g1-dot-bg: #a371f7;
+  --g1-dot-off: #f85149;
+  --g1-dot-dim: var(--g1-ink-dim);
+}
+body {
+  font-family: system-ui, sans-serif;
+  min-height: 100vh;
+  margin: 0;
+  background: #0d1117;
+  color: #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  /* #182. The installed app draws under a translucent status bar
+     (black-translucent) and, in landscape, beside the notch. These
+     insets are 0 in a desktop browser and in a phone's browser tab, so
+     the page is unchanged there. border-box keeps 100vh meaning the
+     viewport rather than the viewport plus the inset. */
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    0 env(safe-area-inset-left, 0px);
+}
+/* The pairing form is not a region and has nothing to fill it, so it keeps
+   the measure the page had before the shell went full-bleed. */
+#auth-gate {
+  max-width: 760px;
+  padding: 2rem 1rem;
+  /* body's old margin: 2rem auto centred this; as a flex item it would
+     otherwise sit flush left at its max-width. */
+  margin: 0 auto;
+}
+h1 {
+  font-size: 1.2rem;
+}
+section {
+  border: 1px solid var(--g1-line);
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+input {
+  padding: 0.4rem;
+  font: inherit;
+}
+button {
+  padding: 0.4rem 0.8rem;
+  font: inherit;
+  cursor: pointer;
+}
+/* Most of this page signals a request in flight by disabling the button
+   that started it, so a disabled button that still looks pressable reads
+   as a broken control rather than as a busy one. */
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+/* #177. Every native control in the app takes the sheet's control look:
+   raised ground, the edge rule, body ink. :where() keeps this at zero
+   specificity on purpose, so any rule that already names a control (the
+   composer's field and verbs, the rail's rows and filter, the bar's
+   search, the fork button) still wins without having to restate itself.
+   Checkboxes and radios are left to color-scheme: an author border or
+   background on one does not restyle the native box, it only risks a
+   half-styled one. */
+:where(#app-body)
+  :where(
+    button,
+    select,
+    textarea,
+    input:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color'])
+  ) {
+  color: var(--g1-ink);
+  background-color: var(--g1-raise);
+  border: 1px solid var(--g1-edge);
+  border-radius: 4px;
+}
+/* Chrome's default placeholder grey measured 4.11:1 on the composer's
+   field, under the 4.5:1 floor for text this size. */
+:where(#app-body) ::placeholder {
+  color: var(--g1-ink-lo);
+}
+/* A visible ring on the dark ground. The browser's own ring is a thin
+   dark-and-light pair that disappears against #10151c at a glance. */
+:where(#app-body)
+  :where(button, select, textarea, input, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--g1-link);
+  outline-offset: 1px;
+}
+/* An unstyled link is #0000ee, which is 1.95:1 on the band ground. */
+:where(#app-body) a {
+  color: var(--g1-link);
+}
+/* #186. The pinned card: what the agent is waiting on, pinned between
+   the transcript and the composer so it sits in the thumb zone and no
+   scroll of the transcript can carry it off. The amber edge still says
+   "this needs you". The card shrinks before the composer is pushed: its
+   body scrolls and its action rows never do, so Allow and Deny stay on
+   screen however long the command or however tall the keyboard. */
+/* 4px under the card (the region's padding) and 10px under its last row
+   rather than the drawn 8 and 14: the composer under it is 77px, which
+   leaves 43px of the bottom 120 for a 48px button, and these 8px are
+   what put the centre of Allow and Deny, where a thumb lands, inside
+   that zone. */
+.pcard {
+  flex: 0 1 auto;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 14px 10px;
+  background: var(--g1-raise);
+  border: 1px solid var(--g1-warn);
+  border-radius: 16px;
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  line-height: 1.35;
+}
+.pcard[hidden] {
+  display: none;
+}
+.pcard .pc-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+.pcard .pc-head > svg {
+  flex: none;
+}
+.pcard .pc-title {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pcard .pc-side {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+  white-space: nowrap;
+}
+.pcard .pc-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+/* The full command, never a preview: it wraps anywhere and scrolls
+   inside its own box past 120px, as drawn. */
+.pcard .pc-cmd {
+  flex: none;
+  margin: 0;
+  max-height: 120px;
+  overflow: auto;
+  padding: 10px 12px;
+  background: var(--g1-page);
+  border: 1px solid var(--g1-line);
+  border-radius: 10px;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--g1-ink-hi);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.pcard .pc-why {
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+.pcard .pc-why:empty,
+.pcard .pc-note:empty {
+  display: none;
+}
+.pcard .pc-note {
+  flex: none;
+  font-size: 13px;
+  color: var(--g1-warn);
+}
+.pcard .pc-actions {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* The daemon's own further choices (its "Always Allow in project: gh",
+   "for user: gh"), one 44px row that scrolls sideways like the
+   composer's tools, so a second or third choice costs no height. */
+.pcard .pc-extra {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pcard .pc-extra:empty {
+  display: none;
+}
+.pcard .pc-extra button {
+  flex: none;
+  white-space: nowrap;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--g1-edge);
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+  text-align: left;
+}
+.pcard .pc-row {
+  display: flex;
+  gap: 8px;
+}
+.pcard .pc-row button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pcard .pc-row .pc-deny {
+  border: 1px solid #f85149;
+  background: transparent;
+  color: #f85149;
+}
+.pcard .pc-row .pc-cancel {
+  border: 1px solid var(--g1-edge);
+  background: transparent;
+  color: var(--g1-ink-hi);
+  font-weight: 400;
+}
+.pcard .pc-row .pc-allow,
+.pcard .pc-row .pc-answer {
+  flex-grow: 2;
+  border: 0;
+  color: #fff;
+}
+.pcard .pc-row .pc-allow {
+  background: #238636;
+}
+.pcard .pc-row .pc-answer {
+  background: var(--g1-accent);
+}
+/* The question card: one question a page, its options as 48px rows. A
+   short detail (a size, a count) takes the column on the right as drawn;
+   a sentence goes under the label instead, because a sentence squeezed
+   into 40% of a phone's width is a column of three-word lines. */
+.pcard .pq-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pcard .pq-opt {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 6px 12px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 12px;
+  background: var(--g1-page);
+  cursor: pointer;
+}
+.pcard .pq-opt:has(input:checked) {
+  border-color: #388bfd;
+}
+.pcard .pq-opt input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--g1-link);
+}
+.pcard .pq-lbl {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pcard .pq-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+.pcard .pq-detail {
+  flex: none;
+  max-width: 40%;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pcard .pq-free {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+/* 16px, not the drawn 15: iOS zooms the page into any field under 16px
+   when it takes focus. */
+.pcard .pq-free input {
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 16px;
+}
+.pcard .pq-back {
+  width: 44px;
+  height: 44px;
+  margin: -12px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--g1-ink-hi);
+}
+.pcard .pq-back[hidden] {
+  display: none;
+}
+/* Answered: the card says how for a few seconds as one quiet line, so
+   the vote is seen to land without the thumb zone staying taken. */
+.pcard.retiring {
+  border-color: var(--g1-edge);
+  padding: 10px 14px;
+  gap: 4px;
+}
+.pcard.retiring > .pc-body,
+.pcard.retiring > .pc-actions,
+.pcard.retiring .pc-side {
+  display: none;
+}
+#log,
+#events,
+#audit,
+#sessions {
+  background: #111;
+  color: #ddd;
+  padding: 0.5rem;
+  height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+}
+#events {
+  height: 30vh;
+  color: #aee;
+}
+#audit {
+  height: 30vh;
+  color: #cea;
+}
+#sessions {
+  height: 30vh;
+  color: #ccd;
+}
+.token-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--g1-raise);
+  padding: 0.3rem 0;
+  font-size: 0.85rem;
+}
+.token-row span {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+/* The house tag for "which system this came from". The Commands panel
+   needs it because a merged list without the tag would read as one set
+   of facts (#95); the mic needs it because a control that borrows a
+   browser API must not read as the product's own engine (#97). */
+.cmd-kind {
+  font-size: 0.68rem;
+  border: 1px solid var(--g1-edge);
+  border-radius: 4px;
+  padding: 0 4px;
+  color: var(--g1-ink-lo);
+  margin-right: 0.4rem;
+}
+.cmd-count {
+  color: #888;
+  font-size: 0.8rem;
+  font-weight: 400;
+  margin-left: 0.5rem;
+}
+.search-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  border-bottom: 1px solid var(--g1-raise);
+  padding: 0.3rem 0;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+/* #177. A <dialog> takes the browser's Canvas colours, white on a light
+   scheme, so the model picker opened as a white sheet over the dark page.
+   Its rows are buttons that clear their own ground and border, so they
+   sit on this one. */
+#model-picker-dialog,
+#rename-dialog {
+  color: var(--g1-ink);
+}
+/* The model picker is a modal over the whole page, so its ground sits
+   one step lighter than a band: the dialog's bounds read against the
+   page and its own backdrop instead of melting into them. */
+#model-picker-dialog {
+  background: var(--g1-raise);
+}
+#rename-dialog {
+  background: var(--g1-band);
+}
+#rename-dialog::backdrop,
+#model-picker-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+#model-picker-rows .mp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-bottom: 1px solid var(--g1-line);
+  background: none;
+  color: inherit;
+  padding: 0.55rem 1rem;
+  cursor: pointer;
+  font: inherit;
+}
+#model-picker-rows .mp-row:hover {
+  background: var(--g1-on);
+}
+#model-picker-rows .mp-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#model-picker-rows .mp-name {
+  overflow-wrap: anywhere;
+}
+#model-picker-rows .mp-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#model-picker-rows .mp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  border: 1px solid var(--g1-edge);
+  color: var(--g1-ink-mid);
+  background: var(--g1-band);
+  white-space: nowrap;
+}
+#model-picker-rows .mp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--g1-dot-dim);
+}
+#model-picker-rows .mp-health-healthy {
+  color: #7ee787;
+  border-color: rgba(63, 185, 80, 0.45);
+  background: rgba(63, 185, 80, 0.12);
+}
+#model-picker-rows .mp-health-healthy .mp-dot {
+  background: var(--g1-dot-idle);
+}
+#model-picker-rows .mp-health-degraded {
+  color: #e3b341;
+  border-color: rgba(210, 153, 34, 0.5);
+  background: rgba(210, 153, 34, 0.14);
+}
+#model-picker-rows .mp-health-degraded .mp-dot {
+  background: var(--g1-warn);
+}
+#model-picker-rows .mp-health-unhealthy {
+  color: #ff7b72;
+  border-color: rgba(248, 81, 73, 0.5);
+  background: rgba(248, 81, 73, 0.14);
+}
+#model-picker-rows .mp-health-unhealthy .mp-dot {
+  background: var(--g1-dot-off);
+}
+#model-picker-rows .mp-residency-loaded {
+  color: #7ee787;
+  border-color: rgba(63, 185, 80, 0.35);
+}
+#model-picker-rows .mp-residency-loaded .mp-dot {
+  background: var(--g1-dot-idle);
+}
+#model-picker-rows .mp-residency-unloaded {
+  color: var(--g1-ink-lo);
+}
+#model-picker-rows .mp-subline {
+  font-size: 0.75rem;
+  color: var(--g1-ink-lo);
+  padding-left: 1.1rem;
+  overflow-wrap: anywhere;
+}
+.storage-dirs {
+  margin: 8px 0;
+  font-family: ui-monospace, monospace;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+.storage-dir-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--g1-line);
+}
+.storage-meta-list {
+  margin: 8px 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--g1-ink);
+}
+.storage-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin: 8px 0;
+}
+.storage-result-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--g1-line);
+  border-radius: 6px;
+  background: var(--g1-raise);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+/* #177. Every Operations, Settings and Diagnostics card is a band in
+   g1's sense: the band ground under the line rule. #187 (h1): a card is
+   a section of a panel screen now, always open under its own heading,
+   so there is nothing left to tap open and no summary to style. */
+.ops-card {
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  background: var(--g1-band);
+  border: 1px solid var(--g1-line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.ops-card > h2 {
+  margin: 0 0 4px;
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  font-weight: 600;
+}
+/* A row of a card's own controls wraps rather than running off a 360px
+   screen, and its controls take a thumb-sized height. The rows a loader
+   fills all carry an id and their own styles, so they are left alone. */
+.ops-card > div:not([id]):has(> input, > button, > select, > label) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.ops-card > div:not([id]) > button,
+.ops-card > div:not([id]) > input:not([type='checkbox'], [type='radio']),
+.ops-card > div:not([id]) > select,
+.ops-card > div:not([id]) > label > select,
+.ops-card > div:not([id]) > label > input:not([type='checkbox'], [type='radio']) {
+  min-height: 40px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+/* #190: a button a panel draws once its data has loaded (a row's
+   Revoke, Remove, Withdraw, ...) is as tall as the card's own controls,
+   not the ~30px the old pane's rows were. */
+#panel-body .ops-card button {
+  min-height: 40px;
+  box-sizing: border-box;
+}
+/* 16px: iOS zooms the page into any field under 16px when it takes
+   focus, and these are the fields a phone types into. */
+#panel-screen :where(input, select, textarea) {
+  font-size: 16px;
+}
+#panel-screen input[type='checkbox'],
+#panel-screen input[type='radio'] {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  accent-color: var(--g1-link);
+}
+/* #129: a turn of the watched conversation, tappable. A row of text that
+   takes the full width and a thumb-sized height. */
+#turns-body .turn-jump {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 2px 0;
+  padding: 6px 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+/* #321: turn row with bookmark star button */
+#turns-body .turn-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  margin: 2px 0;
+}
+#turns-body .turn-row .turn-jump {
+  flex: 1 1 auto;
+  margin: 0;
+}
+#turns-body .turn-row .turn-text {
+  flex: 1 1 auto;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+#turns-body .turn-bm {
+  flex: none;
+  min-width: 40px;
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+#turns-body .turn-bm[aria-pressed='true'] {
+  color: #f0c674;
+}
+/* #321: search scope toggle */
+.search-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 6px 0;
+  font-size: 0.9rem;
+}
+.search-stream-ws {
+  display: inline-block;
+  padding: 1px 6px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background: rgba(136, 192, 208, 0.16);
+  color: #88c0d0;
+  font-family: ui-monospace, monospace;
+  font-size: 0.78rem;
+}
+
+.ops-note {
+  color: var(--g1-ink-lo);
+  font-size: 0.85rem;
+  margin: 0.4rem 0;
+}
+.help-btn {
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  margin-left: 0.6rem;
+  border-radius: 50%;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: middle;
+}
+.help-text {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--g1-accent);
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.12);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+/* The shell grid: the bar sits over the middle column, and the column
+   stacks the panes. #185 (h1) took the rail out of the row at every
+   width: the conversation list is a screen of its own (#list-screen)
+   that the bar's title opens. */
+#app-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+/* The author display above would beat the UA rule for [hidden], so the app
+   would show before pairing. This is the same guard the sheet carries for
+   its hidden marker. */
+#app-body[hidden] {
+  display: none;
+}
+.shell-body {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 0;
+  min-height: 0;
+}
+/* #184: the column has no gutter of its own now. The Chat screen's
+   bands run edge to edge as drawn and keep their own insets, and the
+   panel screens take theirs on their own scroller (#panel-body). */
+.mid {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+/* #177. The shell task's call: all four panes (chat, ops, settings, diag)
+   share this one rule, and it was the white ground every light island on
+   the page sat on. It is now no ground at all, so a pane shows the page
+   ground behind it and each band inside it paints its own, which is how
+   the sheet builds the column. The ink is the sheet's body ink, so
+   anything that names no colour of its own reads on every band here.
+   The two light cards this pane colour used to excuse, .card at #fffbe6
+   and #status at #444, are restyled above with it.
+
+   #transcript's rows still name their own colours, and that is what makes
+   them safe, not this inherited value: #transcript sets background #111
+   below, and the old inherited #000 on it was 1.11:1. The only elements
+   that inherit are the virtualizer's own wrappers, which hold no text.
+   P126 measures every text-bearing element per band instead of leaving
+   that as a claim in a comment.
+   #187 (h1): the chat pane is the only pane left; the other three are
+   panel screens (#panel-screen), which carry the same ink. */
+#pane-chat {
+  background: transparent;
+  color: var(--g1-ink);
+}
+/* #184 (h1). The Chat screen is a frame the height of the screen: the
+   bar, the status line, the sheet, the to-do strip, the tools and the
+   composer each take what they draw, and the transcript takes the rest
+   (its rule is with the transcript's own styles). The screens over it
+   (More, a panel, the list) scroll inside their own frames rather than
+   with the document, which is what lets the document stop scrolling at
+   all. While the keyboard is up the
+   frame is the height it leaves (--app-h, #182). */
+body:has(> #app-body:not([hidden])) {
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+}
+@supports (height: 100dvh) {
+  body:has(> #app-body:not([hidden])) {
+    height: 100dvh;
+  }
+}
+:root.kb-open body:has(> #app-body:not([hidden])) {
+  height: var(--app-h, 100dvh);
+}
+#pane-chat {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+/* The bar: ≡ and ⋯ at 44px either side of the title, on the band. */
+#h1-bar {
+  flex: none;
+  height: 56px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  background: var(--g1-band);
+  border-bottom: 1px solid var(--g1-line);
+}
+#h1-bar > button {
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--g1-ink-hi);
+}
+#h1-bar > button:hover,
+#h1-bar > button[aria-expanded='true'] {
+  background: var(--g1-raise);
+}
+#h1-more,
+#h1-actions {
+  width: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#h1-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+#h1-title > svg {
+  flex: none;
+}
+/* Title over folder, so the bar says which folder this tab is in
+   without opening the list. Two lines at 19 + 14 fit the 44px the
+   buttons already take, so the bar did not grow. */
+#h1-title-col {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+#h1-title-text {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* #216: the folder reads as it does on a row and on the folder screen,
+   and gives way from its start, since the last folder names it. */
+#h1-folder {
+  max-width: 100%;
+  direction: rtl;
+  color: var(--g1-ink-lo);
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The ⋯ menu, under the button at the bar's right edge. */
+#h1-menu {
+  position: fixed;
+  top: calc(58px + env(safe-area-inset-top, 0px));
+  right: 8px;
+  z-index: 80;
+  width: 240px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--g1-raise);
+  border: 1px solid var(--g1-edge);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+#h1-menu[hidden],
+#h1-menu > [hidden],
+#h1-menu > .h1-off {
+  display: none;
+}
+#h1-menu [role='menuitem'] {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  text-align: left;
+}
+#h1-menu [role='menuitem']:hover,
+#h1-menu [role='menuitem']:focus {
+  background: var(--g1-on);
+}
+#h1-menu [role='menuitem'].danger {
+  color: #ff7b72;
+}
+/* A screen over the chat: More, and over it the panel screen a row
+   opens. Each has its own scroller and its own way back; the panel sits
+   over More so back from it lands on the row it came from. */
+#more-screen,
+#panel-screen {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  background: var(--g1-page);
+  color: var(--g1-ink);
+}
+#panel-screen {
+  z-index: 71;
+}
+#more-screen[hidden],
+#panel-screen[hidden],
+#panel-body > .panel[hidden] {
+  display: none;
+}
+.scr-head {
+  flex: none;
+  height: 56px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  background: var(--g1-band);
+  border-bottom: 1px solid var(--g1-line);
+  color: var(--g1-ink-hi);
+  font-size: 16px;
+}
+/* The drawn head's right-hand 44px, empty, so the title centres. */
+.scr-head > .scr-sp {
+  width: 44px;
+  flex: none;
+}
+.scr-head > button {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+}
+.scr-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 0 24px;
+}
+/* #187. More as drawn: groups 20px apart, a 12px uppercase head over
+   each, then 48px rows on the band with a rule above each, the label
+   taking the width, the value muted beside the chevron. */
+#more-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 12px 0 24px;
+}
+#more-screen .mgrp {
+  display: flex;
+  flex-direction: column;
+}
+#more-screen .grp {
+  padding: 4px 16px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--g1-ink-mid);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The path and the host keep their case: a path is case-sensitive. */
+#more-ws,
+#more-host {
+  text-transform: none;
+  letter-spacing: 0;
+}
+#more-screen .row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 0;
+  border-top: 1px solid var(--g1-line);
+  border-radius: 0;
+  background: var(--g1-band);
+  color: var(--g1-ink-hi);
+  text-align: left;
+}
+#more-screen .row .lbl {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 15px;
+}
+#more-screen .row .val {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#more-screen .row .chev {
+  flex: none;
+  color: var(--g1-ink-mid);
+}
+/* #192. A host action's row starts it rather than opening a screen, so
+   it draws no chevron; the empty box holds the chevron's place so its
+   value lines up with the rows above it. */
+#more-screen .row span.chev {
+  width: 16px;
+}
+/* A panel screen: the sentence that says what it is for, then its
+   cards, on the page ground with a 12px gutter. */
+#panel-body {
+  padding: 12px 12px 24px;
+}
+#dir-picker .lede,
+#archived-view .lede {
+  margin: 4px 4px 0;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+  line-height: 1.45;
+}
+#panel-body .lede {
+  margin: 0 4px 12px;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+  line-height: 1.45;
+}
+#panel-body .panel-go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+#panel-body .panel-go > button {
+  min-height: 44px;
+  border-radius: 10px;
+}
+/* Dictation and the idle switch: a label beside its control, 48px. */
+.ops-card .prow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+}
+.ops-card .prow select {
+  min-height: 40px;
+  max-width: 60%;
+}
+/* #190: the engine tag ends its row like the select does, so the house
+   tag's trailing gap (it was spacing it from the mic) goes. */
+.ops-card .prow .cmd-kind {
+  margin-right: 0;
+}
+#idle-suggest .st {
+  display: block;
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+}
+#idle-suggest .st:empty,
+#install-how[hidden] {
+  display: none;
+}
+#install-card p {
+  margin: 6px 0;
+  font-size: 15px;
+}
+#install-app {
+  min-height: 44px;
+  margin: 6px 0;
+  border-radius: 10px;
+}
+/* The status line: what the conversation is doing, in one row. */
+#h1-statusline {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  background: var(--g1-page);
+  border-bottom: 1px solid var(--g1-line);
+}
+#h1-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  text-align: left;
+}
+#h1-status .dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--g1-dot-dim);
+}
+#h1-status[data-state='idle'] .dot {
+  background: var(--g1-dot-idle);
+}
+#h1-status[data-state='run'] .dot {
+  background: var(--g1-dot-run);
+}
+#h1-status[data-state='wait'] .dot,
+#h1-status[data-state='paused'] .dot {
+  background: var(--g1-dot-wait);
+}
+#h1-status[data-state='paused'] .f {
+  flex: 0 100 auto;
+}
+/* #223: a run with no turn open. Distinct from `run` so a reader can tell
+   the process is still going after the answer finished, and not a second
+   shade of the turn's own blue. */
+#h1-status[data-state='bg'] .dot {
+  background: var(--g1-dot-bg);
+}
+#h1-status[data-state='off'] .dot {
+  background: var(--g1-dot-off);
+}
+#h1-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--g1-ink-hi);
+  white-space: nowrap;
+}
+#h1-status[data-state='bg'] .f {
+  flex: 0 100 auto;
+}
+#h1-status .f {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#h1-status .f:empty {
+  display: none;
+}
+#h1-status .f::before {
+  content: '\00b7';
+  margin-right: 8px;
+}
+#h1-tokens,
+#h1-mode {
+  flex: none;
+}
+/* #190: no model named. Muted so it reads as an absence, and never cut,
+   since `no …` would say nothing at all. */
+#h1-model.none {
+  flex: none;
+  color: var(--g1-ink-dim);
+}
+#h1-status .sp {
+  flex: 1 1 0;
+}
+#h1-status > svg {
+  flex: none;
+}
+#h1-status[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+#reconnect {
+  flex: none;
+  width: 44px;
+  border: 0;
+  border-left: 1px solid var(--g1-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-warn);
+  font-size: 18px;
+}
+/* The inspector sheet, in place under the status line. Bounded, so it
+   can never push the composer off the screen however much it holds, and
+   the one band that gives way when the frame runs out (the keyboard up
+   with the sheet and the tools open): it shrinks and scrolls inside
+   itself before the composer would leave the screen. */
+#h1-sheet {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 55%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--g1-band);
+  border-bottom: 1px solid var(--g1-line);
+  color: var(--g1-ink-hi);
+  font-size: 13px;
+}
+#h1-sheet[hidden] {
+  display: none;
+}
+#h1-sheet-empty {
+  color: var(--g1-ink-mid);
+}
+#h1-sheet-empty[hidden] {
+  display: none;
+}
+#session-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+#session-footer .sh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 36px;
+}
+#session-footer .sh-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#session-footer .sh-lbl {
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+/* #190: the Model row's `no model`, muted as the status line's is. */
+#session-footer .none {
+  color: var(--g1-ink-mid);
+}
+#footer-model-name {
+  min-height: 36px;
+  max-width: 70%;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#session-footer .seg,
+#session-footer .seg-effort {
+  display: flex;
+  border: 1px solid var(--g1-edge);
+  border-radius: 8px;
+  overflow: hidden;
+}
+#session-footer .seg-effort {
+  flex-wrap: wrap;
+}
+#session-footer .seg button,
+#session-footer .seg-effort button {
+  flex: 1 1 0;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+}
+#session-footer .seg-effort button {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+#session-footer .seg button + button,
+#session-footer .seg-effort button + button {
+  border-left: 1px solid var(--g1-edge);
+}
+#session-footer .seg button[aria-pressed='true'],
+#session-footer .seg-effort button[aria-pressed='true'] {
+  background: var(--g1-accent);
+  color: #fff;
+}
+#session-footer .sh-ef-lbl,
+#session-footer .sh-ht-lbl {
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+#footer-tps {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+  white-space: nowrap;
+}
+#footer-tps:empty {
+  display: none;
+}
+#footer-mode-note:empty,
+#footer-effort-note:empty {
+  display: none;
+}
+#footer-mode-note,
+#footer-effort-note {
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+#session-footer .ctx-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--g1-line);
+  overflow: hidden;
+}
+#session-footer .ctx-bar > div {
+  height: 6px;
+  background: var(--g1-link);
+}
+/* #131: the prompt the running turn answers, one muted line. */
+#turn-prompt {
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#session-footer .cwd {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+#session-footer .keep {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+}
+#session-footer .keep input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--g1-link);
+}
+/* #192. A host action under the folder: its label, then "running"
+   muted, or "not running" with a 36px Start beside it. */
+#h1-host-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+#h1-host-acts[hidden] {
+  display: none;
+}
+#h1-host-acts .ha-go {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+#h1-host-acts .ha-state[data-running='true'],
+#h1-host-acts .ha-state[data-failed='true'] {
+  color: var(--g1-ink-mid);
+}
+#h1-host-acts .ha-state[data-failed='true'] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+#h1-host-acts button {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+}
+/* #212. The conversation's crashed or lost tab on the host: what
+   happened, a muted note, then Reopen, Dismiss and Remove, 44px each. */
+#h1-host-tab[hidden] {
+  display: none;
+}
+#host-tab-state {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+  color: var(--g1-danger);
+}
+#h1-host-tab[data-state='ghost'] #host-tab-state {
+  color: var(--g1-warn);
+}
+#host-tab-note {
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+#host-tab-note[hidden] {
+  display: none;
+}
+#h1-host-tab .ht-acts {
+  display: flex;
+  gap: 8px;
+}
+#h1-host-tab .ht-acts button {
+  flex: 1 1 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+}
+#h1-host-tab #host-tab-remove {
+  color: var(--g1-danger);
+}
+/* #278. Open a WSL host tab when the watched conversation has no live or
+   crashed host tab on screen. */
+#h1-open-host-tab[hidden] {
+  display: none;
+}
+#h1-open-host-tab .ha-go {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+#h1-open-host-tab .ha-state {
+  color: var(--g1-ink-mid);
+}
+#h1-open-host-tab button {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+}
+/* Conversation GUID + copy and workspace daemon reload/restart controls
+   inside #h1-sheet, rendered as a persistent sibling of #session-footer
+   so copy feedback, two-tap restart confirmation, and dead-daemon
+   recovery survive context/usage redraws and missing ctxInfo. */
+#h1-session-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#h1-session-meta[hidden],
+#h1-session-meta .sm-col[hidden],
+#h1-session-meta button[hidden],
+#h1-daemon-note[hidden] {
+  display: none;
+}
+#h1-session-meta .sm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 36px;
+}
+#h1-session-meta .sm-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#h1-session-meta .sm-lbl {
+  flex: none;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+#h1-session-meta .sm-id-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+}
+#h1-conv-guid {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--g1-ink-hi);
+  user-select: all;
+}
+#h1-session-meta .sm-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+#h1-session-meta button {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--g1-edge);
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  #h1-session-meta button {
+    transition: none;
+  }
+}
+#h1-session-meta button:hover:not([disabled]) {
+  background: var(--g1-raise);
+}
+#h1-session-meta button:focus-visible {
+  outline: 2px solid var(--g1-link);
+  outline-offset: 2px;
+}
+#h1-session-meta button[disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+#h1-conv-copy[data-copied='true'] {
+  border-color: var(--g1-link);
+  color: var(--g1-link);
+}
+#h1-session-meta button.sm-danger {
+  color: var(--g1-danger);
+}
+#h1-daemon-note {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--g1-ink-mid);
+  overflow-wrap: anywhere;
+}
+#h1-daemon-note[data-tone='error'] {
+  color: var(--g1-danger);
+}
+#h1-daemon-note[data-tone='warn'] {
+  color: var(--g1-warn);
+}
+/* #256. More > Host > Closed tabs: one entry per conversation, its
+   title, folder and how the tab ended, and a 44px Reopen. */
+#closed-tabs-note {
+  margin: 0 4px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--g1-warn);
+}
+#closed-tabs-note[hidden],
+#closed-tabs-empty[hidden] {
+  display: none;
+}
+#closed-tabs-empty {
+  margin: 0 4px;
+  font-size: 14px;
+  color: var(--g1-ink-mid);
+}
+#closed-tabs-list .ct-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: var(--g1-band);
+}
+#closed-tabs-list .ct-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#closed-tabs-list .ct-title {
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#closed-tabs-list .ct-folder,
+#closed-tabs-list .ct-how {
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The end of a path names the folder, so a long one loses its start
+   (as the list's and the header's folders do). */
+#closed-tabs-list .ct-folder {
+  direction: rtl;
+  text-align: left;
+}
+#closed-tabs-list .ct-entry button {
+  flex: none;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+}
+/* #257. More > Host > GitHub: the accounts the gateway can clone with,
+   and the device-flow code while a connection waits for GitHub. */
+#github-note {
+  margin: 0 4px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--g1-ink-mid);
+}
+#github-note p {
+  margin: 0 0 6px;
+}
+#github-note .gh-warn {
+  color: var(--g1-warn);
+}
+#github-note[hidden],
+#github-empty[hidden],
+#github-flow[hidden],
+#github-confirm[hidden] {
+  display: none;
+}
+#github-empty {
+  margin: 0 4px 12px;
+  font-size: 14px;
+  color: var(--g1-ink-mid);
+}
+#github-accounts .gh-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: var(--g1-band);
+}
+#github-accounts .gh-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#github-accounts .gh-login {
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+#github-accounts .gh-how,
+#github-accounts .gh-err {
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#github-accounts .gh-err {
+  color: var(--g1-warn);
+}
+#github-panel-body button,
+#github-accounts .gh-entry button,
+#github-flow button,
+#github-confirm button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+}
+#github-accounts .gh-entry button {
+  flex: none;
+}
+#github-connect {
+  margin: 12px 4px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--g1-ink-mid);
+}
+#github-flow,
+#github-confirm {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--g1-band);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+  line-height: 1.4;
+}
+#github-flow .gh-code {
+  margin: 8px 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  user-select: all;
+  -webkit-user-select: all;
+  overflow-wrap: anywhere;
+}
+#github-flow .gh-actions,
+#github-confirm .gh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+#github-flow a.gh-open,
+#github-note a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--g1-link, var(--g1-ink-hi));
+  text-decoration: underline;
+}
+#github-flow .gh-sub {
+  font-size: 13px;
+  color: var(--g1-ink-mid);
+  margin-top: 6px;
+}
+#github-flow .gh-warn {
+  font-size: 13px;
+  color: var(--g1-warn);
+  margin-top: 6px;
+}
+#github-connect p {
+  margin: 0 0 6px;
+}
+#github-connect .gh-warn {
+  color: var(--g1-warn);
+}
+#github-connect code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+#new-session-note {
+  margin: 6px 4px 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--g1-warn);
+}
+#new-session-note[hidden] {
+  display: none;
+}
+#github-connect a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--g1-link, var(--g1-ink-hi));
+  text-decoration: underline;
+}
+/* #257. Clone from GitHub: a screen over the folder screen (z-index 74),
+   under the toasts (76) so a refusal of the conversation's start is
+   seen. Findings wrap in full: a command is never cut short. */
+#gh-clone {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 75;
+  display: flex;
+  flex-direction: column;
+  background: var(--g1-page);
+}
+#gh-clone[hidden] {
+  display: none;
+}
+:root.kb-open #gh-clone {
+  bottom: auto;
+  height: calc(var(--app-h, 100dvh) - env(safe-area-inset-top, 0px));
+}
+:root:has(#gh-clone:not([hidden])) #h1-toasts {
+  position: fixed;
+  z-index: 76;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+@media (min-width: 1100px) {
+  #gh-clone {
+    right: auto;
+    width: var(--h1-left);
+    box-sizing: border-box;
+    border-right: 1px solid var(--g1-line);
+  }
+  :root:has(#gh-clone:not([hidden])) #h1-toasts {
+    position: absolute;
+    z-index: 3;
+    bottom: 52px;
+  }
+}
+#gh-clone .scr-body {
+  padding: 8px 16px 24px;
+}
+#gh-clone .lede {
+  margin: 4px 4px 0;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+  line-height: 1.45;
+}
+#gh-clone [hidden],
+#gh-clone-entry[hidden],
+#gh-pick-bar[hidden] {
+  display: none;
+}
+#gh-clone .ghc-label {
+  display: block;
+  padding: 16px 0 6px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--g1-ink-mid);
+}
+#gh-clone select,
+#gh-clone input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  font-size: 16px;
+  border-radius: 10px;
+}
+#gh-clone button,
+#gh-clone-open,
+#gh-pick-bar button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+#gh-clone-open {
+  width: 100%;
+}
+#gh-clone #gh-go,
+#gh-clone #gh-pick {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+}
+#gh-clone .ghc-note,
+#gh-clone #gh-account-note,
+#gh-clone #gh-dest-note,
+#gh-clone #gh-org,
+#gh-clone #gh-chosen {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--g1-ink-mid);
+  overflow-wrap: anywhere;
+}
+#gh-clone #gh-chosen {
+  font-size: 14px;
+  color: var(--g1-ink-hi);
+}
+#gh-clone .ghc-warn,
+#gh-clone #gh-clone-note {
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--g1-warn);
+  overflow-wrap: anywhere;
+}
+#gh-clone .ghc-detail {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+#gh-repos {
+  margin-top: 8px;
+  max-height: 40vh;
+  overflow: auto;
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+}
+#gh-repos > :not(.ghc-repo) {
+  padding: 12px;
+  font-size: 14px;
+  color: var(--g1-ink-mid);
+  overflow-wrap: anywhere;
+}
+#gh-repos button.ghc-repo {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--g1-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-ink-hi);
+  text-align: left;
+  cursor: pointer;
+}
+#gh-repos button.ghc-repo[aria-pressed='true'] {
+  background: var(--g1-band);
+  box-shadow: inset 3px 0 0 var(--g1-ink-hi);
+}
+#gh-repos .ghc-repo-name {
+  display: block;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+#gh-repos .ghc-repo-meta,
+#gh-repos .ghc-repo-desc {
+  display: block;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+  overflow-wrap: anywhere;
+}
+#gh-run,
+#gh-ask,
+#gh-end,
+#gh-pick-bar {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--g1-band);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#gh-run p,
+#gh-ask p,
+#gh-end p,
+#gh-pick-bar p {
+  margin: 0 0 8px;
+}
+#gh-run .ghc-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  color: var(--g1-ink-mid);
+}
+#gh-clone .ghc-actions,
+#gh-pick-bar .ghc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+#gh-ask .ghc-cat {
+  margin: 12px 0 0;
+}
+#gh-ask h3 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--g1-ink-mid);
+}
+#gh-ask ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#gh-ask li {
+  padding: 6px 0;
+  border-top: 1px solid var(--g1-line);
+}
+#gh-ask .ghc-name {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+#gh-ask .ghc-val {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+#wt-reset {
+  align-self: flex-start;
+  min-height: 40px;
+  border-radius: 8px;
+}
+#wt-reset-note {
+  padding: 6px 8px;
+  background: #1f2630;
+  border-left: 2px solid #a3be8c;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: #c8d2e0;
+  max-height: 140px;
+  overflow-y: auto;
+}
+#wt-reset-note[hidden] {
+  display: none;
+}
+/* #186. The card region, between the transcript and the composer. It
+   is not a scroller itself: the card inside it shrinks and scrolls its
+   own body, which is what keeps the action rows from scrolling away. */
+#pane-chat > #cards {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px 4px;
+}
+#pane-chat > #cards:empty {
+  display: none;
+}
+/* While a card is pinned the to-do strip folds away entirely, so the
+   strip's rows are never between the card and the composer: Allow and
+   Deny sit directly on the composer, as drawn. The plan stays in the
+   transcript's own plan row, and the strip comes back with the card's
+   answer. */
+#pane-chat[data-card] > #plan {
+  display: none;
+}
+/* With the keyboard up a tall card can take the transcript's whole box,
+   and the pills and toasts that float over the transcript would then
+   float over the card's header instead. They belong to the transcript,
+   so they are cut off with it. */
+#pane-chat[data-card] > #transcript-wrap {
+  overflow: hidden;
+}
+/* #190: with the keys up a long command took the transcript's whole
+   box, so the reader saw only the card. The transcript keeps room for
+   about two lines of the agent's last words; the card's body scrolls to
+   give it, its command box first. */
+:root.kb-open #pane-chat[data-card] > #transcript-wrap {
+  flex-basis: 64px;
+  min-height: 64px;
+}
+/* The command box then fits the card's body whole (two lines and a
+   bit, scrolling for the rest) rather than being cut by it. */
+:root.kb-open .pcard .pc-cmd {
+  max-height: 44px;
+}
+/* Bands that come and go above the transcript keep the column's gutter
+   now that the column itself has none. */
+/* #173. The MCP add/edit form is a column when open. Its layout lives
+   here rather than inline: an inline display beats the hidden
+   attribute, so the form could not be put away. */
+#ws-mcp-form {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#ws-mcp-form[hidden] {
+  display: none;
+}
+#pane-chat > #joined-note,
+#pane-chat > #lineage,
+#pane-chat > #crash-banner {
+  flex: none;
+  margin: 6px 12px 0;
+}
+/* The title is the bar's now. The element stays, because every route
+   that names a conversation writes it. */
+#pane-chat > #session-title {
+  display: none;
+}
+/* The to-do strip: the only band between the transcript and the
+   composer. Its count line is all it costs when folded. */
+#plan {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 36px;
+  padding: 8px 16px;
+  background: var(--g1-band);
+  border-top: 1px solid var(--g1-line);
+  color: #c7d3ea;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+#plan[hidden] {
+  display: none;
+}
+#plan .plan-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+#plan .plan-name {
+  font-weight: 600;
+}
+#plan-count,
+#plan .plan-mark,
+#plan-more {
+  color: var(--g1-ink-mid);
+}
+#plan .sp {
+  flex: 1 1 0;
+}
+#plan-rows {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--g1-ink-hi);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+#plan-more {
+  font-size: 12px;
+}
+#plan-rows[hidden],
+#plan-more[hidden],
+#plan[aria-expanded='false'] > #plan-rows,
+#plan[aria-expanded='false'] > #plan-more {
+  display: none;
+}
+/* #138. Find in conversation: one 52px band above the composer. The
+   field takes what the count and the three 44px buttons leave. The
+   field is 16px so a phone does not zoom into it on focus. */
+#find-bar {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 4px 12px;
+  background: var(--g1-band);
+  border-top: 1px solid var(--g1-line);
+}
+#find-bar[hidden] {
+  display: none;
+}
+#find-q {
+  flex: 1 1 0;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 22px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font: inherit;
+  font-size: 16px;
+}
+#find-q:focus {
+  outline: none;
+  border-color: var(--g1-link);
+}
+#find-count {
+  flex: none;
+  min-width: 3.5em;
+  padding: 0 4px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--g1-ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#find-bar > button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--g1-ink-hi);
+}
+#find-bar > button:disabled {
+  color: var(--g1-ink-dim);
+}
+#find-bar > button:not(:disabled):hover {
+  background: var(--g1-raise);
+}
+/* A hit is shown on its row without touching the row's size: a box
+   shadow takes no room, and the words are painted by the CSS Custom
+   Highlight API over the text as it is. The ring is the fallback where
+   that API is missing, and the active row's stronger ring marks which
+   row the count is about. */
+#transcript .vrow.find-hit > .bubble {
+  box-shadow: inset 0 0 0 1px rgba(210, 153, 34, 0.5);
+}
+#transcript .vrow.find-active > .bubble {
+  box-shadow: 0 0 0 2px var(--g1-warn);
+}
+::highlight(rc-find) {
+  background-color: rgba(210, 153, 34, 0.4);
+  color: inherit;
+}
+::highlight(rc-find-active) {
+  background-color: var(--g1-warn);
+  color: #0d1117;
+}
+/* The composer's tools, opened by its +: 44px pills in a sideways
+   scroller, 52px of the column while open and nothing while shut. */
+#h1-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 0;
+  background: var(--g1-band);
+  border-top: 1px solid var(--g1-line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+#h1-tools[hidden] {
+  display: none;
+}
+#h1-tools .pill {
+  flex: none;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 22px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#h1-tools .pill[aria-expanded='true'] {
+  border-color: var(--g1-link);
+}
+#h1-tools .pill .m {
+  margin-right: 6px;
+}
+/* #182, #184. The composer: one row on the band, 24px under it for the
+   thumb plus whatever the home indicator takes (env() is 0 in a desktop
+   browser and in a phone's browser tab). While the keyboard is up the
+   indicator is under the keys, so the 24px goes too. */
+#composer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px calc(24px + env(safe-area-inset-bottom, 0px));
+  background: var(--g1-band);
+  border: 0;
+  border-top: 1px solid var(--g1-line);
+  border-radius: 0;
+}
+:root.kb-open #composer {
+  padding-bottom: 8px;
+}
+#composer .crow {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+#h1-plus,
+#send,
+#cancel-turn,
+#queue {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 22px;
+}
+#h1-plus {
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  border: 1px solid var(--g1-edge);
+}
+#h1-plus > svg {
+  transition: transform 0.15s;
+}
+#h1-plus[aria-expanded='true'] > svg {
+  transform: rotate(45deg);
+}
+#send {
+  background: #238636;
+  color: #fff;
+  border: 0;
+}
+#cancel-turn {
+  background: var(--g1-page);
+  color: #f85149;
+  border: 2px solid #f85149;
+}
+#queue {
+  background: var(--g1-page);
+  color: var(--g1-link);
+  border: 1px solid var(--g1-link);
+}
+#send[hidden],
+#cancel-turn[hidden],
+#queue[hidden] {
+  display: none;
+}
+/* The word each icon button carries for a screen reader and for the
+   held-Send state (#70), kept off the screen. */
+#send .lbl,
+#cancel-turn .lbl {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+#composer .field {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  background: var(--g1-page);
+  border: 1px solid var(--g1-edge);
+  border-radius: 22px;
+}
+/* The sheet's prompt draws no ring of its own, so the field it sits in
+   takes the ring colour while it holds focus. */
+#composer .field:focus-within {
+  border-color: var(--g1-link);
+}
+/* 16px, because a smaller field makes iOS zoom the page on focus. The
+   field grows with what is typed to 132px (autoGrowPrompt) and then
+   scrolls. */
+#composer textarea {
+  position: relative;
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 42px;
+  max-height: 130px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--g1-ink-hi);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.3;
+  resize: none;
+  overflow-y: auto;
+}
+#composer textarea:focus {
+  outline: none;
+}
+/* #186. A one-row field shows a placeholder too long for it wrapped and
+   cut through its second line. One line, always; syncPromptPlaceholder
+   picks words that fit it. */
+#composer textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* The suggestion, painted inside the field rather than as a pill below it.
+   A textarea takes no child elements, so this is a layer behind a
+   transparent field, not text in the field. Sized to its own text rather
+   than to the box on purpose: the accept tap is hit-tested against this
+   rect, and a ghost that filled the box would turn every tap meant to
+   start typing into an accept. */
+#composer .ghost {
+  position: absolute;
+  left: 14px;
+  top: 0;
+  z-index: 0;
+  height: 42px;
+  max-width: calc(100% - 22px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #5b6470;
+  font-size: 15px;
+  font-style: italic;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#composer .ghost[hidden] {
+  display: none;
+}
+#composer .ghost .gt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#composer .ghost .use {
+  flex: none;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+/* What the composer stacks above its row, each only while it has
+   something to say. */
+#unsent {
+  padding: 6px 8px;
+  background: #2a1f24;
+  border-left: 2px solid #f38ba8;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: #f0c4cf;
+}
+#unsent-text {
+  display: block;
+  margin-top: 4px;
+  max-height: 4.5em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #e6e6e6;
+}
+/* The bubble is held to the user bubble's 86%; the line under it takes
+   the row, so send now and drop stay on one line with what it says. */
+#queued {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+#queued[hidden] {
+  display: none;
+}
+#queued-text {
+  max-width: 86%;
+  box-sizing: border-box;
+  max-height: 6.5em;
+  overflow-y: auto;
+  padding: 10px 14px;
+  background: #1a3b7a;
+  color: #c9d1d9;
+  border: 1px dashed #388bfd;
+  border-radius: 16px 16px 4px 16px;
+  font-size: 15px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+#queued .qmeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--g1-ink-mid);
+}
+#queued .qmeta button {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 14px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 12px;
+}
+#queued .qmeta #queued-discard {
+  color: #ff7b72;
+}
+#pending,
+#composer .cpanel {
+  padding: 6px 8px;
+  background: #1f2630;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: #c8d2e0;
+}
+#pending {
+  border-left: 2px solid #a3be8c;
+}
+#composer .cpanel {
+  border-left: 2px solid #88c0d0;
+  max-height: 140px;
+  overflow-y: auto;
+}
+/* #240. The slash command picker's rows. It is a .cpanel, so the height
+   bound and the scroll belong to the rule above and are not restated
+   here: that bound is what keeps a long list from pushing the composer
+   under the fold, which is the failure recorded for the plan strip.
+   34px is the touch target, because a row a thumb cannot hit is a row
+   that cannot be tapped. */
+#cmd-pick .cmdopt {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 34px;
+  cursor: pointer;
+}
+#cmd-pick .cmd-name {
+  flex: none;
+  color: #e5e9f0;
+}
+#cmd-pick .cmd-desc {
+  color: #9aa5b1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#cmd-pick .cmd-tag {
+  flex: none;
+  color: #6b7686;
+}
+#cmd-pick .cmdopt[aria-selected='true'] {
+  background: #2f3b4c;
+}
+#cmd-pick .cmd-note {
+  color: #9aa5b1;
+  font-style: italic;
+}
+#rewind-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+#rewind-turn-pick {
+  max-width: 100%;
+  min-height: 36px;
+}
+#rewind-pick-result {
+  color: var(--g1-ink-mid);
+}
+/* Empty at rest: it carries text only while a recognition session is open. */
+#composer .interim:empty {
+  display: none;
+}
+#composer .interim {
+  color: #8a8f98;
+  font-style: italic;
+  font-size: 13px;
+}
+/* The two-option sheet a turn's Fork asks with: include the
+   conversation so far, or start empty. At the foot of the screen, in the
+   thumb zone, over a scrim that shuts it. */
+#h1-ask {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(1, 4, 9, 0.6);
+}
+#h1-ask[hidden] {
+  display: none;
+}
+#h1-ask .ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  background: var(--g1-band);
+  border-top: 1px solid var(--g1-edge);
+  border-radius: 16px 16px 0 0;
+}
+#h1-ask .ask-title {
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  font-weight: 600;
+}
+#h1-ask .ask-sub {
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+}
+#h1-ask button {
+  min-height: 48px;
+  border-radius: 10px;
+  font-size: 15px;
+  text-align: left;
+  padding: 0 16px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+}
+#h1-ask button.cancel {
+  text-align: center;
+  background: transparent;
+}
+/* #123. The workspace file editor: a screen over the panel screen with
+   the path at the top, a full-height monospace field, and Cancel and
+   Save in the thumb zone. While the keyboard is up it is the height the
+   keyboard leaves, so the two buttons ride on the keys. */
+#wsf-editor {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 92;
+  display: flex;
+  flex-direction: column;
+  background: var(--g1-page);
+}
+#wsf-editor[hidden] {
+  display: none;
+}
+:root.kb-open #wsf-editor {
+  bottom: auto;
+  height: calc(var(--app-h, 100dvh) - env(safe-area-inset-top, 0px));
+}
+#wsf-editor .wsf-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--g1-band);
+  border-bottom: 1px solid var(--g1-line);
+}
+#wsf-editor .wsf-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--g1-ink-hi);
+  font: 13px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+#wsf-editor .wsf-dirty {
+  flex: none;
+  color: var(--g1-warn);
+  font-size: 12px;
+}
+#wsf-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 0;
+  resize: none;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  /* 16px: iOS zooms into any field under 16px when it takes focus. */
+  font: 16px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  tab-size: 4;
+}
+#wsf-editor .wsf-status {
+  padding: 6px 12px;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#wsf-editor .wsf-status:empty {
+  display: none;
+}
+#wsf-editor .wsf-status[data-tone='error'] {
+  color: var(--g1-danger);
+}
+#wsf-editor .wsf-foot {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  background: var(--g1-band);
+  border-top: 1px solid var(--g1-line);
+}
+:root.kb-open #wsf-editor .wsf-foot {
+  padding-bottom: 8px;
+}
+#wsf-editor .wsf-foot button {
+  flex: 1 1 0;
+  min-height: 48px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+#wsf-editor .wsf-foot button.primary,
+#wsf-ask button.primary {
+  background: var(--g1-accent);
+  border-color: transparent;
+  color: #fff;
+}
+/* #123. The file browser's own sheet: a new file's name, an unsaved
+   edit's discard, a delete's confirmation. In the thumb zone over a
+   scrim, and over the editor, which one of them is asked from. */
+#wsf-ask {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(1, 4, 9, 0.6);
+}
+#wsf-ask[hidden] {
+  display: none;
+}
+:root.kb-open #wsf-ask {
+  bottom: auto;
+  height: var(--app-h, 100dvh);
+}
+#wsf-ask .ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  background: var(--g1-band);
+  border-top: 1px solid var(--g1-edge);
+  border-radius: 16px 16px 0 0;
+}
+#wsf-ask .ask-title {
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  font-weight: 600;
+}
+#wsf-ask .ask-sub {
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  white-space: pre-line;
+}
+#wsf-ask .wsf-acts button:disabled {
+  opacity: 0.45;
+}
+#wsf-ask .wsf-path {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  font: 13px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+#wsf-ask input {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  font-size: 16px;
+}
+#wsf-ask .wsf-note {
+  color: var(--g1-danger);
+  font-size: 13px;
+}
+#wsf-ask .wsf-note:empty {
+  display: none;
+}
+#wsf-ask .wsf-acts {
+  display: flex;
+  gap: 8px;
+}
+#wsf-ask .wsf-acts button {
+  flex: 1 1 0;
+  min-height: 48px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+#wsf-ask button.danger {
+  background: var(--g1-danger);
+  border-color: transparent;
+  color: #1b0b10;
+  font-weight: 600;
+}
+/* #185 (h1). The List screen (List.dc.html), the folder screen behind
+   its `change` and the archived screen behind its `Archived (n)`. Each
+   is a screen over the chat at every width, the shape #more-screen set:
+   its own head with a way back, its own scroller. They replace the rail,
+   which was a 190px column at 1280, a strip and then a screen of its own
+   under 860px (#184's interim); the laptop's side pane is slice 5. The
+   two screens the list opens stack over it, so the list is still there
+   under them when their back button is pressed. */
+#list-screen,
+#dir-picker,
+#archived-view {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 72;
+  display: flex;
+  flex-direction: column;
+  background: var(--g1-page);
+}
+#dir-picker,
+#archived-view {
+  z-index: 74;
+}
+#list-screen[hidden],
+#dir-picker[hidden],
+#archived-view[hidden] {
+  display: none;
+}
+/* While the keyboard is up (the search field, a typed path) a screen is
+   the height the keyboard leaves, as the chat frame is (#182), so the
+   thumb-zone button rides on the keys rather than under them. */
+:root.kb-open #list-screen,
+:root.kb-open #dir-picker,
+:root.kb-open #panel-screen {
+  bottom: auto;
+  height: calc(var(--app-h, 100dvh) - env(safe-area-inset-top, 0px));
+}
+/* The title sits in the middle of the head, between the way back and
+   the 44px control on the other side, as drawn. */
+.scr-head > .ttl {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scr-head > .help-btn {
+  margin: 0;
+  border-radius: 10px;
+  font-size: 16px;
+}
+#list-search[aria-expanded='true'] {
+  background: var(--g1-raise);
+}
+/* The search field the search button reveals. It is #past-filter, the
+   field #44 filtered the panel's past list with, so its handler and the
+   filter it keeps per folder (#182) are the ones the page had. 16px so
+   iOS does not zoom the page when it takes focus. */
+#list-find {
+  flex: none;
+  padding: 6px 12px;
+  background: var(--g1-band);
+  border-bottom: 1px solid var(--g1-line);
+}
+#list-find[hidden] {
+  display: none;
+}
+#past-filter {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 16px;
+  color: var(--g1-ink-hi);
+  background: var(--g1-page);
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+}
+/* The folder line: which folder these are, on which host, and the way
+   to another one. */
+#list-folder {
+  flex: none;
+  height: 44px;
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border: 0;
+  border-bottom: 1px solid var(--g1-line);
+  border-radius: 0;
+  background: var(--g1-page);
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  text-align: left;
+}
+#list-folder > svg {
+  flex: none;
+}
+/* A long path gives way before the host does, and from its start: the
+   last folder names it, so the ellipsis goes where the home directory
+   was. The right-to-left box is only for where the ellipsis falls; the
+   path itself is an isolated left-to-right run (renderListHead), so it
+   reads in its own order. */
+#list-folder .cwd {
+  flex: 0 1 auto;
+  min-width: 0;
+  direction: rtl;
+  text-align: left;
+  font-family: ui-monospace, monospace;
+  color: var(--g1-ink-hi);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#list-folder .host {
+  flex: 0 0 auto;
+  max-width: 40%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* #193: "All folders" is not a path, so it reads in the line's own
+   face rather than the path's. */
+#list-folder .cwd.all {
+  font-family: inherit;
+}
+#list-folder .sp {
+  flex: 1 1 0;
+}
+#list-folder .chg {
+  flex: none;
+}
+/* Engine filter chip bar (All | Qwen | Antigravity) under the folder line */
+#list-engines {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--g1-line);
+  background: var(--g1-page);
+}
+#list-engines .eng-chip,
+#new-session-engines .eng-pick {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#list-engines .eng-chip[aria-pressed='true'],
+#new-session-engines .eng-pick[aria-pressed='true'] {
+  background: var(--g1-on);
+  border-color: var(--g1-link);
+  color: var(--g1-ink-hi);
+}
+#list-engines .eng-chip[data-engine='antigravity'][aria-pressed='true'],
+#new-session-engines .eng-pick[data-engine='antigravity'][aria-pressed='true'] {
+  background: rgba(163, 113, 247, 0.18);
+  border-color: #a371f7;
+  color: #e2c5ff;
+}
+#new-session-engines {
+  display: flex;
+  gap: 8px;
+  padding: 4px 16px 8px;
+}
+#new-session-engines .eng-pick {
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+/* The rows scroll; the head, the folder line and the button below do
+   not. A block box rather than a flex one, so the rows take its width
+   and a long preview ellipsizes instead of widening the list. */
+#list-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+}
+#past-list {
+  contain: inline-size;
+}
+#past-list .srow {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--g1-line);
+  background: var(--g1-page);
+}
+#past-list .srow.on {
+  background: var(--g1-band);
+}
+/* 64px: the title, the folder it is in (#193), then when and the
+   first prompt. The 3px rule is on every row and only coloured on the
+   conversation on screen, so the text of every row starts at the same
+   x. Three lines fit the drawn 64px with their line heights set
+   (18 + 15 + 15, 2px apart, 6px above and below), so the list did not
+   get taller to say where each conversation is. */
+#past-list .s {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 64px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 0 6px 16px;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-ink-hi);
+  text-align: left;
+}
+#past-list .s[aria-current='true'] {
+  border-left-color: var(--g1-link);
+}
+#past-list .s .t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#past-list .s .tt {
+  min-width: 0;
+  font-size: 15px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* #193. The row's folder, shortened as the folder line shortens it and
+   muted under the title. The path gives way from its start, as the
+   folder line's does, so the last folder (the one that names it) stays
+   in the 280px pane; the host is short and kept. */
+#past-list .s .dir {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--g1-ink-mid);
+}
+#past-list .s .dir .cwd {
+  flex: 0 1 auto;
+  min-width: 0;
+  direction: rtl;
+  text-align: left;
+  font-family: ui-monospace, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#past-list .s .dir .host {
+  flex: none;
+  white-space: nowrap;
+}
+/* Open on the daemon right now (its live-state, #89). */
+#past-list .s .dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--g1-dot-idle);
+}
+/* #255. What the conversation is doing, in the status line's colours
+   (#h1-status .dot), so the list and the open conversation agree:
+   waiting on you, working, background work, open. The words are the
+   dot's name and title (LIVE_DOT_WORDS), never the colour alone. */
+#past-list .s .dot[data-state='wait'],
+#past-list .s .dot[data-state='paused'] {
+  background: var(--g1-dot-wait);
+}
+#past-list .s .dot[data-state='run'] {
+  background: var(--g1-dot-run);
+}
+#past-list .s .dot[data-state='bg'] {
+  background: var(--g1-dot-bg);
+}
+#past-list .s .dot[data-state='idle'] {
+  background: var(--g1-dot-idle);
+}
+#past-list .s .dot[data-state='off'] {
+  background: var(--g1-dot-off);
+}
+/* #255. How many agents a working row has running: "2 agents", words
+   in a pill after the dot. It never shrinks; the title gives way. */
+#past-list .s .agchip {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--g1-ink-mid);
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--g1-ink-mid);
+}
+#past-list .s .agchip[data-state='paused'] {
+  color: var(--g1-warn);
+  border-color: var(--g1-warn);
+}
+/* #212. The conversation's tab on the host crashed or was lost: a word
+   in a pill after the title, red for crashed, amber for lost. It never
+   shrinks; the title gives way instead. */
+#past-list .s .tabbadge {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--g1-danger);
+}
+#past-list .s .tabbadge[data-state='ghost'] {
+  color: var(--g1-warn);
+}
+#past-list .s .engbadge {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid #a371f7;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #d2a8ff;
+  background: rgba(163, 113, 247, 0.14);
+}
+#past-list .s .sub {
+  font-size: 13px;
+  line-height: 15px;
+  color: var(--g1-ink-mid);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Always drawn: a phone has no hover to bring it up, and the list is the
+   phone's layout at every width now. */
+#past-list .more {
+  flex: none;
+  width: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-ink-mid);
+}
+#past-list .more:hover,
+#past-list .more[aria-expanded='true'] {
+  color: var(--g1-ink-hi);
+}
+#past-list .none {
+  padding: 24px 16px;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+  text-align: center;
+}
+#past-list .note {
+  padding: 12px 16px;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+}
+#past-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+}
+#past-pager:not(:empty) {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--g1-line);
+}
+#past-pager button {
+  min-height: 44px;
+  min-width: 88px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+/* #132. A row's group from the session catalog, on its folder line:
+   the group's colour and name, or the colour alone for a colour tag.
+   It keeps its size and the path gives way, as the host once did. */
+#past-list .s .dir .grp {
+  flex: 0 1 auto;
+  max-width: 45%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+#past-list .s .dir .grp .gd {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--g1-ink-mid);
+}
+#past-list .s .dir .grp .gn {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* #132. A folder the catalog could not read, said where its rows are. */
+#past-list .note.cat-err {
+  color: var(--g1-ink-hi);
+  border-bottom: 1px solid var(--g1-line);
+}
+#list-archived-open {
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+}
+/* The thumb zone: New conversation, 48px, under the scroller and fixed
+   while the rows move, with the composer's 24px and home-indicator
+   inset under it (#182). #193: it opens the folder screen, where the
+   folder is chosen, rather than starting one in the folder shown. */
+#list-foot {
+  flex: none;
+  padding: 8px 12px calc(24px + env(safe-area-inset-bottom, 0px));
+  background: var(--g1-band);
+  border-top: 1px solid var(--g1-line);
+}
+:root.kb-open #list-foot {
+  padding-bottom: 8px;
+}
+#list-new {
+  width: 100%;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--g1-accent);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+/* While a screen is up it covers the transcript the toasts float over,
+   and what a screen's own actions report (resuming, archived, not
+   authorized) would land under it. So the toasts ride over the screen,
+   above its thumb zone. */
+:root:has(#list-screen:not([hidden])) #h1-toasts,
+:root:has(#dir-picker:not([hidden])) #h1-toasts,
+:root:has(#archived-view:not([hidden])) #h1-toasts {
+  position: fixed;
+  z-index: 76;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+/* #187. A panel's own buttons report the same way (pair first, not
+   authorized, load failed), and More and a panel have no thumb-zone
+   button for the toast to clear. */
+:root:has(#more-screen:not([hidden])) #h1-toasts,
+:root:has(#panel-screen:not([hidden])) #h1-toasts {
+  position: fixed;
+  z-index: 76;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+/* #180. A row's menu: one element for every row, placed beside the
+   row's ⋯ (placeRowMenu) and drawn as List.dc.html draws it, the ⋯
+   menu's surface at 200px. Fixed rather than inside the row, so it is
+   never clipped by the scroller it opens in, and it flips above the
+   button over the thumb zone. */
+#list-menu,
+#list-folders,
+#strip-menu {
+  position: fixed;
+  z-index: 200;
+  width: 200px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--g1-raise);
+  border: 1px solid var(--g1-edge);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+#list-menu[hidden],
+#list-folders[hidden],
+#strip-menu[hidden] {
+  display: none;
+}
+#list-menu [role='menuitem'],
+#list-folders [role='menuitem'],
+#list-folders [role='menuitemradio'],
+#strip-menu [role='menuitem'] {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  text-align: left;
+}
+#list-menu [role='menuitem']:hover,
+#list-menu [role='menuitem']:focus,
+#list-folders [role='menuitem']:hover,
+#list-folders [role='menuitem']:focus,
+#list-folders [role='menuitemradio']:hover,
+#list-folders [role='menuitemradio']:focus,
+#strip-menu [role='menuitem']:hover,
+#strip-menu [role='menuitem']:focus {
+  background: var(--g1-on);
+}
+#list-menu [role='menuitem'].danger,
+#strip-menu [role='menuitem'].danger {
+  color: #ff7b72;
+}
+/* #193. The folder filter the folder line opens: All folders, then
+   each folder the list spans with how many conversations it holds,
+   the one shown ticked. Hung under the line and as wide as it, since a
+   path needs the width; the width (placeFolderMenu) is the line's
+   less 8px a side, so it fits the 280px pane too. */
+#list-folders [role='menuitemradio'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+}
+#list-folders .ck {
+  flex: none;
+  width: 16px;
+  color: var(--g1-link);
+  visibility: hidden;
+}
+#list-folders [aria-checked='true'] .ck {
+  visibility: visible;
+}
+#list-folders .lbl {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#list-folders .lbl.path {
+  direction: rtl;
+  text-align: left;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+}
+#list-folders .n {
+  flex: none;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+}
+/* #255. The switch under the folders: the radio rows' look, set off by a
+   rule, ticked the same way. */
+#list-folders [role='menuitemcheckbox'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 10px;
+  border: 0;
+  border-top: 1px solid var(--g1-edge);
+  border-radius: 0 0 8px 8px;
+  background: transparent;
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  text-align: left;
+}
+#list-folders [role='menuitemcheckbox']:hover,
+#list-folders [role='menuitemcheckbox']:focus {
+  background: var(--g1-on);
+}
+#list-folders [role='menuitemcheckbox'][aria-checked='true'] .ck {
+  visibility: visible;
+}
+/* The folder screen: the folder browser, the recent folders and the
+   typed path the New conversation panel held, each at the tap floor. */
+#dir-picker .scr-body,
+#archived-view .scr-body {
+  padding: 8px 16px 24px;
+}
+#dir-picker .grp {
+  padding: 16px 0 6px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--g1-ink-mid);
+}
+#dir-current {
+  margin: 0 0 8px;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  color: var(--g1-ink-hi);
+  overflow-wrap: anywhere;
+}
+#dir-list {
+  max-height: 40vh;
+  overflow: auto;
+  margin-bottom: 8px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+}
+#dir-list .token-row {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  font-size: 15px;
+  border: 0;
+  border-bottom: 1px solid var(--g1-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-ink-hi);
+  text-align: left;
+  cursor: pointer;
+}
+#dir-list > :not(.token-row) {
+  padding: 12px;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+}
+#dir-use,
+#dir-open-list,
+#new-session {
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+#new-session {
+  flex: none;
+  white-space: nowrap;
+}
+#dir-use,
+#dir-open-list {
+  width: 100%;
+}
+#dir-open-list {
+  margin-top: 8px;
+}
+/* #190: in the 280px pane the field takes its own line rather than the
+   few characters Start here leaves beside it. */
+#dir-picker .typed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#new-session-cwd {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  font-size: 16px;
+  border-radius: 10px;
+}
+/* #193. The recent folders, first on the screen because a new
+   conversation most often goes where the last ones did. A row is the
+   folder (a tap browses into it, as before) and its Start here. */
+#dir-recent {
+  border: 1px solid var(--g1-edge);
+  border-radius: 10px;
+}
+#dir-recent > :not(.rrow) {
+  padding: 12px;
+  color: var(--g1-ink-mid);
+  font-size: 14px;
+}
+#dir-recent .rrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 4px 0 0;
+  border-bottom: 1px solid var(--g1-line);
+}
+#dir-recent .rrow:last-child {
+  border-bottom: 0;
+}
+#dir-recent .go {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 12px;
+  border: 0;
+  border-radius: 10px 0 0 10px;
+  background: transparent;
+  color: var(--g1-ink-hi);
+  text-align: left;
+}
+#dir-recent .go .cwd {
+  min-width: 0;
+  direction: rtl;
+  text-align: left;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#dir-recent .start {
+  flex: none;
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+/* The archived screen: a row per filed conversation, its title and when,
+   and Restore. The row itself is not a button: the daemon refuses to
+   read an archived transcript, so a pressable row would promise a read
+   that cannot happen. */
+#archived-note {
+  margin: 0 0 8px;
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#archived-list .arow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  border-bottom: 1px solid var(--g1-line);
+}
+#archived-list .arow .t {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+#archived-list .arow .tt {
+  color: var(--g1-ink-hi);
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#archived-list .arow .sub {
+  color: var(--g1-ink-mid);
+  font-size: 13px;
+}
+/* #193: the filed half spans the same folders as the list, so a row
+   says which one it is in, the same way a list row does. */
+#archived-list .arow .dir {
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+  font-family: ui-monospace, monospace;
+  direction: rtl;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#archived-list .arow button {
+  flex: none;
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+/* #188 (h1). The sheet's head, drawn only where the sheet is a pane
+   of its own (below). In place under the status line it needs none:
+   the status line it hangs from is its way back. */
+#h1-sheet-head {
+  display: none;
+}
+/* #188 (h1). The laptop, derived from the phone and nothing else. At
+   1100px and wider the List screen is a 280px pane on the left that
+   never shuts, the chat column is capped at 80ch and centred in what
+   is left, and the sheet, More and a panel open as one 320px pane on
+   the right with the chat still beside them. The bar, the status line,
+   the cards, the to-do strip and the composer are the phone's, at the
+   column's width. Every rule for this lives in this one block, so
+   under 1100 the page is the phone layout byte for byte. 1100 is
+   PANE_QUERY in the script; the two say the same width. */
+@media (min-width: 1100px) {
+  /* The panes are fixed to the window's edges; the app body keeps
+     their width clear, so the column centres in what is between them.
+     The right one is reserved only while something is in it. */
+  #app-body {
+    --h1-left: 280px;
+    --h1-right: 0px;
+    padding-left: var(--h1-left);
+    padding-right: var(--h1-right);
+  }
+  #app-body:has(> #more-screen:not([hidden])),
+  #app-body:has(#h1-sheet:not([hidden])) {
+    --h1-right: 320px;
+  }
+  /* The column: the bar over it and everything in the chat screen
+     under it, one width, centred. 80ch of the body's own face. */
+  #h1-bar,
+  #pane-chat {
+    width: 100%;
+    max-width: 80ch;
+    align-self: center;
+  }
+  /* The ⋯ menu hangs under ⋯, which is the column's right edge now
+     rather than the window's. */
+  #h1-menu {
+    right: calc(
+      var(--h1-right) + 8px +
+        (100vw - var(--h1-left) - var(--h1-right) -
+          min(100vw - var(--h1-left) - var(--h1-right), 80ch)) / 2
+    );
+  }
+  /* The left pane: the List screen as it is drawn, always shown, so
+     its way back has nowhere to go. It keeps its place, so the title
+     still centres. The folder and archived screens stack over it in
+     the same 280px, as they stack over it on the phone. */
+  #list-screen,
+  #list-screen[hidden],
+  #dir-picker,
+  #archived-view {
+    right: auto;
+    width: var(--h1-left);
+    box-sizing: border-box;
+    border-right: 1px solid var(--g1-line);
+  }
+  #list-screen[hidden] {
+    display: flex;
+  }
+  /* #190: the Fork include/empty sheet and its scrim belong to the
+     chat column, not to the panes beside it. */
+  #h1-ask {
+    left: var(--h1-left);
+    right: var(--h1-right);
+  }
+  #h1-ask .ask-card {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 80ch;
+    align-self: center;
+  }
+  #list-back {
+    visibility: hidden;
+  }
+  /* The right pane: More and a panel in the window's right 320px, the
+     panel over More as on the phone, and the sheet there in place of
+     under the status line. One thing at a time is in it (the script
+     shuts the sheet as More opens and More as the sheet opens). */
+  #more-screen,
+  #panel-screen,
+  #h1-sheet {
+    position: fixed;
+    top: env(safe-area-inset-top, 0px);
+    right: 0;
+    bottom: 0;
+    left: auto;
+    width: 320px;
+    box-sizing: border-box;
+    border-left: 1px solid var(--g1-line);
+  }
+  #h1-sheet {
+    z-index: 69;
+    max-height: none;
+    border-bottom: 0;
+  }
+  #h1-sheet > #h1-sheet-head {
+    display: flex;
+    margin: -12px -16px 0;
+  }
+  /* The chat is beside every pane, so what a pane's buttons report
+     lands at the foot of the transcript, where it does on the chat. */
+  :root:has(#list-screen:not([hidden])) #h1-toasts,
+  :root:has(#dir-picker:not([hidden])) #h1-toasts,
+  :root:has(#archived-view:not([hidden])) #h1-toasts,
+  :root:has(#more-screen:not([hidden])) #h1-toasts,
+  :root:has(#panel-screen:not([hidden])) #h1-toasts {
+    position: absolute;
+    z-index: 3;
+    bottom: 52px;
+  }
+}
+
+/* Transcript, markdown, attachments, live-strip, and multi-daemon styles */
+/* The scroll container of the virtualized transcript
+   (transcript-view.js). The view positions the rows itself (its
+   8px gaps and insets replace this box's old flex gap/padding)
+   and sets those structural styles inline. */
+/* #184. The transcript is the column's one flexible region: the bar,
+   the status line, the sheet, the to-do strip, the tools and the
+   composer all take what they draw and the transcript takes the
+   rest, so the composer sits on the fold by construction rather than
+   by a fitted cap (#175's fitTranscript, retired). The box gets a
+   definite height from its wrapper, never from its content, so a
+   streaming row cannot resize it; that content-sized flex box is what
+   broke the render-all scroll pin before. */
+#transcript-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+}
+#transcript {
+  position: absolute;
+  inset: 0;
+  background: var(--g1-page);
+  overflow-y: auto;
+}
+/* #177. The pills are controls on the transcript, so they take the
+   control ground and edge, with the bright ink. #184: 36px, the
+   drawn size, and the pair sits side by side at the top. #190: the
+   column is the list's header row (the view places it above the
+   first row and sets its position), so it scrolls away with the
+   rows rather than floating over them. */
+#tx-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+#tx-top .pills {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+#tx-top .pills:not(:has(> :not([hidden]))) {
+  display: none;
+}
+#load-earlier,
+#recap-toggle,
+#jump-bottom {
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  border: 1px solid var(--g1-edge);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+  white-space: nowrap;
+}
+#load-earlier[disabled] {
+  color: var(--g1-ink-dim);
+}
+#recap-toggle[aria-expanded='true'] {
+  border-color: var(--g1-link);
+}
+#jump-bottom {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+}
+/* The recap and the side question open under the pills, in the
+   header row. #190: inside the list an answer of any length is
+   scrolled past with the rows, so neither card is bounded any more:
+   it cannot push the composer down from there. */
+#recap,
+#btw-panel {
+  align-self: stretch;
+  background: var(--g1-raise);
+  border: 1px solid var(--g1-edge);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--g1-ink-hi);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+#recap[hidden],
+#btw-panel[hidden] {
+  display: none;
+}
+#btw-panel .btw-row {
+  display: flex;
+  gap: 8px;
+}
+#btw-question {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 16px;
+  border-radius: 10px;
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+}
+#btw-ask {
+  min-height: 44px;
+  min-width: 64px;
+  border-radius: 10px;
+}
+#btw {
+  margin-top: 8px;
+  padding-left: 8px;
+  border-left: 2px solid #88c0d0;
+  white-space: pre-wrap;
+}
+#btw[hidden] {
+  display: none;
+}
+/* #184. What the page says about what it just did, over the foot of
+   the transcript for a few seconds after it changes (see
+   initToasts). Fresh lines only: one at rest would cover rows. */
+#h1-toasts {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 52px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+#h1-toasts > * {
+  display: none;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: var(--g1-raise);
+  border: 1px solid var(--g1-edge);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  color: var(--g1-ink-hi);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  cursor: pointer;
+}
+#h1-toasts > .fresh:not(:empty) {
+  display: block;
+}
+#transcript .bubble {
+  max-width: 92%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.4;
+  font-size: 0.95rem;
+}
+#transcript .role {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.6;
+  margin-bottom: 2px;
+}
+/* The send time rides inside the role line (#80), so it inherits that
+   line's height and no row ever grows a pixel. Lowercase, because
+   `Oct 22, 3:04 PM` uppercased reads as a shout. */
+#transcript .stamp {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  opacity: 0.75;
+}
+/* #184. The spec's user bubble: the accent blue, 86% wide at most,
+   the tail corner at the bottom right. The role line is held at 0.85
+   here because 0.6 white on this blue measures under 3:1. */
+#transcript .user {
+  align-self: flex-end;
+  max-width: 86%;
+  background: var(--g1-accent);
+  color: #fff;
+  border-radius: 16px 16px 4px 16px;
+  padding: 10px 14px;
+}
+#transcript .user .role {
+  opacity: 0.85;
+}
+/* A user message the daemon never accepted (#62): the echo stays so
+   the turn keeps its shape, but it says it did not go through, and
+   #184 puts retry where it is said. */
+#transcript .user .not-sent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+#transcript .user .not-sent[hidden] {
+  display: none;
+}
+#transcript .user .not-sent button {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 14px;
+  border: 1px solid #fff;
+  background: transparent;
+  color: #fff;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* #184. The answer is the band bubble across the column, the way the
+   spec draws it, so the turn's actions line up under it. */
+#transcript .asst {
+  align-self: stretch;
+  max-width: none;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  border-radius: 16px;
+  padding: 12px 14px;
+}
+/* Assistant text is markdown (#93). The bubble's pre-wrap suits the
+   plain-text fallback and code; rendered prose reflows instead, and
+   soft breaks arrive as <br>, so the source's line count survives.
+   Headings stay at the body size and bold, like the terminal renders
+   them: a size change here would also make estimate()'s per-line
+   height wrong for every unmeasured row. */
+#transcript .asst .md {
+  white-space: normal;
+}
+#transcript .asst .md > *:first-child {
+  margin-top: 0;
+}
+#transcript .asst .md > *:last-child {
+  margin-bottom: 0;
+}
+#transcript .asst .md p,
+#transcript .asst .md ul,
+#transcript .asst .md ol,
+#transcript .asst .md blockquote,
+#transcript .asst .md pre,
+#transcript .asst .md table,
+#transcript .asst .md h1,
+#transcript .asst .md h2,
+#transcript .asst .md h3,
+#transcript .asst .md h4,
+#transcript .asst .md h5,
+#transcript .asst .md h6 {
+  margin: 6px 0;
+}
+#transcript .asst .md h1,
+#transcript .asst .md h2,
+#transcript .asst .md h3,
+#transcript .asst .md h4,
+#transcript .asst .md h5,
+#transcript .asst .md h6 {
+  font-weight: 700;
+}
+#transcript .asst .md ul,
+#transcript .asst .md ol {
+  padding-left: 22px;
+}
+#transcript .asst .md li {
+  margin: 2px 0;
+}
+#transcript .asst .md blockquote {
+  margin-left: 0;
+  padding-left: 8px;
+  border-left: 2px solid #3a3f47;
+  color: #b9bfc7;
+}
+#transcript .asst .md pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 6px 0;
+  padding: 6px 8px;
+  background: #1a1d21;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  overflow-x: auto;
+}
+#transcript .asst .md code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+#transcript .asst .md pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.9em;
+}
+#transcript .asst .md :not(pre) > code {
+  background: #1a1d21;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+#transcript .asst .md table {
+  border-collapse: collapse;
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+#transcript .asst .md th,
+#transcript .asst .md td {
+  border: 1px solid #30363d;
+  padding: 3px 7px;
+  text-align: left;
+}
+#transcript .asst .md hr {
+  border: 0;
+  border-top: 1px solid #30363d;
+  margin: 8px 0;
+}
+#transcript .asst .md a {
+  color: #6cb6ff;
+  text-decoration: underline;
+}
+/* An assistant image (#100): the bytes are in the frame, so the
+   thumbnail is drawn from them and nothing is fetched. Padding goes
+   so the picture reaches the rounded corner, and the height cap is
+   what estimate() assumes for a row it has not measured yet. */
+#transcript .image {
+  align-self: flex-start;
+  background: #26292e;
+  color: #e6e6e6;
+  padding: 0;
+  overflow: hidden;
+}
+#transcript .image .image-link {
+  display: block;
+  line-height: 0;
+}
+#transcript .image .image-thumb {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+}
+/* An attachment on a message you sent (#197): a stored picture is
+   fetched with the token and drawn as a thumbnail (the 240px cap is
+   what estimate() in transcript-view.js assumes for a row it has not
+   measured); anything else is a chip with its name, type and size.
+   The box keeps a height while the picture loads, and the row is
+   measured again when it lands. */
+#transcript .user .att-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+#transcript .user .att-list[hidden] {
+  display: none;
+}
+#transcript .user .att-image.att-loading {
+  min-height: 96px;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 8px;
+}
+#transcript .user .att-link {
+  display: block;
+  line-height: 0;
+}
+#transcript .user .att-thumb {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25);
+}
+#transcript .user .att-name,
+#transcript .user .att-note {
+  margin-top: 4px;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+#transcript .user .att-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 0.85rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+#transcript .user .att-chip-meta {
+  font-size: 0.75rem;
+}
+#transcript .image .image-note {
+  padding: 8px 10px;
+  font-size: 0.85rem;
+  color: #b9bfc7;
+}
+#transcript .thought {
+  align-self: flex-start;
+  background: transparent;
+  color: #8a8f98;
+  font-style: italic;
+  font-size: 0.85rem;
+  border-left: 2px solid #3a3f47;
+}
+/* Folded thought: one-line clickable header + hidden full text. */
+#transcript .thought .role {
+  color: var(--g1-ink);
+}
+#transcript .thought .thought-head {
+  cursor: pointer;
+  user-select: none;
+  opacity: 0.75;
+}
+#transcript .thought .thought-head .stamp {
+  opacity: 0.9;
+}
+#transcript .thought .thought-head:hover {
+  opacity: 1;
+}
+#transcript .thought .thought-body {
+  display: block;
+  margin-top: 4px;
+  opacity: 0.9;
+}
+/* Author display above overrides the UA [hidden] rule - reassert it. */
+#transcript .thought .thought-body[hidden] {
+  display: none;
+}
+/* Processing indicator while a sent prompt is being processed. */
+#transcript .processing {
+  align-self: flex-start;
+  background: transparent;
+  color: #8a8f98;
+  font-style: italic;
+  font-size: 0.85rem;
+  border-left: 2px solid #3a3f47;
+}
+#transcript .processing .proc-spin {
+  display: inline-block;
+  animation: proc-pulse 1.3s ease-in-out infinite;
+}
+@keyframes proc-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+/* #184. A tool row is one line on the raised ground with the rule
+   round it, as drawn; it stretches so a long title ellipsizes in
+   place of wrapping the column. */
+#transcript .tool {
+  align-self: stretch;
+  max-width: none;
+  background: var(--g1-raise);
+  border: 1px solid var(--g1-line);
+  color: var(--g1-ink-hi);
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+}
+#transcript .system {
+  align-self: center;
+  color: #9aa0a6;
+  font-size: 0.8rem;
+}
+#transcript .system.err {
+  color: #f38ba8;
+  font-weight: 600;
+}
+#transcript .tool .st {
+  opacity: 0.7;
+}
+/* Tap the head to open the call and its result (#64). Bounded both
+   ways, so an expanded row cannot blow out the transcript height.
+   No display rule here on purpose: the detail is a div, so it is
+   block by default, and naming a display would outrank the UA
+   [hidden] rule and leave a closed detail on screen. */
+#transcript .tool .tool-head {
+  cursor: pointer;
+  user-select: none;
+}
+#transcript .tool .tool-mark {
+  opacity: 0.6;
+}
+#transcript .tool .tool-detail {
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: #101728;
+  border-left: 2px solid #3a4a7a;
+  border-radius: 4px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  opacity: 0.92;
+}
+/* The session's to-do row (#65): one row, rewritten by each plan
+   frame, so it reads as a list rather than a log. */
+#transcript .bubble.plan {
+  align-self: stretch;
+  max-width: none;
+  background: var(--g1-raise);
+  border-left: 2px solid #4a6fb0;
+  border-radius: 16px;
+  color: #c7d3ea;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+}
+#transcript .plan .plan-list {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* Subagent activity nested inside the parent agent's tool row. */
+#transcript .subagent {
+  margin: 6px 0 0 6px;
+  padding-left: 10px;
+  border-left: 2px solid #3a4a7a;
+}
+#transcript .subagent .subagent-head {
+  opacity: 0.85;
+}
+#transcript .subagent .subagent-time {
+  opacity: 0.6;
+}
+#transcript .subagent .subagent-text {
+  margin-top: 4px;
+}
+#transcript .subagent .subtool {
+  margin-top: 4px;
+  opacity: 0.85;
+}
+#transcript .subagent .subtool .st {
+  opacity: 0.7;
+}
+/* Per-message "Fork from here" (add-session-forking web gap): a small
+         action under a COMPLETED assistant turn. */
+/* #184, #233. A turn's actions inline in its last answer's role line
+   immediately after the timestamp: Fork, Rewind, Copy. Short labels
+   keep the role head on one 36px thumb-target line down to 320px
+   width; any transient action note renders just beneath the role line. */
+#transcript .asst > .role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  opacity: 1;
+  color: var(--g1-ink-mid);
+}
+#transcript .asst > .role .stamp {
+  opacity: 0.9;
+}
+#transcript .turn-acts {
+  margin-left: auto;
+  padding-left: 6px;
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+  word-break: normal;
+}
+#transcript .bubble-fork {
+  align-self: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 0 14px;
+  margin-top: -6px;
+}
+#transcript .bubble-fork[hidden],
+#transcript .turn-acts[hidden],
+#transcript .turn-acts-note[hidden],
+#transcript .turn-acts-note:empty {
+  display: none;
+}
+#transcript .turn-acts button {
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+  cursor: pointer;
+}
+#transcript .turn-acts button:hover {
+  color: var(--g1-ink-hi);
+}
+@media (max-width: 359px) {
+  #transcript .asst {
+    padding: 10px 10px;
+  }
+  #transcript .asst > .role {
+    letter-spacing: 0;
+  }
+  #transcript .turn-acts {
+    padding-left: 4px;
+    gap: 4px;
+  }
+  #transcript .turn-acts button {
+    font-size: 11px;
+  }
+}
+#transcript .turn-acts-note {
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+  margin-bottom: 4px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+#transcript .tool-file-acts,
+#transcript .asst-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+#transcript .tool-file-acts[hidden],
+#transcript .asst-files[hidden] {
+  display: none;
+}
+#transcript .asst-file-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--g1-rule);
+  border-radius: 8px;
+  background: #14171c;
+  color: var(--g1-ink-hi);
+  font-family: system-ui, -apple-system, sans-serif;
+}
+#transcript .asst-file-preview[hidden] {
+  display: none;
+}
+#transcript .asst-file-preview.att-loading {
+  min-height: 96px;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 6px;
+}
+#transcript .asst-file-preview .att-link {
+  display: block;
+  line-height: 0;
+}
+#transcript .asst-file-preview .att-thumb {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+}
+#transcript .asst-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#transcript .asst-file-ext {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--g1-rule);
+  border-radius: 4px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-mid);
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+#transcript .asst-file-info {
+  flex: 1 1 140px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+#transcript .asst-file-name {
+  color: var(--g1-ink-hi);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+#transcript .asst-file-meta {
+  color: var(--g1-ink-mid);
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+#transcript .asst-file-meta[hidden] {
+  display: none;
+}
+#transcript .image-file-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: #14171c;
+  border-top: 1px solid var(--g1-rule);
+}
+#transcript .tool-dl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 4px 12px;
+  border: 1px solid var(--g1-rule);
+  border-radius: 6px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-hi);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+#transcript .tool-dl:hover {
+  border-color: var(--g1-ink-mid);
+  background: #222730;
+}
+#transcript .tool-dl:active {
+  background: #191d24;
+}
+#transcript .tool-dl:focus-visible,
+#transcript a.md-ws-link:focus-visible,
+#stored-list button:focus-visible {
+  outline: 2px solid var(--g1-ink-hi);
+  outline-offset: 2px;
+}
+#transcript .tool-dl:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+#transcript .tool-dl-note {
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+}
+#transcript .tool-dl-note[hidden],
+#transcript .tool-dl-note:empty {
+  display: none;
+}
+#live-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--g1-page);
+  border-bottom: 1px solid var(--g1-line);
+  flex: none;
+  min-width: 0;
+}
+#live-strip[hidden] {
+  display: none;
+}
+#live-strip .live-strip-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+#live-strip .live-strip-pills::-webkit-scrollbar {
+  display: none;
+}
+#live-strip .live-strip-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  min-width: 30px;
+  padding: 4px 7px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 999px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#live-strip .live-strip-toggle.is-collapsed {
+  padding: 4px 11px;
+}
+#live-strip .live-strip-toggle:hover {
+  border-color: var(--g1-ink-mid);
+  color: var(--g1-ink-hi);
+}
+#live-strip .live-strip-toggle:active {
+  background: var(--g1-on);
+}
+#live-strip .live-strip-toggle:focus-visible {
+  outline: 2px solid var(--g1-link);
+  outline-offset: 2px;
+}
+#live-strip .live-pill-group {
+  flex: none;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--g1-edge);
+  border-radius: 999px;
+  background: var(--g1-raise);
+  overflow: hidden;
+}
+#live-strip .live-pill-group:hover {
+  border-color: var(--g1-ink-mid);
+}
+#live-strip .live-pill-group.is-current {
+  border-color: var(--g1-link);
+  background: var(--g1-on);
+}
+#live-strip .live-pill-group:focus-within {
+  outline: 2px solid var(--g1-link);
+  outline-offset: 2px;
+}
+#live-strip .live-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  max-width: 200px;
+  padding: 4px 11px;
+  border: 1px solid var(--g1-edge);
+  border-radius: 999px;
+  background: var(--g1-raise);
+  color: var(--g1-ink-mid);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#live-strip .live-pill-group .live-pill {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--g1-ink-mid);
+  padding-right: 8px;
+}
+#live-strip .live-pill-group.is-current .live-pill {
+  color: var(--g1-ink-hi);
+}
+#live-strip .live-pill-group .live-pill:focus-visible,
+#live-strip .live-pill-group .live-pill-edit:focus-visible,
+#live-strip .live-pill-group .live-pill-end:focus-visible {
+  outline: none;
+}
+#live-strip .live-pill-edit,
+#live-strip .live-pill-end {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 0 7px 0 6px;
+  border: none;
+  border-left: 1px solid var(--g1-edge);
+  background: transparent;
+  color: var(--g1-ink-mid);
+  cursor: pointer;
+}
+#live-strip .live-pill-edit {
+  color: var(--g1-link);
+}
+#live-strip .live-pill-edit:hover {
+  background: rgba(88, 166, 255, 0.14);
+  color: var(--g1-ink-hi);
+}
+#live-strip .live-pill-edit:active {
+  background: rgba(88, 166, 255, 0.24);
+}
+#live-strip .live-pill-end:hover {
+  background: rgba(248, 81, 73, 0.14);
+  color: #ff7b72;
+}
+#live-strip .live-pill-end:active {
+  background: rgba(248, 81, 73, 0.26);
+  color: #ff7b72;
+}
+#live-strip .live-pill:hover {
+  border-color: var(--g1-ink-mid);
+  color: var(--g1-ink-hi);
+}
+#live-strip .live-pill:active {
+  background: var(--g1-on);
+}
+#live-strip .live-pill:focus-visible {
+  outline: 2px solid var(--g1-link);
+  outline-offset: 2px;
+}
+#live-strip .live-pill[aria-current='true']:not(.in-group) {
+  border-color: var(--g1-link);
+  background: var(--g1-on);
+  color: var(--g1-ink-hi);
+}
+#rename-dialog {
+  padding: 0;
+  border: 1px solid var(--g1-line);
+  border-radius: 10px;
+  max-width: 24rem;
+  width: 90vw;
+}
+#rename-dialog .rd-head {
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--g1-ink-hi);
+  border-bottom: 1px solid var(--g1-line);
+}
+#rename-dialog .rd-body {
+  padding: 12px 16px;
+}
+#rename-dialog input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--g1-edge);
+  background: var(--g1-page);
+  color: var(--g1-ink-hi);
+  font-size: 16px;
+}
+#rename-dialog input:focus-visible {
+  outline: 2px solid var(--g1-link);
+  outline-offset: 1px;
+}
+#rename-dialog .rd-note {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--g1-danger);
+}
+#rename-dialog .rd-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--g1-line);
+}
+#rename-dialog .rd-foot button {
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--g1-edge);
+  background: var(--g1-raise);
+  color: var(--g1-ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#rename-dialog .rd-foot button.primary {
+  border-color: #2ea043;
+  background: #238636;
+  color: #ffffff;
+}
+#rename-dialog .rd-foot button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#live-strip .lp-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--g1-dot-dim);
+}
+#live-strip .lp-dot[data-state='idle'] {
+  background: var(--g1-dot-idle);
+}
+#live-strip .lp-dot[data-state='run'] {
+  background: var(--g1-dot-run);
+}
+#live-strip .lp-dot[data-state='wait'],
+#live-strip .lp-dot[data-state='paused'] {
+  background: var(--g1-dot-wait);
+}
+#live-strip .lp-dot[data-state='bg'] {
+  background: var(--g1-dot-bg);
+}
+#live-strip .lp-dot[data-state='off'] {
+  background: var(--g1-dot-off);
+}
+#live-strip .lp-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  #transcript .processing .proc-spin {
+    animation: none;
+  }
+}
+/* Fork-lineage breadcrumb above the transcript (add-session-forking). */
+#lineage {
+  margin-top: 8px;
+  padding: 4px 8px;
+  background: #14171c;
+  border-radius: 6px;
+  color: #9aa0a6;
+  font-family: ui-monospace, monospace;
+  font-size: 0.78rem;
+  word-break: break-word;
+}
+/* Crash-recovery banner (add-mid-turn-recovery §7): non-blocking, above
+         the transcript. The unrecovered variant persists until the user's
+         next prompt is accepted; the .ok variant auto-fades after a few
+         seconds. */
+#crash-banner {
+  margin-top: 8px;
+  padding: 6px 10px;
+  background: #241318;
+  border: 1px solid #f38ba8;
+  border-radius: 6px;
+  color: #f38ba8;
+  font-size: 0.85rem;
+}
+#crash-banner.ok {
+  background: #122018;
+  border-color: #a6e3a1;
+  color: #a6e3a1;
+}
+/* Aggregated multi-daemon sessions/search rows (spec 4.5/4.6/4.7). */
+.daemon-pill {
+  display: inline-block;
+  background: #1d4ed8;
+  color: #fff;
+  border-radius: 8px;
+  font-size: 0.7rem;
+  padding: 1px 8px;
+  margin-right: 6px;
+}
+.daemon-status-row {
+  color: #f38ba8;
+  font-size: 0.85rem;
+}
+.daemon-status-row a {
+  color: #f38ba8;
+}
+.agg-session-row {
+  padding: 3px 0;
+  border-bottom: 1px solid #26292e;
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+}
+.agg-session-row .open {
+  cursor: pointer;
+}
+.gpu-row {
+  margin: 0.3rem 0 0.3rem 1.2rem;
+  font-size: 0.85rem;
+}
+.gpu-bar {
+  display: inline-block;
+  width: 120px;
+  height: 10px;
+  background: #333;
+  border-radius: 4px;
+  vertical-align: middle;
+  overflow: hidden;
+}
+.gpu-bar-fill {
+  height: 100%;
+  background: #4a4;
+  border-radius: 4px 0 0 4px;
+}
+.gpu-bar-fill.warn {
+  background: #ca0;
+}
+.gpu-bar-fill.crit {
+  background: #c44;
+}
+.gpu-proc {
+  margin-left: 1.6rem;
+  font-size: 0.8rem;
+  color: #888;
+}
