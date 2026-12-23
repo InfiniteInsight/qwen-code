@@ -105,7 +105,11 @@ import {
   createWorkspaceConfigApprovalRoutes,
   type WorkspaceConfigApprovalsDeps,
 } from './routes/workspaceConfigApprovals.js';
-import { createWorkspaceSettingsRoute } from './routes/workspaceSettings.js';
+import { createWorkspaceSettingsRoutes } from './routes/workspaceSettings.js';
+import {
+  createWebTerminalRoutes,
+  type WebTerminalRouteDeps,
+} from './routes/webTerminal.js';
 import {
   createWorkspaceEnvRoute,
   createWorkspacePreflightRoute,
@@ -712,6 +716,8 @@ export interface GatewayDeps {
     /** Trigger accept window override (tests). */
     promptAcceptWindowMs?: number;
   };
+  /** #330: OWNER interactive web terminal bridge options (test seam + caps). */
+  webTerminal?: Omit<WebTerminalRouteDeps, 'audit'>;
 }
 
 export interface GatewayApp {
@@ -759,6 +765,8 @@ export interface GatewayApp {
    * on. Kept out of createGatewayApp's own timers, like the bridge reaper.
    */
   hostTabSweep?: () => Promise<void>;
+  /** #330: close all active web terminal bridges cleanly on gateway shutdown. */
+  closeWebTerminals: () => void;
 }
 
 /**
@@ -3249,13 +3257,70 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     subActorRateLimit,
     workspaceTrust.request,
   );
+  const workspaceSettings = createWorkspaceSettingsRoutes(deps.daemon, {
+    audit,
+  });
   app.get(
     '/rc/workspace/settings',
     requireScope(WRITE, audit),
     recordActivity(workingDevice),
     subActorBan,
     subActorRateLimit,
-    createWorkspaceSettingsRoute(deps.daemon, { audit }),
+    workspaceSettings.get,
+  );
+  // #330: OWNER-only audited workspace settings write and unset routes.
+  app.post(
+    '/rc/workspace/settings',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceSettings.post,
+  );
+  app.delete(
+    '/rc/workspace/settings',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    workspaceSettings.del,
+  );
+  // #330: OWNER-only HTTP/2 SSE + POST interactive web terminal bridge.
+  const webTerminal = createWebTerminalRoutes(deps.daemon, {
+    ...deps.webTerminal,
+    audit,
+  });
+  app.get(
+    '/rc/web-terminal/stream',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    webTerminal.stream,
+  );
+  app.post(
+    '/rc/web-terminal/input',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    webTerminal.input,
+  );
+  app.post(
+    '/rc/web-terminal/resize',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    webTerminal.resize,
+  );
+  app.post(
+    '/rc/web-terminal/release',
+    requireScope(OWNER, audit),
+    recordActivity(workingDevice),
+    subActorBan,
+    subActorRateLimit,
+    webTerminal.release,
   );
   // GET /rc/workspace/env and /rc/workspace/preflight - the two diagnostics
   // reads (rc-workspace-diagnostics, #123). WRITE floor, like every other
@@ -4009,5 +4074,6 @@ export function createGatewayApp(deps: GatewayDeps): GatewayApp {
     reviewLifecycle,
     workflowRuns,
     ...(hostTabRoutes ? { hostTabSweep: hostTabRoutes.sweep } : {}),
+    closeWebTerminals: webTerminal.closeAll,
   };
 }

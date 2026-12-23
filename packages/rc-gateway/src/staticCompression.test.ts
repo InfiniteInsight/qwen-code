@@ -325,6 +325,8 @@ describe('gateway /ui static asset compression & modular assets (#326)', () => {
       ['/ui/modules/panel-config.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/panel-git.js', 'text/javascript; charset=utf-8'],
       ['/ui/modules/panel-usage.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-settings-perms.js', 'text/javascript; charset=utf-8'],
+      ['/ui/modules/panel-terminal.js', 'text/javascript; charset=utf-8'],
     ];
 
     for (const [assetPath, mime] of expectedAssets) {
@@ -410,6 +412,8 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
       ['config', 'panel-config.js'],
       ['git', 'panel-git.js'],
       ['usage', 'panel-usage.js'],
+      ['settings-perms', 'panel-settings-perms.js'],
+      ['terminal', 'panel-terminal.js'],
     ] as const;
 
     const sandbox: Record<string, unknown> = {
@@ -495,6 +499,8 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
     const cfgApi = registered['config']!(ctx);
     const gitApi = registered['git']!(ctx);
     const usageApi = registered['usage']!(ctx);
+    const spApi = registered['settings-perms']!(ctx);
+    const termApi = registered['terminal']!(ctx);
     registered['html-preview']!(ctx);
     registered['bookmarks']!(ctx);
 
@@ -506,6 +512,8 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
     expect((gitApi['workspaceGitOn'] as () => boolean)()).toBe(false);
     expect((gitApi['canCompactContext'] as () => boolean)()).toBe(false);
     expect((usageApi['usageDashboardOn'] as () => boolean)()).toBe(false);
+    expect((spApi['settingsPanelOn'] as () => boolean)()).toBe(false);
+    expect((termApi['webTerminalOn'] as () => boolean)()).toBe(false);
 
     // Once capabilities & session update, live getters reflect immediately
     caps = {
@@ -520,6 +528,8 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
         sessionTranscriptCompact: true,
         usageDashboard: true,
         workspaceMcpControl: true,
+        workspaceSettingsWrite: true,
+        webTerminal: true,
       },
     };
     watchedSessionId = 'sess-live-1';
@@ -531,5 +541,7 @@ describe('modular public/modules/*.js registration & live context bridge (#326)'
     expect((gitApi['workspaceGitOn'] as () => boolean)()).toBe(true);
     expect((gitApi['canCompactContext'] as () => boolean)()).toBe(true);
     expect((usageApi['usageDashboardOn'] as () => boolean)()).toBe(true);
+    expect((spApi['settingsPanelOn'] as () => boolean)()).toBe(true);
+    expect((termApi['webTerminalOn'] as () => boolean)()).toBe(true);
   });
 });

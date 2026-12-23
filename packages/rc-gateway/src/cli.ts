@@ -759,6 +759,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
   const startedBridges: StartedBridge[] = [];
   let bootAborted = false;
   let stopGitHub: (() => void) | undefined;
+  let stopWebTerminals: (() => void) | undefined;
 
   const cleanupServeResources = async (): Promise<void> => {
     bootAborted = true;
@@ -774,6 +775,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
     stopWalRetention?.();
     stopLoopGuard?.();
     stopGitHub?.();
+    stopWebTerminals?.();
     for (const b of startedBridges) b.stop();
     if (mdnsAdvertiser) await mdnsAdvertiser.stop(500);
     if (pump) await pump.stop();
@@ -1423,6 +1425,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
       agentLifecycle,
       reviewLifecycle,
       hostTabSweep,
+      closeWebTerminals,
     } = createGatewayApp({
       daemon: compositeDaemon,
       antigravity: antigravityBridge,
@@ -1600,6 +1603,7 @@ export async function runServe(opts: ServeOptions = {}): Promise<void> {
         autoReopen: opts.reopenCrashedTabs === true,
       },
     });
+    stopWebTerminals = closeWebTerminals;
     // add-mid-turn-recovery: the pool writes `daemon_died` rows through the
     // app's audit recorder (constructed inside createGatewayApp, so the pool
     // learns about it only now).

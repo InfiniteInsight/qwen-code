@@ -313,7 +313,12 @@ export type AuditAction =
   // #329: MCP server lifecycle control.
   | 'workspace_mcp_initialized'
   | 'workspace_mcp_server_restarted'
-  | 'workspace_mcp_server_action';
+  | 'workspace_mcp_server_action'
+  // #330: workspace settings mutations and OWNER interactive web terminal.
+  | 'workspace_setting_updated'
+  | 'workspace_setting_unset'
+  | 'web_terminal_attached'
+  | 'web_terminal_released';
 
 const AUDIT_ACTIONS_LIST = [
   'pairing_redeemed',
@@ -538,6 +543,10 @@ const AUDIT_ACTIONS_LIST = [
   'workspace_mcp_initialized',
   'workspace_mcp_server_restarted',
   'workspace_mcp_server_action',
+  'workspace_setting_updated',
+  'workspace_setting_unset',
+  'web_terminal_attached',
+  'web_terminal_released',
 ] as const satisfies readonly AuditAction[];
 
 type MissingAuditActions = Exclude<

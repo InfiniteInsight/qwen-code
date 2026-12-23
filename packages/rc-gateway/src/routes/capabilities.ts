@@ -305,6 +305,9 @@ export function createCapabilityRoute(deps: {
             // #329: MCP server lifecycle control and usage analytics dashboard.
             usageDashboard: true,
             workspaceMcpControl: true,
+            // #330: workspace settings mutations and OWNER interactive web terminal.
+            workspaceSettingsWrite: true,
+            webTerminal: true,
           }
         : {}),
       // A host path: owner and write only (#165).
