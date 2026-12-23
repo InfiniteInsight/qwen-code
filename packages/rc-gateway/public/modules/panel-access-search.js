@@ -182,23 +182,172 @@
     }
   };
 
-  // #321: resumable session ZIP import (POST /rc/sessions/import, owner-only).
-  $('session-import-btn').addEventListener('click', () => {
-    if (!token()) return setStatus('pair first');
-    $('session-import-file').value = '';
-    $('session-import-file').click();
-  });
-  $('session-import-file').addEventListener('change', async (ev) => {
-    const input = ev.target;
-    const file = input && input.files && input.files[0];
-    if (!file || !token()) return;
+  // #321/#334: resumable session ZIP preview & import (owner-only).
+  let stagedImport = null;
+
+  function canImportBundleFiles() {
+    if (
+      typeof ctx.daemonHasFeature === 'function' &&
+      ctx.daemonHasFeature('workspace_session_import_files_v1')
+    ) {
+      return true;
+    }
+    return !!(
+      ctx.caps &&
+      ctx.caps.remoteControl &&
+      ctx.caps.remoteControl.sessionBundleImportFiles === true
+    );
+  }
+
+  function clearStagedImport(clearStatus) {
+    stagedImport = null;
+    const previewEl = $('session-import-preview');
+    const filesEl = $('session-import-preview-files');
+    const titleEl = $('session-import-preview-title');
+    const metaEl = $('session-import-preview-meta');
+    const cb = $('session-import-include-files');
+    const noteEl = $('session-import-files-note');
+    if (previewEl) previewEl.hidden = true;
+    if (filesEl) {
+      filesEl.textContent = '';
+      filesEl.hidden = true;
+    }
+    if (titleEl) titleEl.textContent = '';
+    if (metaEl) metaEl.textContent = '';
+    if (cb) {
+      cb.checked = false;
+      cb.disabled = true;
+    }
+    if (noteEl) {
+      noteEl.textContent = '';
+      noteEl.hidden = true;
+    }
+    if (clearStatus && $('session-import-status')) {
+      $('session-import-status').textContent = '';
+      $('session-import-status').hidden = true;
+    }
+  }
+
+  function renderImportPreview(summary) {
+    const previewEl = $('session-import-preview');
+    const titleEl = $('session-import-preview-title');
+    const metaEl = $('session-import-preview-meta');
+    const filesEl = $('session-import-preview-files');
+    const cb = $('session-import-include-files');
+    const noteEl = $('session-import-files-note');
+    if (!previewEl) return;
+
+    const artifacts = Array.isArray(summary && summary.artifacts)
+      ? summary.artifacts
+      : [];
+    const includedArtifacts = artifacts.filter(
+      (a) => a && a.status === 'included',
+    );
+    const title =
+      summary && typeof summary.title === 'string' && summary.title.trim()
+        ? summary.title
+        : '(untitled session)';
+    const sourceId =
+      summary && typeof summary.sourceSessionId === 'string'
+        ? summary.sourceSessionId
+        : 'unknown';
+    const mode =
+      summary && typeof summary.artifactMode === 'string'
+        ? summary.artifactMode
+        : 'excluded';
+
+    if (titleEl) titleEl.textContent = title;
+    if (metaEl) {
+      metaEl.textContent =
+        'Source: ' +
+        sourceId +
+        ' | Files: ' +
+        mode +
+        ' (' +
+        includedArtifacts.length +
+        '/' +
+        artifacts.length +
+        ' included)';
+    }
+    if (filesEl) {
+      filesEl.textContent = '';
+      for (const a of artifacts) {
+        if (!a || typeof a !== 'object') continue;
+        const li = document.createElement('li');
+        const label =
+          (typeof a.relativePath === 'string' && a.relativePath) ||
+          (typeof a.title === 'string' && a.title) ||
+          (typeof a.artifactId === 'string' && a.artifactId) ||
+          'file';
+        const st = typeof a.status === 'string' ? a.status : 'unknown';
+        li.textContent = label + ' [' + st + ']';
+        filesEl.appendChild(li);
+      }
+      filesEl.hidden = filesEl.childNodes.length === 0;
+    }
+
+    const importFilesCap = canImportBundleFiles();
+    const canRestore = includedArtifacts.length > 0 && importFilesCap;
+    if (cb) {
+      cb.checked = false;
+      cb.disabled = !canRestore;
+    }
+    if (noteEl) {
+      if (includedArtifacts.length === 0) {
+        noteEl.textContent = 'No restorable files are included in this bundle.';
+      } else if (!importFilesCap) {
+        noteEl.textContent =
+          'Daemon does not support restoring session files (history-only import available).';
+      } else {
+        noteEl.textContent =
+          includedArtifacts.length +
+          ' included file' +
+          (includedArtifacts.length === 1 ? '' : 's') +
+          ' can be restored into the workspace.';
+      }
+      noteEl.hidden = false;
+    }
+    previewEl.hidden = false;
+  }
+
+  function formatImportArtifactsSummary(artifacts) {
+    if (!Array.isArray(artifacts) || artifacts.length === 0) return '';
+    let restored = 0;
+    let omitted = 0;
+    for (const a of artifacts) {
+      const st = a && typeof a.status === 'string' ? a.status : '';
+      if (st === 'restored' || st === 'included' || st === 'written') {
+        restored += 1;
+      } else {
+        omitted += 1;
+      }
+    }
+    return (
+      ' Files: ' +
+      restored +
+      ' restored, ' +
+      omitted +
+      ' omitted (' +
+      artifacts.length +
+      ' total).'
+    );
+  }
+
+  async function executeStagedImport() {
+    if (!stagedImport || !token()) return;
     const btn = $('session-import-btn');
+    const confirmBtn = $('session-import-confirm');
     const statusEl = $('session-import-status');
-    btn.disabled = true;
-    statusEl.hidden = false;
-    statusEl.textContent = 'Importing ' + file.name + '...';
+    const cb = $('session-import-include-files');
+    const includeFiles = !!(cb && cb.checked && !cb.disabled);
+    const { file, bytes } = stagedImport;
+    if (btn) btn.disabled = true;
+    if (confirmBtn) confirmBtn.disabled = true;
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = 'Importing ' + file.name + '...';
+    }
     try {
-      const bytes = await file.arrayBuffer();
       const idem =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
@@ -210,27 +359,32 @@
         'X-Filename': file.name,
       };
       if (ctx.pastConvosCwd) headers['X-Workspace-Cwd'] = ctx.pastConvosCwd;
-      const res = await fetch('/rc/sessions/import', {
+      const qs = includeFiles ? '?includeArtifacts=1' : '';
+      const res = await fetch('/rc/sessions/import' + qs, {
         method: 'POST',
         headers,
         body: bytes,
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) {
-        statusEl.textContent =
-          res.status === 401 || res.status === 403
-            ? 'Import requires an owner token.'
-            : 'Import failed: ' +
-              String((body && (body.error || body.code)) || res.status);
+        if (statusEl) {
+          statusEl.textContent =
+            res.status === 401 || res.status === 403
+              ? 'Import requires an owner token.'
+              : 'Import failed: ' +
+                String((body && (body.error || body.code)) || res.status);
+        }
         return;
       }
       if (body && body.status === 'failed') {
-        statusEl.textContent =
-          'Import failed: ' +
-          String(
-            (body.error && (body.error.message || body.error.code)) ||
-              'unknown error',
-          );
+        if (statusEl) {
+          statusEl.textContent =
+            'Import failed: ' +
+            String(
+              (body.error && (body.error.message || body.error.code)) ||
+                'unknown error',
+            );
+        }
         return;
       }
       const sid =
@@ -239,11 +393,17 @@
         body && typeof body.workspaceCwd === 'string'
           ? body.workspaceCwd
           : '';
-      statusEl.textContent =
-        'Imported' +
-        (sid ? ' session ' + sid : ' bundle') +
-        (ws ? ' into ' + ws : '') +
-        '.';
+      const artSummary = formatImportArtifactsSummary(body && body.artifacts);
+      clearStagedImport(false);
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent =
+          'Imported' +
+          (sid ? ' session ' + sid : ' bundle') +
+          (ws ? ' into ' + ws : '') +
+          '.' +
+          artSummary;
+      }
       if (typeof $('list-sessions').onclick === 'function') {
         void $('list-sessions').onclick();
       }
@@ -251,8 +411,67 @@
         void window.loadPastConversations(ctx.pastConvosCwd);
       }
     } catch (e) {
+      if (statusEl) {
+        statusEl.textContent =
+          'Import failed: ' + (e && e.message ? e.message : 'network error');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+      if (confirmBtn) confirmBtn.disabled = false;
+    }
+  }
+
+  $('session-import-btn').addEventListener('click', () => {
+    if (!token()) return setStatus('pair first');
+    $('session-import-file').value = '';
+    $('session-import-file').click();
+  });
+  if ($('session-import-confirm')) {
+    $('session-import-confirm').addEventListener('click', () => {
+      void executeStagedImport();
+    });
+  }
+  if ($('session-import-cancel')) {
+    $('session-import-cancel').addEventListener('click', () => {
+      clearStagedImport(true);
+    });
+  }
+  $('session-import-file').addEventListener('change', async (ev) => {
+    const input = ev.target;
+    const file = input && input.files && input.files[0];
+    if (!file || !token()) return;
+    const btn = $('session-import-btn');
+    const statusEl = $('session-import-status');
+    clearStagedImport(false);
+    btn.disabled = true;
+    statusEl.hidden = false;
+    statusEl.textContent = 'Inspecting ' + file.name + '...';
+    try {
+      const bytes = await file.arrayBuffer();
+      const res = await fetch('/rc/sessions/import/preview', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token(),
+          'Content-Type': 'application/zip',
+        },
+        body: bytes,
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        statusEl.textContent =
+          res.status === 401 || res.status === 403
+            ? 'Import requires an owner token.'
+            : 'Preview failed: ' +
+              String((body && (body.error || body.code)) || res.status);
+        return;
+      }
+      stagedImport = { file, bytes, summary: body };
+      renderImportPreview(body);
+      statusEl.textContent = '';
+      statusEl.hidden = true;
+    } catch (e) {
       statusEl.textContent =
-        'Import failed: ' + (e && e.message ? e.message : 'network error');
+        'Preview failed: ' + (e && e.message ? e.message : 'network error');
     } finally {
       btn.disabled = false;
       input.value = '';

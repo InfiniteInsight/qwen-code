@@ -56,6 +56,7 @@ import {
   type DaemonArchiveSessionsResult,
   type DaemonRewindResult,
   type DaemonRewindSnapshotInfo,
+  type DaemonSessionBundleSummary,
   type DaemonSessionConfigOptionResult,
   type DaemonSessionContextUsageStatus,
   type DaemonSessionImportResult,
@@ -667,20 +668,35 @@ async function readStreamToBytes(
   return out;
 }
 
+export interface SessionBundleExportResult {
+  bytes: Uint8Array;
+  filename: string;
+  contentType: string;
+  summary?: DaemonSessionBundleSummary;
+}
+
+export interface SessionBundleImportOptions {
+  filename?: string;
+  idempotencyKey?: string;
+  workspaceCwd?: string;
+  includeArtifacts?: boolean;
+  idPolicy?: 'preserve' | 'regenerate';
+  signal?: AbortSignal;
+}
+
 /**
  * Export a resumable session ZIP bundle via the daemon's primary workspace
- * client (#321). Shared by DaemonPool and routes handed a bare DaemonClient.
+ * client (#321, #334). Shared by DaemonPool and routes handed a bare DaemonClient.
  */
 export async function exportSessionBundleOnPrimary(
   client: PrimaryWorkspaceDeleteClient,
   sessionId: string,
   options?: { includeArtifacts?: boolean; signal?: AbortSignal },
-): Promise<{ bytes: Uint8Array; filename: string; contentType: string }> {
+): Promise<SessionBundleExportResult> {
   const { ws, workspaceGeneration } = await resolveBundleWorkspace(client);
-  // SDK v1 session portability only supports history bundles (includeArtifacts: false).
   const download = await ws.exportSessionBundle(sessionId, {
     workspaceGeneration,
-    includeArtifacts: false,
+    includeArtifacts: Boolean(options?.includeArtifacts),
     ...(options?.signal ? { signal: options.signal } : {}),
   });
   const bytes = await readStreamToBytes(download.body);
@@ -688,22 +704,18 @@ export async function exportSessionBundleOnPrimary(
     bytes,
     filename: download.filename || `${sessionId}.zip`,
     contentType: 'application/zip',
+    ...(download.summary ? { summary: download.summary } : {}),
   };
 }
 
 /**
  * Import a resumable session ZIP bundle into the daemon's target or primary
- * workspace (#321). Shared by DaemonPool and routes handed a bare DaemonClient.
+ * workspace (#321, #334). Shared by DaemonPool and routes handed a bare DaemonClient.
  */
 export async function importSessionBundleOnPrimary(
   client: PrimaryWorkspaceDeleteClient,
   zipBytes: Uint8Array,
-  options?: {
-    filename?: string;
-    idempotencyKey?: string;
-    workspaceCwd?: string;
-    signal?: AbortSignal;
-  },
+  options?: SessionBundleImportOptions,
 ): Promise<DaemonSessionImportResult> {
   const { ws, workspaceGeneration } = await resolveBundleWorkspace(
     client,
@@ -721,10 +733,11 @@ export async function importSessionBundleOnPrimary(
   const copy = new Uint8Array(zipBytes.byteLength);
   copy.set(zipBytes);
   const file = new File([copy], safeName, { type: 'application/zip' });
+  const idPolicy = options?.idPolicy === 'preserve' ? 'preserve' : 'regenerate';
   const results = await ws.importSessions([{ operationId, file }], {
     workspaceGeneration,
-    includeArtifacts: false,
-    idPolicy: 'regenerate',
+    includeArtifacts: Boolean(options?.includeArtifacts),
+    idPolicy,
     ...(options?.signal ? { signal: options.signal } : {}),
   });
   return (
@@ -1152,15 +1165,10 @@ export interface SessionDaemon {
   exportSessionBundle?(
     sessionId: string,
     options?: { includeArtifacts?: boolean; signal?: AbortSignal },
-  ): Promise<{ bytes: Uint8Array; filename: string; contentType: string }>;
+  ): Promise<SessionBundleExportResult>;
   importSessionBundle?(
     zipBytes: Uint8Array,
-    options?: {
-      filename?: string;
-      idempotencyKey?: string;
-      workspaceCwd?: string;
-      signal?: AbortSignal;
-    },
+    options?: SessionBundleImportOptions,
   ): Promise<unknown>;
   // The SDK's own name (#131), because a bare `DaemonClient` also implements
   // this interface and a gateway-invented name would be undefined on it.
@@ -4060,7 +4068,7 @@ export class DaemonPool implements SessionDaemon {
   async exportSessionBundle(
     sessionId: string,
     options?: { includeArtifacts?: boolean; signal?: AbortSignal },
-  ): Promise<{ bytes: Uint8Array; filename: string; contentType: string }> {
+  ): Promise<SessionBundleExportResult> {
     return this.withSessionDeathTrigger(sessionId, (client) =>
       exportSessionBundleOnPrimary(client, sessionId, options),
     );
@@ -4068,12 +4076,7 @@ export class DaemonPool implements SessionDaemon {
 
   async importSessionBundle(
     zipBytes: Uint8Array,
-    options?: {
-      filename?: string;
-      idempotencyKey?: string;
-      workspaceCwd?: string;
-      signal?: AbortSignal;
-    },
+    options?: SessionBundleImportOptions,
   ): Promise<DaemonSessionImportResult> {
     const client = await this.getOrSpawn(options?.workspaceCwd);
     return importSessionBundleOnPrimary(client, zipBytes, options);

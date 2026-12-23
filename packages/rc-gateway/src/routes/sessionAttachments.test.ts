@@ -229,6 +229,19 @@ describe('POST /session/:id/attachments', () => {
     expect(nextCalled).toBe(true);
     expect(jsonParsed).toBe(false);
 
+    // POST /rc/sessions/import/preview should bypass express.json (#334)
+    jsonParsed = false;
+    nextCalled = false;
+    const reqPreview = {
+      method: 'POST',
+      path: '/rc/sessions/import/preview',
+    } as express.Request;
+    gated(reqPreview, {} as express.Response, () => {
+      nextCalled = true;
+    });
+    expect(nextCalled).toBe(true);
+    expect(jsonParsed).toBe(false);
+
     // Ordinary route should NOT bypass express.json
     jsonParsed = false;
     nextCalled = false;
