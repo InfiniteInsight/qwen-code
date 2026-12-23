@@ -309,7 +309,11 @@ export type AuditAction =
   | 'user_skills_activation_set'
   | 'workspace_skill_installed'
   | 'workspace_skill_deleted'
-  | 'workspace_skills_refreshed';
+  | 'workspace_skills_refreshed'
+  // #329: MCP server lifecycle control.
+  | 'workspace_mcp_initialized'
+  | 'workspace_mcp_server_restarted'
+  | 'workspace_mcp_server_action';
 
 const AUDIT_ACTIONS_LIST = [
   'pairing_redeemed',
@@ -531,6 +535,9 @@ const AUDIT_ACTIONS_LIST = [
   'workspace_skill_installed',
   'workspace_skill_deleted',
   'workspace_skills_refreshed',
+  'workspace_mcp_initialized',
+  'workspace_mcp_server_restarted',
+  'workspace_mcp_server_action',
 ] as const satisfies readonly AuditAction[];
 
 type MissingAuditActions = Exclude<
