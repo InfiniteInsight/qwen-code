@@ -302,6 +302,9 @@ export function createCapabilityRoute(deps: {
             workspaceModels: true,
             workspaceExtensions: true,
             workspaceSkillsManage: true,
+            // #330: workspace settings mutations and OWNER interactive web terminal.
+            workspaceSettingsWrite: true,
+            webTerminal: true,
           }
         : {}),
       // A host path: owner and write only (#165).

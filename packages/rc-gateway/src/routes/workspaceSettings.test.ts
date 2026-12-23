@@ -16,6 +16,7 @@ import { DaemonPool } from '../daemonPool.js';
 import { createGatewayApp } from '../server.js';
 import { TokenStore } from '../tokenStore.js';
 import { PairingService } from '../pairing.js';
+import { AuditLog } from '../auditLog.js';
 
 let server: Server | undefined;
 let runtimeBase: string;
@@ -259,5 +260,234 @@ describe('workspace target - pool at cap (rc-workspace-scoping, #28)', () => {
     });
     expect(r403.status).toBe(502);
     expect((await r403.json()).code).toBe('daemon_request_denied');
+  });
+});
+
+describe('POST and DELETE /rc/workspace/settings (#330)', () => {
+  it('refuses write token with 403 insufficient_scope without calling daemon', async () => {
+    const ctx = await setup();
+    const postRes = await fetch(`${ctx.baseUrl}/rc/workspace/settings`, {
+      method: 'POST',
+      headers: {
+        ...authed(ctx.writeToken),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        scope: 'workspace',
+        key: 'general.vimMode',
+        value: true,
+      }),
+    });
+    expect(postRes.status).toBe(403);
+    expect(ctx.stub.lastSetSettingBody).toBeUndefined();
+
+    const delRes = await fetch(
+      `${ctx.baseUrl}/rc/workspace/settings?scope=workspace&key=general.vimMode`,
+      {
+        method: 'DELETE',
+        headers: authed(ctx.writeToken),
+      },
+    );
+    expect(delRes.status).toBe(403);
+    expect(ctx.stub.lastUnsetSettingQuery).toBeUndefined();
+  });
+
+  it('OWNER POST updates a setting and writes workspace_setting_updated audit row without raw value', async () => {
+    const ctx = await setup({
+      setWorkspaceSettingResult: {
+        key: 'general.vimMode',
+        scope: 'workspace',
+        value: true,
+        requiresRestart: true,
+      },
+    });
+    const res = await fetch(`${ctx.baseUrl}/rc/workspace/settings`, {
+      method: 'POST',
+      headers: {
+        ...authed(ctx.ownerToken),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        scope: 'workspace',
+        key: 'general.vimMode',
+        value: true,
+        workspace: '/proj/alpha',
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      key: 'general.vimMode',
+      scope: 'workspace',
+      value: true,
+      requiresRestart: true,
+    });
+    expect(ctx.stub.lastSetSettingBody).toEqual({
+      scope: 'workspace',
+      key: 'general.vimMode',
+      value: true,
+    });
+
+    const log = new AuditLog(auditPath);
+    const rows = await log.query({ action: 'workspace_setting_updated' });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].detail).toEqual({
+      scope: 'workspace',
+      key: 'general.vimMode',
+      requiresRestart: true,
+      workspace: '/proj/alpha',
+    });
+    expect('value' in (rows[0].detail ?? {})).toBe(false);
+  });
+
+  it('OWNER POST validates scope, key, value, and workspace', async () => {
+    const ctx = await setup();
+    const post = (body: unknown) =>
+      fetch(`${ctx.baseUrl}/rc/workspace/settings`, {
+        method: 'POST',
+        headers: {
+          ...authed(ctx.ownerToken),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+
+    const badScope = await post({ scope: 'system', key: 'a', value: 1 });
+    expect(badScope.status).toBe(400);
+    expect((await badScope.json()).code).toBe('invalid_scope');
+
+    const badKey = await post({ scope: 'user', key: '  ', value: 1 });
+    expect(badKey.status).toBe(400);
+    expect((await badKey.json()).code).toBe('invalid_key');
+
+    const ctrlKey = await post({ scope: 'user', key: 'a\x00b', value: 1 });
+    expect(ctrlKey.status).toBe(400);
+    expect((await ctrlKey.json()).code).toBe('invalid_key');
+
+    const missingVal = await post({ scope: 'user', key: 'general.vimMode' });
+    expect(missingVal.status).toBe(400);
+    expect((await missingVal.json()).code).toBe('invalid_value');
+
+    const badWs = await post({
+      scope: 'user',
+      key: 'general.vimMode',
+      value: true,
+      workspace: 123,
+    });
+    expect(badWs.status).toBe(400);
+    expect((await badWs.json()).code).toBe('invalid_workspace');
+  });
+
+  it('preserves daemon 400 and 403 policy rejection codes on POST', async () => {
+    for (const [status, code, error] of [
+      [403, 'workspace_restricted_setting', 'Setting is user-only'],
+      [403, 'workspace_tighten_only_setting', 'Workspace cannot relax setting'],
+      [403, 'untrusted_workspace', 'Workspace is not trusted'],
+      [400, 'disallowed_key', 'Key cannot be edited remotely'],
+      [400, 'unknown_key', 'Unknown setting key'],
+      [400, 'invalid_value', 'Expected boolean'],
+    ] as const) {
+      const ctx = await setup({
+        setWorkspaceSettingStatus: status,
+        setWorkspaceSettingBody: { code, error },
+      });
+      const res = await fetch(`${ctx.baseUrl}/rc/workspace/settings`, {
+        method: 'POST',
+        headers: {
+          ...authed(ctx.ownerToken),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scope: 'workspace',
+          key: 'security.test',
+          value: false,
+        }),
+      });
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual({ code, error });
+      await new Promise<void>((r) => server!.close(() => r()));
+      server = undefined;
+      await stub!.close();
+      stub = undefined;
+    }
+  });
+
+  it('OWNER DELETE unsets a setting via JSON body or query params and audits workspace_setting_unset', async () => {
+    const ctx = await setup({
+      unsetWorkspaceSettingResult: {
+        key: 'general.vimMode',
+        scope: 'user',
+        unset: true,
+        requiresRestart: false,
+      },
+    });
+    const bodyRes = await fetch(`${ctx.baseUrl}/rc/workspace/settings`, {
+      method: 'DELETE',
+      headers: {
+        ...authed(ctx.ownerToken),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ scope: 'user', key: 'general.vimMode' }),
+    });
+    expect(bodyRes.status).toBe(200);
+    expect(await bodyRes.json()).toEqual({
+      key: 'general.vimMode',
+      scope: 'user',
+      unset: true,
+      requiresRestart: false,
+    });
+    expect(ctx.stub.lastUnsetSettingQuery).toEqual({
+      scope: 'user',
+      key: 'general.vimMode',
+    });
+
+    const queryRes = await fetch(
+      `${ctx.baseUrl}/rc/workspace/settings?scope=workspace&key=ui.theme`,
+      {
+        method: 'DELETE',
+        headers: authed(ctx.ownerToken),
+      },
+    );
+    expect(queryRes.status).toBe(200);
+    expect(ctx.stub.lastUnsetSettingQuery).toEqual({
+      scope: 'workspace',
+      key: 'ui.theme',
+    });
+
+    const log = new AuditLog(auditPath);
+    const rows = await log.query({ action: 'workspace_setting_unset' });
+    expect(rows).toHaveLength(2);
+    expect(rows[0].detail).toEqual({
+      scope: 'workspace',
+      key: 'ui.theme',
+      requiresRestart: false,
+    });
+  });
+
+  it('DELETE maps daemon 404 to 502 settings_unsupported and preserves 403', async () => {
+    const ctx404 = await setup({ unsetWorkspaceSettingStatus: 404 });
+    const r404 = await fetch(
+      `${ctx404.baseUrl}/rc/workspace/settings?scope=user&key=ui.theme`,
+      { method: 'DELETE', headers: authed(ctx404.ownerToken) },
+    );
+    expect(r404.status).toBe(502);
+    expect((await r404.json()).code).toBe('settings_unsupported');
+    await new Promise<void>((r) => server!.close(() => r()));
+    server = undefined;
+    await stub!.close();
+    stub = undefined;
+
+    const ctx403 = await setup({
+      unsetWorkspaceSettingStatus: 403,
+      unsetWorkspaceSettingBody: {
+        code: 'untrusted_workspace',
+        error: 'Workspace is not trusted',
+      },
+    });
+    const r403 = await fetch(
+      `${ctx403.baseUrl}/rc/workspace/settings?scope=workspace&key=ui.theme`,
+      { method: 'DELETE', headers: authed(ctx403.ownerToken) },
+    );
+    expect(r403.status).toBe(403);
+    expect((await r403.json()).code).toBe('untrusted_workspace');
   });
 });

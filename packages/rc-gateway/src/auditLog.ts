@@ -309,7 +309,12 @@ export type AuditAction =
   | 'user_skills_activation_set'
   | 'workspace_skill_installed'
   | 'workspace_skill_deleted'
-  | 'workspace_skills_refreshed';
+  | 'workspace_skills_refreshed'
+  // #330: workspace settings mutations and OWNER interactive web terminal.
+  | 'workspace_setting_updated'
+  | 'workspace_setting_unset'
+  | 'web_terminal_attached'
+  | 'web_terminal_released';
 
 const AUDIT_ACTIONS_LIST = [
   'pairing_redeemed',
@@ -531,6 +536,10 @@ const AUDIT_ACTIONS_LIST = [
   'workspace_skill_installed',
   'workspace_skill_deleted',
   'workspace_skills_refreshed',
+  'workspace_setting_updated',
+  'workspace_setting_unset',
+  'web_terminal_attached',
+  'web_terminal_released',
 ] as const satisfies readonly AuditAction[];
 
 type MissingAuditActions = Exclude<

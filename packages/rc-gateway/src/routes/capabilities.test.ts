@@ -902,3 +902,36 @@ describe('workspaceModels, workspaceExtensions, and workspaceSkillsManage (#325)
     }
   });
 });
+
+describe('workspaceSettingsWrite and webTerminal (#330)', () => {
+  it('advertises both flags for full audience only', async () => {
+    const owner = await mount({}, true, { id: 'o', scopes: ['owner'] });
+    const writer = await mount({}, true, { id: 'w', scopes: ['write'] });
+    const reader = await mount({}, true, {
+      id: 'r',
+      scopes: ['session:read'],
+    });
+    const guest = await mount({}, true, {
+      id: 'g',
+      scopes: ['owner'],
+      sessionLockId: 'sess-1',
+    });
+    try {
+      for (const s of [owner, writer]) {
+        const body = await (await fetch(`${s.base}/rc/capabilities`)).json();
+        expect(body.remoteControl.workspaceSettingsWrite).toBe(true);
+        expect(body.remoteControl.webTerminal).toBe(true);
+      }
+      for (const s of [reader, guest]) {
+        const body = await (await fetch(`${s.base}/rc/capabilities`)).json();
+        expect(body.remoteControl.workspaceSettingsWrite).toBeUndefined();
+        expect(body.remoteControl.webTerminal).toBeUndefined();
+      }
+    } finally {
+      await owner.close();
+      await writer.close();
+      await reader.close();
+      await guest.close();
+    }
+  });
+});

@@ -322,6 +322,14 @@
               <span class="lbl">Git</span><span class="val" id="more-git-val"></span>
               <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
             </button>
+            <button type="button" class="row" id="more-settings" data-panel="settings" hidden>
+              <span class="lbl">Settings &amp; permissions</span><span class="val" id="more-settings-val"></span>
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
+            <button type="button" class="row" id="more-terminal" data-panel="terminal" hidden>
+              <span class="lbl">Web terminal</span><span class="val" id="more-terminal-val"></span>
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
             <!-- #123. Reload workspace: asks first, calls the daemon's settings
                  reload for the workspace the group head names, and writes what
                  the daemon answered on the line under the row. An action, not
@@ -1425,6 +1433,69 @@
               <div id="git-worktrees-list"></div>
               <div id="git-worktrees-empty" hidden>No Git worktrees found for this workspace.</div>
             </div>
+          </div>
+          <div class="panel" id="panel-settings" data-panel="settings" hidden>
+            <p class="lede">Inspect and edit workspace or user settings and tool permission rule lists.</p>
+            <div class="sp-toolbar">
+              <select id="sp-workspace" aria-label="Settings workspace"></select>
+              <button type="button" id="sp-refresh">Refresh</button>
+            </div>
+            <div class="sp-subtabs" role="tablist" aria-label="Settings and permissions sections">
+              <button type="button" class="sp-subtab" id="sp-tab-settings" role="tab" data-sp-tab="settings" aria-selected="true" aria-controls="sp-panel-settings">Settings</button>
+              <button type="button" class="sp-subtab" id="sp-tab-permissions" role="tab" data-sp-tab="permissions" aria-selected="false" aria-controls="sp-panel-permissions">Permissions</button>
+            </div>
+            <div id="sp-readonly-note" class="sp-note" hidden>Read-only mode: an owner token is required to modify settings or permissions.</div>
+            <div id="sp-note" class="sp-note" role="status" aria-live="polite" hidden></div>
+            <div id="sp-restart-banner" class="sp-banner sp-banner-warn" role="status" hidden></div>
+            <div id="sp-panel-settings" role="tabpanel" aria-labelledby="sp-tab-settings">
+              <div class="sp-search-row">
+                <input id="sp-settings-search" type="search" placeholder="Filter settings by key, label, or category..." aria-label="Filter settings" />
+              </div>
+              <div id="sp-settings-list"></div>
+              <div id="sp-settings-empty" class="sp-meta" hidden>No matching settings found.</div>
+            </div>
+            <div id="sp-panel-permissions" role="tabpanel" aria-labelledby="sp-tab-permissions" hidden>
+              <div class="sp-perm-controls">
+                <label for="sp-perm-scope">Scope:
+                  <select id="sp-perm-scope" aria-label="Permission scope">
+                    <option value="workspace" selected>Workspace</option>
+                    <option value="user">User</option>
+                  </select>
+                </label>
+                <span id="sp-perm-trust" class="sp-badge" hidden></span>
+              </div>
+              <div id="sp-perm-conflict" class="sp-banner sp-banner-warn" role="alert" hidden></div>
+              <div id="sp-perm-sections"></div>
+            </div>
+          </div>
+          <div class="panel" id="panel-terminal" data-panel="terminal" hidden>
+            <p class="lede">Interactive OWNER shell attached to the workspace daemon PTY.</p>
+            <div class="term-toolbar">
+              <select id="term-workspace" aria-label="Terminal workspace"></select>
+              <select id="term-id-select" aria-label="Terminal session"></select>
+              <button type="button" id="term-new">New</button>
+              <button type="button" id="term-reattach">Reattach</button>
+              <button type="button" id="term-kill">Kill</button>
+              <span id="term-status" class="term-status-pill" data-state="disconnected">Disconnected</span>
+            </div>
+            <div id="term-note" class="sp-note" role="status" aria-live="polite" hidden></div>
+            <div id="term-screen" class="term-screen">
+              <pre id="term-output" class="term-output" aria-live="off"></pre>
+            </div>
+            <div id="term-keys" class="term-keys" role="toolbar" aria-label="Terminal special keys">
+              <button type="button" data-term-key="ctrl-c">Ctrl+C</button>
+              <button type="button" data-term-key="ctrl-d">Ctrl+D</button>
+              <button type="button" data-term-key="ctrl-z">Ctrl+Z</button>
+              <button type="button" data-term-key="esc">Esc</button>
+              <button type="button" data-term-key="tab">Tab</button>
+              <button type="button" data-term-key="up">Up</button>
+              <button type="button" data-term-key="down">Down</button>
+              <button type="button" id="term-clear">Clear</button>
+            </div>
+            <form id="term-input-form" class="term-input-form">
+              <input id="term-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Type command or keys..." aria-label="Terminal input" />
+              <button type="submit" id="term-send">Send</button>
+            </form>
           </div>
           <div class="panel" id="panel-diag" data-panel="diag" hidden>
             <p class="lede">What the daemon says about the machine it runs on, the live connections to it, and the gateway's audit history.</p>
@@ -2945,6 +3016,8 @@
     <script src="/ui/modules/panel-prs.js"></script>
     <script src="/ui/modules/panel-config.js"></script>
     <script src="/ui/modules/panel-git.js"></script>
+    <script src="/ui/modules/panel-settings-perms.js"></script>
+    <script src="/ui/modules/panel-terminal.js"></script>
     <script>
       const $ = (id) => document.getElementById(id);
       const TOKEN_KEY = 'qwen-rc-token';
@@ -3421,6 +3494,8 @@
         $('more-prs').hidden = !prTriageOn(); // #320
         $('more-config').hidden = !configPanelOn(); // #325
         $('more-git').hidden = !workspaceGitOn(); // #324
+        $('more-settings').hidden = !settingsPanelOn(); // #330
+        $('more-terminal').hidden = !webTerminalOn(); // #330
         if (quiet) return;
         const first = scr.querySelector('.row');
         if (first) first.focus({ preventScroll: true });
@@ -3460,6 +3535,7 @@
         savePanel(null);
         if (key === 'github') stopGitHubFlow(); // #257: the code leaves the page with the panel
         if (key === 'config') stopExtensionOpPoll(); // #325: stop polling when leaving config panel
+        if (key === 'terminal') detachWebTerminal(); // #330: detach SSE on panel close (PTY stays alive)
         // What a panel loaded can change a row's value (the token count, the
         // bridges' names), so More is redrawn before it shows again.
         renderMoreValues();
@@ -3558,6 +3634,21 @@
           syncGitWorkspaceOptions();
           renderGitPanel();
           void loadGitPanel(false);
+        }
+        if (key !== 'terminal') detachWebTerminal();
+        if (key === 'settings') {
+          if (!settingsPanelOn()) {
+            closePanel(false);
+            return;
+          }
+          openSettingsPermsPanel();
+        }
+        if (key === 'terminal') {
+          if (!webTerminalOn()) {
+            closePanel(false);
+            return;
+          }
+          openWebTerminalPanel();
         }
       }
 
@@ -38038,6 +38129,15 @@
         renderGitPanel: () => {},
         loadGitPanel: async () => {},
       });
+      const _rcSettingsPerms = initRcModule('settings-perms', rcModuleCtx, {
+        settingsPanelOn: () => false,
+        openSettingsPermsPanel: () => {},
+      });
+      const _rcTerminal = initRcModule('terminal', rcModuleCtx, {
+        webTerminalOn: () => false,
+        openWebTerminalPanel: () => {},
+        detachWebTerminal: () => {},
+      });
       void _rcBookmarks;
 
       function openHtmlPreview(spec) {
@@ -38099,6 +38199,21 @@
       }
       function loadGitPanel(refresh) {
         return _rcGit.loadGitPanel(refresh);
+      }
+      function settingsPanelOn() {
+        return _rcSettingsPerms.settingsPanelOn();
+      }
+      function openSettingsPermsPanel() {
+        return _rcSettingsPerms.openSettingsPermsPanel();
+      }
+      function webTerminalOn() {
+        return _rcTerminal.webTerminalOn();
+      }
+      function openWebTerminalPanel() {
+        return _rcTerminal.openWebTerminalPanel();
+      }
+      function detachWebTerminal() {
+        return _rcTerminal.detachWebTerminal();
       }
     </script>
   </body>

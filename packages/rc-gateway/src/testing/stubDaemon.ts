@@ -105,6 +105,8 @@ export interface StubDaemon {
   lastSetSettingBody: unknown;
   /** Every POST /workspace/settings body, in order (#141: one write, not two). */
   setSettingBodies: unknown[];
+  /** Query of the most recent DELETE /workspace/settings request (#330). */
+  lastUnsetSettingQuery: Record<string, unknown> | undefined;
   /** Body of the most recent POST /workspace/tools/:name/enable request. */
   lastToolToggleBody: unknown;
   /**
@@ -735,6 +737,12 @@ export interface StubDaemonOptions {
   setWorkspaceSettingBody?: unknown;
   /** Full body for POST /workspace/settings on success (per-tool or global). */
   setWorkspaceSettingResult?: unknown;
+  /** Status for DELETE /workspace/settings (default 200). */
+  unsetWorkspaceSettingStatus?: number;
+  /** JSON body to return on a non-200 DELETE /workspace/settings response. */
+  unsetWorkspaceSettingBody?: unknown;
+  /** Full body for DELETE /workspace/settings on success. */
+  unsetWorkspaceSettingResult?: unknown;
   /**
    * Status for POST /workspace/tools/:name/enable (default 200). Per-tool
    * override via `toolToggleStatusByName` (name-keyed). Non-200 →
@@ -1141,6 +1149,7 @@ export async function startStubDaemon(
     lastTrustRequestBody: undefined as unknown,
     lastSetSettingBody: undefined as unknown,
     setSettingBodies: [] as unknown[],
+    lastUnsetSettingQuery: undefined as Record<string, unknown> | undefined,
     lastToolToggleBody: undefined as unknown,
     lastToolToggleName: undefined as string | undefined,
     lastMcpReloadBody: undefined as unknown,
@@ -1823,12 +1832,31 @@ export async function startStubDaemon(
         .json(opts.setWorkspaceSettingBody ?? { error: 'stub error' });
       return;
     }
-    const b = req.body as { scope?: unknown; key?: unknown };
+    const b = req.body as { scope?: unknown; key?: unknown; value?: unknown };
     res.json(
       opts.setWorkspaceSettingResult ?? {
         key: b.key,
         scope: b.scope,
-        value: undefined,
+        value: b.value,
+        requiresRestart: false,
+      },
+    );
+  });
+
+  app.delete('/workspace/settings', (req, res) => {
+    state.lastUnsetSettingQuery = req.query as Record<string, unknown>;
+    const status = opts.unsetWorkspaceSettingStatus ?? 200;
+    if (status !== 200) {
+      res
+        .status(status)
+        .json(opts.unsetWorkspaceSettingBody ?? { error: 'stub error' });
+      return;
+    }
+    res.json(
+      opts.unsetWorkspaceSettingResult ?? {
+        key: req.query.key,
+        scope: req.query.scope,
+        unset: true,
         requiresRestart: false,
       },
     );
@@ -5492,6 +5520,9 @@ export async function startStubDaemon(
     },
     get setSettingBodies() {
       return state.setSettingBodies;
+    },
+    get lastUnsetSettingQuery() {
+      return state.lastUnsetSettingQuery;
     },
     get lastToolToggleBody() {
       return state.lastToolToggleBody;

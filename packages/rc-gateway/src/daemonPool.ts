@@ -1000,6 +1000,15 @@ export interface SessionDaemon {
    * terminals" rather than failing the request that asked.
    */
   daemonEndpointForSession?(sessionId: string): DaemonEndpoint | undefined;
+  /**
+   * Optional workspace-daemon endpoint resolution (#330 web terminal bridge):
+   * resolves (spawning on demand if pooled) the daemon serving `workspaceCwd`
+   * and returns its loopback URL, token, and canonicalized workspace cwd.
+   * Optional so a plain `DaemonClient` still satisfies `SessionDaemon`.
+   */
+  daemonEndpointForWorkspace?(
+    workspaceCwd?: string,
+  ): Promise<DaemonEndpoint | undefined>;
   sessionSupportedCommands(
     sessionId: string,
     clientId?: string,
@@ -1515,6 +1524,12 @@ export interface SessionDaemon {
       clientId?: string;
       mcpServerMutation?: { operation: 'set' | 'remove'; name: string };
     },
+    workspaceCwd?: string,
+  ): Promise<DaemonSettingUpdateResult>;
+  unsetWorkspaceSetting(
+    scope: 'workspace' | 'user',
+    key: string,
+    opts?: { clientId?: string },
     workspaceCwd?: string,
   ): Promise<DaemonSettingUpdateResult>;
   workspaceToolsCatalog(workspaceCwd?: string): Promise<DaemonToolCatalog>;
@@ -3156,6 +3171,31 @@ export class DaemonPool implements SessionDaemon {
     return entry.endpoint
       ? { ...entry.endpoint, workspaceCwd: key }
       : undefined;
+  }
+
+  /**
+   * Resolve (or spawn on demand) the daemon serving `workspaceCwd` and return
+   * its loopback endpoint + token material (#330 web terminal bridge).
+   * Returns undefined when the owning daemon has no endpoint material.
+   * Propagates `WorkspacePoolFullError` when the pool is at cap with no idle
+   * victim to evict.
+   */
+  async daemonEndpointForWorkspace(
+    workspaceCwd?: string,
+  ): Promise<DaemonEndpoint | undefined> {
+    const key = this.keyFor(workspaceCwd);
+    const release = this.hold(key);
+    try {
+      const entry = await this.resolveEntry(workspaceCwd);
+      if (key !== this.defaultWorkspaceCwd && !entry.dead) {
+        this.touch(entry);
+      }
+      return entry.endpoint
+        ? { ...entry.endpoint, workspaceCwd: key }
+        : undefined;
+    } finally {
+      release();
+    }
   }
 
   /**
@@ -5244,6 +5284,17 @@ export class DaemonPool implements SessionDaemon {
   ): Promise<DaemonSettingUpdateResult> {
     return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
       client.setWorkspaceSetting(scope, key, value, opts),
+    );
+  }
+
+  unsetWorkspaceSetting(
+    scope: 'workspace' | 'user',
+    key: string,
+    opts?: { clientId?: string },
+    workspaceCwd?: string,
+  ): Promise<DaemonSettingUpdateResult> {
+    return this.withWorkspaceDeathTrigger(workspaceCwd, (client) =>
+      client.unsetWorkspaceSetting(scope, key, opts),
     );
   }
 
