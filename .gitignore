@@ -164,3 +164,6 @@ brand-builds/
 # Design critique snapshots written by the impeccable skill. Local review
 # history, not source: /impeccable polish reads it from the working tree.
 .impeccable/
+
+# Local video generation outputs
+/generated-videos/

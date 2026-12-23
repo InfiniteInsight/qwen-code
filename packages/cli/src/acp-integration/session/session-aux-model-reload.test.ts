@@ -29,6 +29,7 @@ describe('Session.reloadModelProvidersFromDisk auxiliary model sync', () => {
         allowedGrades: ['small'],
         preferResidentModel: true,
       },
+      visionModel: 'openai:qwen-vl',
       imageModel: '',
       modelProviders: {},
     };
@@ -48,15 +49,18 @@ describe('Session.reloadModelProvidersFromDisk auxiliary model sync', () => {
       allowedGrades: ['small'],
       preferResidentModel: true,
     });
+    expect(mockConfig.setVisionModel).toHaveBeenCalledWith('openai:qwen-vl');
 
     vi.mocked(mockConfig.setFastModel).mockClear();
     vi.mocked(mockConfig.setCompactionModel).mockClear();
     vi.mocked(mockConfig.setAgentsModelSettings).mockClear();
+    vi.mocked(mockConfig.setVisionModel).mockClear();
 
     (mockSettings as { merged: Record<string, unknown> }).merged = {
       fastModel: undefined,
       compactionModel: undefined,
       agents: undefined,
+      visionModel: undefined,
       imageModel: '',
       modelProviders: {},
     };
@@ -66,6 +70,7 @@ describe('Session.reloadModelProvidersFromDisk auxiliary model sync', () => {
     expect(mockConfig.setFastModel).toHaveBeenCalledWith(undefined);
     expect(mockConfig.setCompactionModel).toHaveBeenCalledWith(undefined);
     expect(mockConfig.setAgentsModelSettings).toHaveBeenCalledWith(undefined);
+    expect(mockConfig.setVisionModel).toHaveBeenCalledWith(undefined);
   });
 
   it('still applies fastModel and compactionModel even if setImageModel rejects', async () => {

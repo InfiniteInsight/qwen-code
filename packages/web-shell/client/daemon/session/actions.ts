@@ -515,6 +515,7 @@ export function getConnectionAfterSessionClear(
       delete next.planExecutionMode;
       delete next.contextWindow;
       delete next.providers;
+      delete next.newSessionPolicy;
       delete next.gitBranch;
       delete next.gitStatus;
     }
@@ -617,6 +618,17 @@ export function createDaemonSessionActions({
       ? adapter
       : undefined;
   };
+
+  function applyPromptLinkOptions(
+    promptRequest: Record<string, unknown>,
+    options?: { promptLinkId?: string; promptLinkEdited?: boolean },
+  ): void {
+    if (!options?.promptLinkId) return;
+    promptRequest['promptLinkId'] = options.promptLinkId;
+    if (options.promptLinkEdited !== undefined) {
+      promptRequest['promptLinkEdited'] = options.promptLinkEdited;
+    }
+  }
 
   async function submitSessionPrompt(
     session: DaemonSessionClient,
@@ -1758,6 +1770,7 @@ export function createDaemonSessionActions({
         if (options?.suppressInputHistory) {
           promptRequest['suppressInputHistory'] = true;
         }
+        applyPromptLinkOptions(promptRequest, options);
         let accepted: PromptAdmission;
         const previousClientId = session.clientId;
         const guardedBeforeDispatch = options?.beforeDispatch
@@ -2297,6 +2310,7 @@ export function createDaemonSessionActions({
       if (options?.suppressInputHistory) {
         promptRequest['suppressInputHistory'] = true;
       }
+      applyPromptLinkOptions(promptRequest, options);
       options?.onAdmissionStarted?.();
       let accepted: PromptAdmission;
       const previousClientId = session.clientId;
@@ -2524,6 +2538,7 @@ export function createDaemonSessionActions({
         if (options?.suppressInputHistory) {
           promptRequest['suppressInputHistory'] = true;
         }
+        applyPromptLinkOptions(promptRequest, options);
         options?.onAdmissionStarted?.();
         let accepted: PromptAdmission;
         try {
@@ -2788,8 +2803,19 @@ export function createDaemonSessionActions({
       } else {
         const providers = await workspace.workspaceProviders();
         if (!isCurrent()) return;
-        const { models, currentModel, contextWindow } =
-          mapProviderStatus(providers);
+        const {
+          models,
+          currentModel,
+          policyModel,
+          newSessionPolicy,
+          contextWindow,
+        } = mapProviderStatus(providers);
+        const welcomeModel = policyModel ?? currentModel;
+        const welcomeContextWindow =
+          welcomeModel && welcomeModel !== currentModel
+            ? (models.find((model) => model.id === welcomeModel)
+                ?.contextWindow ?? contextWindow)
+            : contextWindow;
         if (
           !providers.initialized ||
           (models.length === 0 &&
@@ -2808,14 +2834,15 @@ export function createDaemonSessionActions({
                 ...current,
                 providers,
                 models,
+                newSessionPolicy,
                 ...(readOnly
                   ? {
                       currentModel: providers.current?.authType
-                        ? currentModel
+                        ? welcomeModel
                         : undefined,
                       contextWindow: providers.current?.authType
-                        ? (contextWindow ??
-                          (current.currentModel === currentModel
+                        ? (welcomeContextWindow ??
+                          (current.currentModel === welcomeModel
                             ? current.contextWindow
                             : undefined))
                         : undefined,
@@ -4221,6 +4248,8 @@ export function createDaemonSessionActions({
         signal?: AbortSignal;
         messageId?: string;
         content?: PromptContentBlock[];
+        promptLinkId?: string;
+        promptLinkEdited?: boolean;
         onAdmissionStarted?: () => void;
       },
     ): Promise<DaemonMidTurnMessageResult> {
@@ -4525,6 +4554,15 @@ export function createDaemonSessionActions({
       }
     },
 
+    async retryVideoDownload(sessionId, taskId) {
+      const session = sessionRef.current;
+      if (!session || session.sessionId !== sessionId)
+        return { retried: false };
+      return withActionTimeout(
+        session.retryVideoDownload(taskId),
+        'Video download retry timed out',
+      );
+    },
     async controlWorkflowTask(
       taskId: string,
       action: 'pause' | 'resume' | 'retry' | 'rerun' | 'delete-history',
