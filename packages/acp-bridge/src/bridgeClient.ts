@@ -3630,8 +3630,38 @@ export class BridgeClient implements Client {
         typeof reason !== 'string' ||
         reason.length === 0 ||
         reason.length > 128 ||
-        (source !== 'background_notification' && source !== 'goal')
+        (source !== 'background_notification' &&
+          source !== 'goal' &&
+          source !== 'cron')
       ) {
+        return;
+      }
+      if (source === 'cron') {
+        const promptId = params['promptId'];
+        if (
+          typeof promptId !== 'string' ||
+          promptId.length === 0 ||
+          promptId.length > 256
+        ) {
+          return;
+        }
+        // Only settle the session when no foreground prompt, goal turn, or
+        // background notification turn currently owns it (#340).
+        if (
+          entry.promptActive ||
+          entry.goalTurnActive ||
+          entry.backgroundTurn
+        ) {
+          return;
+        }
+        clearSessionRetryStatus(entry);
+        if (reason === 'end_turn') delete entry.turnErrorEvent;
+        entry.events.publish({
+          type: 'turn_complete',
+          promptId,
+          data: { sessionId, stopReason: reason, promptId, source: 'cron' },
+        });
+        this.onAutomaticTurnEnded?.(sessionId);
         return;
       }
       if (source === 'goal') {
