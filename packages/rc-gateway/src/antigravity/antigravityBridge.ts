@@ -18,9 +18,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import type {
   CreateSessionRequest,
   DaemonAgentTrace,
@@ -146,6 +147,52 @@ const AGY_OPEN_SESSIONS_MAX = 32;
 const AGY_HOST_TABS_SYNC_TTL_MS = 2_000;
 const AGY_EXTERNAL_RUNNING_GRACE_MS = 2_000;
 const AGY_MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
+const AGY_ATTACHMENTS_DIRNAME = 'rc-attachments';
+const AGY_MAX_EMBEDDED_TEXT_RESOURCE_BYTES = 512 * 1024;
+
+interface StoredAntigravityAttachmentMeta {
+  attachmentId: string;
+  type: 'image' | 'resource';
+  name: string;
+  mimeType: string;
+  size: number;
+  createdAt: number;
+}
+
+function sanitizeAttachmentFileName(rawName: string): string {
+  const base = basename(rawName || 'attachment').replace(
+    /[^a-zA-Z0-9._-]/g,
+    '_',
+  );
+  const trimmed = base.replace(/^\.+/, '').slice(0, 120);
+  return trimmed || 'attachment';
+}
+
+function isSafeAttachmentId(id: string): boolean {
+  return (
+    typeof id === 'string' &&
+    id.length > 0 &&
+    id.length <= 160 &&
+    !id.includes('/') &&
+    !id.includes('\\') &&
+    !id.includes('..') &&
+    !id.endsWith('.meta.json') &&
+    /^[a-zA-Z0-9._-]+$/.test(id)
+  );
+}
+
+function isInlineTextMimeType(mimeType: string): boolean {
+  const base = mimeType.split(';')[0]?.trim().toLowerCase() ?? '';
+  return (
+    base.startsWith('text/') ||
+    base === 'application/json' ||
+    base === 'application/xml' ||
+    base === 'application/javascript' ||
+    base === 'application/typescript' ||
+    base === 'application/x-yaml' ||
+    base === 'application/yaml'
+  );
+}
 
 function isExcludedBrainArtifactEntry(entry: string): boolean {
   return (
@@ -2135,6 +2182,19 @@ export class AntigravityBridge {
           }
           return { type: 'text', text: b.text };
         }
+        if (
+          b &&
+          typeof b === 'object' &&
+          typeof (b as Record<string, unknown>)['attachmentId'] === 'string' &&
+          typeof (b as Record<string, unknown>)['data'] !== 'string'
+        ) {
+          const obj = b as Record<string, unknown>;
+          return this.resolveAttachmentBlockForAcp(
+            sessionId,
+            String(obj['attachmentId']),
+            typeof obj['mimeType'] === 'string' ? obj['mimeType'] : undefined,
+          );
+        }
         return b;
       });
       const result = await this.rpc('session/prompt', {
@@ -2877,10 +2937,7 @@ export class AntigravityBridge {
       throw missingError();
     }
     const candidate = resolve(brainDir, artifactId);
-    if (
-      !candidate.startsWith(`${brainDir}${sep}`) ||
-      !existsSync(candidate)
-    ) {
+    if (!candidate.startsWith(`${brainDir}${sep}`) || !existsSync(candidate)) {
       throw missingError();
     }
     let realCandidate: string;
@@ -2948,9 +3005,7 @@ export class AntigravityBridge {
       const parsedMs = Date.parse(sub.updatedAt);
       const updatedMs = Number.isFinite(parsedMs) ? parsedMs : now;
       const isTerminal =
-        status === 'completed' ||
-        status === 'failed' ||
-        status === 'cancelled';
+        status === 'completed' || status === 'failed' || status === 'cancelled';
       const label = sub.title ?? `subagent ${sub.sessionId.slice(0, 8)}`;
       const description = sub.preview ?? label;
       const model = subRec?.models.currentModelId || undefined;
@@ -3097,6 +3152,268 @@ export class AntigravityBridge {
       this.savePersistedOpenSessions();
     }
     return out;
+  }
+
+  private attachmentsDirForSession(sessionId: string): string {
+    return join(
+      this.appDataDir,
+      'brain',
+      sessionId,
+      'scratch',
+      AGY_ATTACHMENTS_DIRNAME,
+    );
+  }
+
+  private resolveSafeAttachmentPath(
+    sessionId: string,
+    attachmentId: string,
+  ): { dir: string; filePath: string; metaPath: string } | undefined {
+    if (!isValidSessionId(sessionId) || !isSafeAttachmentId(attachmentId)) {
+      return undefined;
+    }
+    const dir = resolve(this.attachmentsDirForSession(sessionId));
+    const filePath = resolve(dir, attachmentId);
+    const metaPath = resolve(dir, `${attachmentId}.meta.json`);
+    if (!filePath.startsWith(dir + sep) || !metaPath.startsWith(dir + sep)) {
+      return undefined;
+    }
+    return { dir, filePath, metaPath };
+  }
+
+  private readAttachmentMeta(
+    metaPath: string,
+    attachmentId: string,
+    fileSize: number,
+  ): StoredAntigravityAttachmentMeta {
+    try {
+      const parsed = JSON.parse(
+        readFileSync(metaPath, 'utf8'),
+      ) as Partial<StoredAntigravityAttachmentMeta>;
+      const mimeType =
+        typeof parsed.mimeType === 'string' && parsed.mimeType.trim()
+          ? parsed.mimeType.trim()
+          : 'application/octet-stream';
+      const type: 'image' | 'resource' =
+        parsed.type === 'image' || mimeType.toLowerCase().startsWith('image/')
+          ? 'image'
+          : 'resource';
+      return {
+        attachmentId,
+        type,
+        name:
+          typeof parsed.name === 'string' && parsed.name.trim()
+            ? parsed.name.trim()
+            : attachmentId,
+        mimeType,
+        size:
+          typeof parsed.size === 'number' && Number.isFinite(parsed.size)
+            ? parsed.size
+            : fileSize,
+        createdAt:
+          typeof parsed.createdAt === 'number' ? parsed.createdAt : Date.now(),
+      };
+    } catch {
+      return {
+        attachmentId,
+        type: 'resource',
+        name: attachmentId,
+        mimeType: 'application/octet-stream',
+        size: fileSize,
+        createdAt: Date.now(),
+      };
+    }
+  }
+
+  private resolveAttachmentBlockForAcp(
+    sessionId: string,
+    attachmentId: string,
+    hintMimeType?: string,
+  ): Record<string, unknown> {
+    const resolved = this.resolveSafeAttachmentPath(sessionId, attachmentId);
+    if (!resolved || !existsSync(resolved.filePath)) {
+      return {
+        type: 'text',
+        text: `[Attachment unavailable: ${attachmentId}]`,
+      };
+    }
+    const buf = readFileSync(resolved.filePath);
+    const meta = this.readAttachmentMeta(
+      resolved.metaPath,
+      attachmentId,
+      buf.byteLength,
+    );
+    const mimeType = (
+      hintMimeType ||
+      meta.mimeType ||
+      'application/octet-stream'
+    )
+      .split(';')[0]!
+      .trim()
+      .toLowerCase();
+    if (mimeType.startsWith('image/')) {
+      return {
+        type: 'image',
+        data: buf.toString('base64'),
+        mimeType,
+      };
+    }
+    if (mimeType.startsWith('audio/')) {
+      return {
+        type: 'audio',
+        data: buf.toString('base64'),
+        mimeType,
+      };
+    }
+    if (
+      isInlineTextMimeType(mimeType) &&
+      buf.byteLength <= AGY_MAX_EMBEDDED_TEXT_RESOURCE_BYTES
+    ) {
+      return {
+        type: 'resource',
+        resource: {
+          uri: pathToFileURL(resolved.filePath).href,
+          mimeType,
+          text: buf.toString('utf8'),
+        },
+      };
+    }
+    return {
+      type: 'text',
+      text: `[Attached file "${meta.name}" (${mimeType}, ${buf.byteLength} bytes) saved at ${resolved.filePath}]`,
+    };
+  }
+
+  async uploadSessionAttachment(
+    sessionId: string,
+    data: Blob,
+    name: string,
+    mimeType: string,
+  ): Promise<Record<string, unknown>> {
+    if (!isValidSessionId(sessionId) || !this.ownsSession(sessionId)) {
+      throw new UnknownSessionError(sessionId);
+    }
+    const normalizedMime =
+      (mimeType || data.type || 'application/octet-stream')
+        .split(';')[0]!
+        .trim() || 'application/octet-stream';
+    const safeName = sanitizeAttachmentFileName(name);
+    const attachmentId = `${randomUUID().slice(0, 8)}-${safeName}`;
+    const resolved = this.resolveSafeAttachmentPath(sessionId, attachmentId);
+    if (!resolved) {
+      throw Object.assign(new Error('Invalid attachment name'), {
+        status: 400,
+        body: {
+          code: 'invalid_attachment_name',
+          error: 'Invalid attachment name',
+        },
+      });
+    }
+    mkdirSync(resolved.dir, { recursive: true, mode: 0o700 });
+    const bytes = Buffer.from(await data.arrayBuffer());
+    writeFileSync(resolved.filePath, bytes, { mode: 0o600 });
+    const type: 'image' | 'resource' = normalizedMime
+      .toLowerCase()
+      .startsWith('image/')
+      ? 'image'
+      : 'resource';
+    const meta: StoredAntigravityAttachmentMeta = {
+      attachmentId,
+      type,
+      name: name || safeName,
+      mimeType: normalizedMime,
+      size: bytes.byteLength,
+      createdAt: Date.now(),
+    };
+    writeFileSync(resolved.metaPath, `${JSON.stringify(meta)}\n`, {
+      mode: 0o600,
+    });
+    return {
+      type: meta.type,
+      attachmentId: meta.attachmentId,
+      mimeType: meta.mimeType,
+      size: meta.size,
+    };
+  }
+
+  async listSessionAttachments(
+    sessionId: string,
+  ): Promise<Array<Record<string, unknown>>> {
+    if (!isValidSessionId(sessionId) || !this.ownsSession(sessionId)) {
+      throw new UnknownSessionError(sessionId);
+    }
+    const dir = this.attachmentsDirForSession(sessionId);
+    if (!existsSync(dir)) return [];
+    const entries = readdirSync(dir);
+    const out: StoredAntigravityAttachmentMeta[] = [];
+    for (const entry of entries) {
+      if (!isSafeAttachmentId(entry)) continue;
+      const resolved = this.resolveSafeAttachmentPath(sessionId, entry);
+      if (!resolved) continue;
+      try {
+        const st = statSync(resolved.filePath);
+        if (!st.isFile()) continue;
+        out.push(this.readAttachmentMeta(resolved.metaPath, entry, st.size));
+      } catch {
+        // skip unreadable entry
+      }
+    }
+    out.sort(
+      (a, b) =>
+        a.createdAt - b.createdAt ||
+        a.attachmentId.localeCompare(b.attachmentId),
+    );
+    return out.map((m) => ({
+      type: m.type,
+      attachmentId: m.attachmentId,
+      mimeType: m.mimeType,
+      size: m.size,
+    }));
+  }
+
+  async readSessionAttachment(
+    sessionId: string,
+    attachmentId: string,
+  ): Promise<{ data: string; mimeType: string }> {
+    if (!isValidSessionId(sessionId) || !this.ownsSession(sessionId)) {
+      throw new UnknownSessionError(sessionId);
+    }
+    const resolved = this.resolveSafeAttachmentPath(sessionId, attachmentId);
+    if (!resolved || !existsSync(resolved.filePath)) {
+      throw Object.assign(new Error('Attachment not found'), {
+        status: 404,
+        body: { code: 'attachment_not_found', error: 'Attachment not found' },
+      });
+    }
+    const bytes = readFileSync(resolved.filePath);
+    const meta = this.readAttachmentMeta(
+      resolved.metaPath,
+      attachmentId,
+      bytes.byteLength,
+    );
+    return {
+      data: bytes.toString('base64'),
+      mimeType: meta.mimeType,
+    };
+  }
+
+  async removeSessionAttachment(
+    sessionId: string,
+    attachmentId: string,
+  ): Promise<boolean> {
+    if (!isValidSessionId(sessionId) || !this.ownsSession(sessionId)) {
+      throw new UnknownSessionError(sessionId);
+    }
+    const resolved = this.resolveSafeAttachmentPath(sessionId, attachmentId);
+    if (!resolved) return false;
+    let removed = false;
+    if (existsSync(resolved.filePath)) {
+      rmSync(resolved.filePath, { force: true });
+      removed = true;
+    }
+    if (existsSync(resolved.metaPath)) {
+      rmSync(resolved.metaPath, { force: true });
+    }
+    return removed;
   }
 
   async stop(): Promise<void> {
@@ -3423,6 +3740,45 @@ export function createCompositeSessionDaemon(
         return antigravity.readSessionArtifactContent(sessionId, artifactId);
       }
       return qwenDaemon.readSessionArtifactContent(sessionId, artifactId, opts);
+    },
+
+    async uploadSessionAttachment(sessionId, data, name, mimeType, opts) {
+      if (antigravity.ownsSession(sessionId)) {
+        return antigravity.uploadSessionAttachment(
+          sessionId,
+          data,
+          name,
+          mimeType,
+        );
+      }
+      return qwenDaemon.uploadSessionAttachment(
+        sessionId,
+        data,
+        name,
+        mimeType,
+        opts,
+      );
+    },
+
+    async listSessionAttachments(sessionId, opts) {
+      if (antigravity.ownsSession(sessionId)) {
+        return antigravity.listSessionAttachments(sessionId);
+      }
+      return qwenDaemon.listSessionAttachments(sessionId, opts);
+    },
+
+    async readSessionAttachment(sessionId, attachmentId, opts) {
+      if (antigravity.ownsSession(sessionId)) {
+        return antigravity.readSessionAttachment(sessionId, attachmentId);
+      }
+      return qwenDaemon.readSessionAttachment(sessionId, attachmentId, opts);
+    },
+
+    async removeSessionAttachment(sessionId, attachmentId, opts) {
+      if (antigravity.ownsSession(sessionId)) {
+        return antigravity.removeSessionAttachment(sessionId, attachmentId);
+      }
+      return qwenDaemon.removeSessionAttachment(sessionId, attachmentId, opts);
     },
 
     async listSessionSources(sessionId, clientId) {

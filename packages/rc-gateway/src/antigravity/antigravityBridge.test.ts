@@ -34,6 +34,7 @@ class FakeAcpProcess extends EventEmitter implements AcpProcessLike {
   stdout = new PassThrough();
   stderr = new PassThrough();
   extraTurns: Array<{ user: string; agent: string }> = [];
+  promptCalls: Array<Record<string, unknown>> = [];
 
   constructor(extraTurns: Array<{ user: string; agent: string }> = []) {
     super();
@@ -196,6 +197,7 @@ class FakeAcpProcess extends EventEmitter implements AcpProcessLike {
         break;
       }
       case 'session/prompt': {
+        this.promptCalls.push(msg.params ?? {});
         const sid = String(msg.params?.['sessionId'] ?? '');
         this.send({
           jsonrpc: '2.0',
@@ -1677,9 +1679,9 @@ describe('AntigravityBridge & createCompositeSessionDaemon', () => {
 
     // Non-Antigravity session delegates to qwenDaemon
     const qwenSid = '99999999-9999-4999-8999-999999999999';
-    expect(
-      await composite.readSessionArtifactContent(qwenSid, 'art-1'),
-    ).toBe('from-qwen');
+    expect(await composite.readSessionArtifactContent(qwenSid, 'art-1')).toBe(
+      'from-qwen',
+    );
     expect(qwenReadArtifact).toHaveBeenCalledWith(qwenSid, 'art-1', undefined);
   });
 
@@ -1846,5 +1848,143 @@ describe('AntigravityBridge & createCompositeSessionDaemon', () => {
       status: 'cancelled',
       subagentType: 'worker',
     });
+  });
+
+  it('supports upload, list, read, ACP image/resource prompt forwarding, and removal of session attachments (#337)', async () => {
+    const fakeProc = new FakeAcpProcess();
+    const attachBridge = new AntigravityBridge({
+      agyBin: '/home/evan/.local/bin/agy',
+      appDataDir,
+      rcDir,
+      defaultWorkspaceCwd: '/home/evan/projects',
+      spawnProcess: () => fakeProc,
+    });
+    const qwenUpload = vi.fn().mockResolvedValue({ attachmentId: 'qwen-att' });
+    const qwenList = vi.fn().mockResolvedValue([]);
+    const qwenRead = vi
+      .fn()
+      .mockResolvedValue({ data: '', mimeType: 'text/plain' });
+    const qwenRemove = vi.fn().mockResolvedValue(true);
+    const qwenStub = {
+      uploadSessionAttachment: qwenUpload,
+      listSessionAttachments: qwenList,
+      readSessionAttachment: qwenRead,
+      removeSessionAttachment: qwenRemove,
+    } as unknown as SessionDaemon;
+    const composite = createCompositeSessionDaemon(qwenStub, attachBridge);
+
+    try {
+      await composite.resumeSession(EXISTING_SID, {
+        workspaceCwd: '/home/evan/projects',
+      });
+
+      const pngBytes = Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      ]);
+      const imgRef = (await composite.uploadSessionAttachment(
+        EXISTING_SID,
+        new Blob([pngBytes], { type: 'image/png' }),
+        'screenshot.png',
+        'image/png',
+      )) as {
+        type: string;
+        attachmentId: string;
+        mimeType: string;
+        size: number;
+      };
+
+      expect(qwenUpload).not.toHaveBeenCalled();
+      expect(imgRef.type).toBe('image');
+      expect(imgRef.mimeType).toBe('image/png');
+      expect(imgRef.size).toBe(pngBytes.byteLength);
+      expect(imgRef.attachmentId).toMatch(/^[a-f0-9]{8}-screenshot\.png$/);
+
+      const txtRef = (await composite.uploadSessionAttachment(
+        EXISTING_SID,
+        new Blob(['hello log'], { type: 'text/plain' }),
+        'notes.txt',
+        'text/plain',
+      )) as {
+        type: string;
+        attachmentId: string;
+        mimeType: string;
+        size: number;
+      };
+      expect(txtRef.type).toBe('resource');
+
+      const listed = (await composite.listSessionAttachments(
+        EXISTING_SID,
+      )) as Array<{ attachmentId: string }>;
+      expect(qwenList).not.toHaveBeenCalled();
+      expect(listed).toHaveLength(2);
+      expect(new Set(listed.map((a) => a.attachmentId))).toEqual(
+        new Set([imgRef.attachmentId, txtRef.attachmentId]),
+      );
+
+      const readBack = (await composite.readSessionAttachment(
+        EXISTING_SID,
+        imgRef.attachmentId,
+      )) as { data: string; mimeType: string };
+      expect(qwenRead).not.toHaveBeenCalled();
+      expect(readBack.mimeType).toBe('image/png');
+      expect(Buffer.from(readBack.data, 'base64').equals(pngBytes)).toBe(true);
+
+      // Sending a prompt with attachment references resolves image -> ACP image block and text -> ACP resource block
+      await composite.prompt(EXISTING_SID, {
+        prompt: [
+          { type: 'text', text: 'Check this screenshot' },
+          imgRef,
+          txtRef,
+        ],
+      });
+      expect(fakeProc.promptCalls).toHaveLength(1);
+      const sentBlocks = fakeProc.promptCalls[0]?.['prompt'] as Array<
+        Record<string, unknown>
+      >;
+      expect(sentBlocks[0]).toEqual({
+        type: 'text',
+        text: 'Check this screenshot',
+      });
+      expect(sentBlocks[1]).toEqual({
+        type: 'image',
+        data: pngBytes.toString('base64'),
+        mimeType: 'image/png',
+      });
+      expect(sentBlocks[2]).toMatchObject({
+        type: 'resource',
+        resource: {
+          mimeType: 'text/plain',
+          text: 'hello log',
+        },
+      });
+
+      // Traversal IDs are rejected with 404
+      await expect(
+        composite.readSessionAttachment(EXISTING_SID, '../secret.txt'),
+      ).rejects.toMatchObject({ status: 404 });
+
+      // Removal deletes file + metadata
+      expect(
+        await composite.removeSessionAttachment(
+          EXISTING_SID,
+          imgRef.attachmentId,
+        ),
+      ).toBe(true);
+      expect(qwenRemove).not.toHaveBeenCalled();
+      await expect(
+        composite.readSessionAttachment(EXISTING_SID, imgRef.attachmentId),
+      ).rejects.toMatchObject({ status: 404 });
+
+      // Non-Antigravity Qwen sessions still route to qwenDaemon
+      await composite.uploadSessionAttachment(
+        'qwen-only-session-123',
+        new Blob(['x'], { type: 'text/plain' }),
+        'a.txt',
+        'text/plain',
+      );
+      expect(qwenUpload).toHaveBeenCalledTimes(1);
+    } finally {
+      await attachBridge.stop();
+    }
   });
 });
