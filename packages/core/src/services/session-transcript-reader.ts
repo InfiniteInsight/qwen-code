@@ -143,7 +143,7 @@ import {
 } from './chatRecordingService.js';
 import {
   getBackgroundNotificationReplayTaskId,
-  isApiHistoryCompressionCandidate,
+  isApiHistoryCompressionIndexCandidate,
   selectApiHistoryRecordUuids,
   SessionApiHistoryAccumulator,
 } from './session-api-history.js';
@@ -2571,7 +2571,8 @@ function newIndexEntry(
       record.subtype === 'session_source' &&
       isObjectRecord(record.systemPayload) &&
       record.systemPayload['sourceType'] === 'side_task',
-    apiHistoryCompressionCandidate: isApiHistoryCompressionCandidate(record),
+    apiHistoryCompressionCandidate:
+      isApiHistoryCompressionIndexCandidate(record),
     backgroundNotificationReplayTaskId:
       getBackgroundNotificationReplayTaskId(record),
     resumeTokenCountsCandidate: isResumeTokenCountsCandidate(record),

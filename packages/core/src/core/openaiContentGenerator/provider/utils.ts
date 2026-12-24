@@ -98,3 +98,61 @@ export function stripReasoningContent(
   }
   return [next as unknown as OpenAI.Chat.ChatCompletionMessageParam];
 }
+
+/**
+ * Normalize flat OpenAI-compatible HTTP error JSON bodies (e.g. SGLang / vLLM
+ * `{"object":"error","message":"...","type":"BadRequestError","param":null,"code":400}`)
+ * into the nested `{"error":{...}}` shape expected by the `openai` Node SDK.
+ *
+ * Without this wrapper, `APIError.generate()` reads `errorResponse?.['error']`
+ * (`undefined`) and discards the body, formatting the failure as
+ * `"400 status code (no body)"` and causing the retry layer to misclassify
+ * deterministic 4xx errors (like context-length overflow) as retryable
+ * transport errors.
+ */
+export function wrapFetchForFlatOpenAIErrorNormalization(
+  baseFetch?: typeof fetch,
+): typeof fetch {
+  const underlying = baseFetch ?? globalThis.fetch;
+  return async (input, init) => {
+    const response = await underlying(input, init);
+    if (response.ok || response.status < 400) {
+      return response;
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!contentType.toLowerCase().includes('json')) {
+      return response;
+    }
+    let rawText: string;
+    try {
+      rawText = await response.text();
+    } catch {
+      return response;
+    }
+    let normalizedBody = rawText;
+    try {
+      const parsed: unknown = JSON.parse(rawText);
+      if (
+        parsed !== null &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        !('error' in parsed) &&
+        typeof (parsed as Record<string, unknown>)['message'] === 'string' &&
+        ((parsed as Record<string, unknown>)['message'] as string).trim()
+          .length > 0
+      ) {
+        normalizedBody = JSON.stringify({ error: parsed });
+      }
+    } catch {
+      // Non-JSON body: preserve the raw text verbatim.
+    }
+    const headers = new Headers(response.headers);
+    headers.delete('content-length');
+    headers.delete('content-encoding');
+    return new Response(normalizedBody, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  };
+}

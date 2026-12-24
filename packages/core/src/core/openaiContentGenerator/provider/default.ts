@@ -37,7 +37,10 @@ import {
 import { createDebugLogger } from '../../../utils/debugLogger.js';
 import { wrapFetchForRequestDispatch } from '../../loggingContentGenerator/request-dispatch.js';
 import { buildSessionAwareFetch } from '../../outbound-session-id.js';
-import { filterIsolatedModelOverrides } from './utils.js';
+import {
+  filterIsolatedModelOverrides,
+  wrapFetchForFlatOpenAIErrorNormalization,
+} from './utils.js';
 
 const debugLogger = createDebugLogger('DefaultOpenAICompatibleProvider');
 
@@ -153,11 +156,13 @@ export class DefaultOpenAICompatibleProvider
       maxRetries,
       defaultHeaders,
       ...(runtimeOptions || {}),
-      fetch: wrapFetchForRequestDispatch(
-        buildSessionAwareFetch(
-          runtimeOptions?.fetch,
-          this.cliConfig,
-          this.contentGeneratorConfig.customHeaders,
+      fetch: wrapFetchForFlatOpenAIErrorNormalization(
+        wrapFetchForRequestDispatch(
+          buildSessionAwareFetch(
+            runtimeOptions?.fetch,
+            this.cliConfig,
+            this.contentGeneratorConfig.customHeaders,
+          ),
         ),
       ),
     });
