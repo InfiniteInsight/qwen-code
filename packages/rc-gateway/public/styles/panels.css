@@ -109,63 +109,11 @@
   color: var(--g1-warn);
 }
 #agents-chip[hidden],
-#global-subagents-chip[hidden],
 #live-strip-chip[hidden] {
   display: none;
 }
-/* #315. Global subagent count chip in the status line and summary bar /
-   sheet for active, paused, completed, and failed subagents across all
-   workspaces. */
-#global-subagents-chip {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 44px;
-  min-width: 44px;
-  padding: 0 12px;
-  border: 0;
-  border-left: 1px solid var(--g1-line);
-  border-radius: 0;
-  background: transparent;
-  color: var(--g1-ink-mid);
-  font-size: 13px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-#global-subagents-chip:hover {
-  color: var(--g1-ink-hi);
-  background: var(--g1-raise);
-}
-#global-subagents-chip[data-state='active'] {
-  color: var(--g1-link);
-}
-#global-subagents-chip[data-state='paused'] {
-  color: var(--g1-warn);
-}
-#global-subagents-chip[data-state='failed'] {
-  color: var(--g1-danger);
-}
-#global-subagents-chip .dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--g1-dot-dim);
-}
-#global-subagents-chip[data-state='active'] .dot {
-  background: var(--g1-dot-run);
-  animation: ag-pulse 1.4s ease-in-out infinite;
-}
-#global-subagents-chip[data-state='paused'] .dot {
-  background: var(--g1-dot-wait);
-}
-#global-subagents-chip[data-state='completed'] .dot {
-  background: var(--g1-dot-idle);
-}
-#global-subagents-chip[data-state='failed'] .dot {
-  background: var(--g1-dot-off);
-}
+/* #315. Global subagent summary bar / sheet for active, paused, completed,
+   and failed subagents across all workspaces. */
 #list-subagents-bar {
   display: flex;
   align-items: center;
@@ -438,8 +386,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  #agents-chip .dot,
-  #global-subagents-chip .dot {
+  #agents-chip .dot {
     animation: none;
   }
 }
@@ -928,7 +875,10 @@
 }
 #agents-sheet .ag-step-time {
   margin-left: auto;
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
   font-size: 13px;
   font-style: normal;
   color: var(--g1-ink-mid);
@@ -2698,42 +2648,114 @@
 }
 
 /* Safe ANSI SGR color classes */
-.ansi-bold { font-weight: 700; }
-.ansi-dim { opacity: 0.65; }
-.ansi-italic { font-style: italic; }
-.ansi-ul { text-decoration: underline; }
-.ansi-fg-0 { color: #484f58; }
-.ansi-fg-1 { color: #ff7b72; }
-.ansi-fg-2 { color: #3fb950; }
-.ansi-fg-3 { color: #d29922; }
-.ansi-fg-4 { color: #58a6ff; }
-.ansi-fg-5 { color: #bc8cff; }
-.ansi-fg-6 { color: #39c5cf; }
-.ansi-fg-7 { color: #b1bac4; }
-.ansi-fg-8 { color: #6e7681; }
-.ansi-fg-9 { color: #ffa198; }
-.ansi-fg-10 { color: #56d364; }
-.ansi-fg-11 { color: #e3b341; }
-.ansi-fg-12 { color: #79c0ff; }
-.ansi-fg-13 { color: #d2a8ff; }
-.ansi-fg-14 { color: #56d4dd; }
-.ansi-fg-15 { color: #ffffff; }
-.ansi-bg-0 { background-color: #161b22; }
-.ansi-bg-1 { background-color: #6e2020; }
-.ansi-bg-2 { background-color: #1b4d2b; }
-.ansi-bg-3 { background-color: #5c4211; }
-.ansi-bg-4 { background-color: #1c3d6e; }
-.ansi-bg-5 { background-color: #46266b; }
-.ansi-bg-6 { background-color: #154d54; }
-.ansi-bg-7 { background-color: #484f58; }
-.ansi-bg-8 { background-color: #30363d; }
-.ansi-bg-9 { background-color: #8e2a2a; }
-.ansi-bg-10 { background-color: #236e3a; }
-.ansi-bg-11 { background-color: #7a5916; }
-.ansi-bg-12 { background-color: #255596; }
-.ansi-bg-13 { background-color: #5e358c; }
-.ansi-bg-14 { background-color: #1d6973; }
-.ansi-bg-15 { background-color: #6e7681; }
+.ansi-bold {
+  font-weight: 700;
+}
+.ansi-dim {
+  opacity: 0.65;
+}
+.ansi-italic {
+  font-style: italic;
+}
+.ansi-ul {
+  text-decoration: underline;
+}
+.ansi-fg-0 {
+  color: #484f58;
+}
+.ansi-fg-1 {
+  color: #ff7b72;
+}
+.ansi-fg-2 {
+  color: #3fb950;
+}
+.ansi-fg-3 {
+  color: #d29922;
+}
+.ansi-fg-4 {
+  color: #58a6ff;
+}
+.ansi-fg-5 {
+  color: #bc8cff;
+}
+.ansi-fg-6 {
+  color: #39c5cf;
+}
+.ansi-fg-7 {
+  color: #b1bac4;
+}
+.ansi-fg-8 {
+  color: #6e7681;
+}
+.ansi-fg-9 {
+  color: #ffa198;
+}
+.ansi-fg-10 {
+  color: #56d364;
+}
+.ansi-fg-11 {
+  color: #e3b341;
+}
+.ansi-fg-12 {
+  color: #79c0ff;
+}
+.ansi-fg-13 {
+  color: #d2a8ff;
+}
+.ansi-fg-14 {
+  color: #56d4dd;
+}
+.ansi-fg-15 {
+  color: #ffffff;
+}
+.ansi-bg-0 {
+  background-color: #161b22;
+}
+.ansi-bg-1 {
+  background-color: #6e2020;
+}
+.ansi-bg-2 {
+  background-color: #1b4d2b;
+}
+.ansi-bg-3 {
+  background-color: #5c4211;
+}
+.ansi-bg-4 {
+  background-color: #1c3d6e;
+}
+.ansi-bg-5 {
+  background-color: #46266b;
+}
+.ansi-bg-6 {
+  background-color: #154d54;
+}
+.ansi-bg-7 {
+  background-color: #484f58;
+}
+.ansi-bg-8 {
+  background-color: #30363d;
+}
+.ansi-bg-9 {
+  background-color: #8e2a2a;
+}
+.ansi-bg-10 {
+  background-color: #236e3a;
+}
+.ansi-bg-11 {
+  background-color: #7a5916;
+}
+.ansi-bg-12 {
+  background-color: #255596;
+}
+.ansi-bg-13 {
+  background-color: #5e358c;
+}
+.ansi-bg-14 {
+  background-color: #1d6973;
+}
+.ansi-bg-15 {
+  background-color: #6e7681;
+}
 
 @media (prefers-color-scheme: dark) {
   .term-status-pill[data-state='connected'] {

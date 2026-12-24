@@ -55,9 +55,6 @@ function makeSandbox(opts: {
 }) {
   const dom = new JSDOM(`<!doctype html><html><body>
     <span id="h1-title-text">Current Chat</span>
-    <button id="global-subagents-chip" hidden>
-      <span class="dot"></span><span id="global-subagents-chip-text"></span>
-    </button>
     <button id="list-subagents-bar" hidden>
       <span id="list-subagents-title"></span>
       <span id="list-subagents-pills"></span>
@@ -95,8 +92,6 @@ function makeSandbox(opts: {
     'normalizeGlobalSubagentStatus',
     'isThread',
     'computeGlobalSubagentsSummary',
-    'globalSubagentsChipState',
-    'formatGlobalSubagentsChipLabel',
     'formatGlobalSubagentsAria',
     'formatGlobalSubagentsMoreVal',
     'renderGlobalSubagentsChrome',
@@ -139,8 +134,16 @@ function makeSandbox(opts: {
   return { dom, doc, $, sandbox, globalSubagentsState };
 }
 
-describe('global subagents UI (#315)', () => {
-  it('renders global status-line chip, Conversations summary bar, More row, and sheet breakdown across active/paused/completed/failed', () => {
+describe('global subagents UI (#315, #336)', () => {
+  it('omits the duplicate persistent #global-subagents-chip from #h1-statusline while keeping #agents-chip and the global subagents menu', () => {
+    expect(html).not.toContain('id="global-subagents-chip"');
+    expect(html).toContain('id="agents-chip"');
+    expect(html).toContain('id="more-subagents"');
+    expect(html).toContain('id="list-subagents-bar"');
+    expect(html).toContain('id="global-subagents-sheet"');
+  });
+
+  it('renders Conversations summary bar, More row, and sheet breakdown across active/paused/completed/failed', () => {
     const { $, sandbox } = makeSandbox({
       watchedSessionId: 'parent-1',
       open: true,
@@ -195,16 +198,11 @@ describe('global subagents UI (#315)', () => {
 
     (sandbox.renderGlobalSubagentsChrome as () => void)();
 
-    const chip = $('global-subagents-chip')!;
-    expect(chip.hidden).toBe(false);
-    expect(chip.dataset.state).toBe('active');
-    expect($('global-subagents-chip-text')!.textContent).toBe('1/4 subagents');
-    expect(chip.getAttribute('aria-label')).toContain(
-      '4 subagents total: 1 active, 1 paused, 1 completed, 1 failed',
-    );
-
     const bar = $('list-subagents-bar')!;
     expect(bar.hidden).toBe(false);
+    expect(bar.getAttribute('aria-label')).toContain(
+      '4 subagents total: 1 active, 1 paused, 1 completed, 1 failed',
+    );
     expect($('list-subagents-title')!.textContent).toBe('Subagents (4)');
     const pillTexts = Array.from(
       $('list-subagents-pills')!.querySelectorAll('.gsb-pill'),
@@ -267,13 +265,12 @@ describe('global subagents UI (#315)', () => {
     (sandbox.renderGlobalSubagentsChrome as () => void)();
 
     // Includes local-1 + sub-finished (parent-1 is live), excludes sub-old-orphan.
-    expect($('global-subagents-chip')!.hidden).toBe(false);
-    expect($('global-subagents-chip')!.dataset.state).toBe('completed');
-    expect($('global-subagents-chip-text')!.textContent).toBe('2 subagents');
+    expect($('list-subagents-bar')!.hidden).toBe(false);
     expect($('list-subagents-title')!.textContent).toBe('Subagents (2)');
+    expect($('more-subagents-val')!.textContent).toBe('2 done');
   });
 
-  it('hides status-line chip and Conversations bar when global subagent count is 0 and filters sheet rows by selected status', () => {
+  it('hides Conversations bar when global subagent count is 0 and filters sheet rows by selected status', () => {
     const { $, sandbox, globalSubagentsState } = makeSandbox({
       serverSummary: {
         total: 0,
@@ -282,7 +279,6 @@ describe('global subagents UI (#315)', () => {
       },
     });
     (sandbox.renderGlobalSubagentsChrome as () => void)();
-    expect($('global-subagents-chip')!.hidden).toBe(true);
     expect($('list-subagents-bar')!.hidden).toBe(true);
 
     // Populate failed + completed and filter to 'failed'.
@@ -310,8 +306,7 @@ describe('global subagents UI (#315)', () => {
     globalSubagentsState.filter = 'failed';
     (sandbox.renderGlobalSubagentsChrome as () => void)();
 
-    expect($('global-subagents-chip')!.dataset.state).toBe('failed');
-    expect($('global-subagents-chip-text')!.textContent).toBe('1 failed / 2');
+    expect($('more-subagents-val')!.textContent).toBe('1 failed · 1 done');
     const rows = $('global-subagents-body')!.querySelectorAll('.gs-row');
     expect(rows.length).toBe(1);
     expect(rows[0]!.querySelector('.gs-name')!.textContent).toBe('Boom');
