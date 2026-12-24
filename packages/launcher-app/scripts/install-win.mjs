@@ -21,12 +21,16 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
 const EXE_NAME = 'Qwen Remote Launcher.exe';
 const INSTALL_BASENAME = 'QwenRemoteLauncher';
+// Interactive logon task that starts the tray app in Session 1 detached from
+// any WSL/terminal Job Object (#338).
+const DEFAULT_SCHEDULED_TASK = 'qwen-rc gateway';
 // Non-interactive WSL shells frequently omit Windows System32 / PowerShell
 // directories from $PATH, causing bare *.exe lookups to fail ENOENT (#327).
 const WIN_TOOL_FALLBACKS = {
   'cmd.exe': '/mnt/c/Windows/System32/cmd.exe',
   'taskkill.exe': '/mnt/c/Windows/System32/taskkill.exe',
   'tasklist.exe': '/mnt/c/Windows/System32/tasklist.exe',
+  'schtasks.exe': '/mnt/c/Windows/System32/schtasks.exe',
   'powershell.exe':
     '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
 };
@@ -306,8 +310,33 @@ function stopRunningLauncher({
 
 function startInstalledLauncher(
   installDir,
-  { run = execFileSync, exists = fs.existsSync } = {},
+  { run = execFileSync, exists = fs.existsSync, scheduledTask } = {},
 ) {
+  const rawTask =
+    scheduledTask !== undefined
+      ? scheduledTask
+      : (flag('scheduled-task') ??
+        process.env['QWEN_LAUNCHER_WIN_TASK'] ??
+        DEFAULT_SCHEDULED_TASK);
+  const taskName = typeof rawTask === 'string' ? rawTask.trim() : '';
+  if (
+    taskName &&
+    taskName.toLowerCase() !== 'none' &&
+    taskName.toLowerCase() !== 'false'
+  ) {
+    try {
+      runWinTool(
+        'schtasks.exe',
+        ['/Run', '/TN', taskName],
+        { stdio: ['ignore', 'pipe', 'pipe'] },
+        { run, exists },
+      );
+      return { method: 'scheduled-task', taskName };
+    } catch {
+      // Task may not exist on a fresh dev machine; fall back to direct launch.
+    }
+  }
+
   const exeWslPath = path.join(installDir, EXE_NAME);
   const winExePath = run('wslpath', ['-w', exeWslPath], {
     encoding: 'utf8',
@@ -320,11 +349,12 @@ function startInstalledLauncher(
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      `Start-Process -FilePath '${escaped}'`,
+      `Start-Process -FilePath '${escaped}' -ArgumentList '--hidden'`,
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
     { run, exists },
   );
+  return { method: 'direct', exePath: winExePath };
 }
 
 function main() {
@@ -375,13 +405,20 @@ function main() {
   console.log(postCheck.message);
 
   if (!noProcessControl && !process.argv.includes('--no-start')) {
-    startInstalledLauncher(installDir);
-    console.log(`started ${EXE_NAME} from ${installDir}`);
+    const launched = startInstalledLauncher(installDir);
+    if (launched.method === 'scheduled-task') {
+      console.log(
+        `triggered scheduled task "${launched.taskName}" to start ${EXE_NAME} in interactive Session 1`,
+      );
+    } else {
+      console.log(`started ${EXE_NAME} from ${installDir}`);
+    }
   }
 }
 
 export {
   EXE_NAME,
+  DEFAULT_SCHEDULED_TASK,
   LAUNCHER_STOP_TIMEOUT_MS,
   LAUNCHER_STOP_POLL_MS,
   WIN_TOOL_FALLBACKS,
