@@ -121,6 +121,7 @@ const scriptUrl = new URL('../../scripts/install-win.mjs', import.meta.url)
 
 type InstallWinModule = {
   EXE_NAME: string;
+  DEFAULT_SCHEDULED_TASK: string;
   LAUNCHER_STOP_TIMEOUT_MS: number;
   LAUNCHER_STOP_POLL_MS: number;
   WIN_TOOL_FALLBACKS: Record<string, string>;
@@ -165,8 +166,13 @@ type InstallWinModule = {
     opts?: {
       run?: (...args: unknown[]) => string;
       exists?: (candidate: string) => boolean;
+      scheduledTask?: string;
     },
-  ) => void;
+  ) => {
+    method: 'scheduled-task' | 'direct';
+    taskName?: string;
+    exePath?: string;
+  };
 };
 
 // Non-literal specifier: tsc does not resolve it, so the untyped .mjs stays out
@@ -280,8 +286,7 @@ describe('scripts/install-win.mjs WSL System32 PATH fallback (#327)', () => {
       m.resolveWinTool('powershell.exe', undefined, {
         envPath: '/usr/bin',
         exists: (p) =>
-          p ===
-          '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+          p === '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
       }),
     ).toBe('/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe');
 
@@ -379,28 +384,76 @@ describe('scripts/install-win.mjs WSL System32 PATH fallback (#327)', () => {
     expect(waits).toBe(1);
   });
 
-  it('retries startInstalledLauncher with WindowsPowerShell fallback path on ENOENT', async () => {
+  it('triggers the interactive scheduled task via schtasks.exe (with System32 fallback) to stay in Session 1 (#338)', async () => {
+    const m = await loadInstallWin();
+    const calls: unknown[][] = [];
+
+    const launched = m.startInstalledLauncher(
+      '/mnt/c/Users/evan/AppData/Local/Programs/QwenRemoteLauncher',
+      {
+        exists: (p) => p === '/mnt/c/Windows/System32/schtasks.exe',
+        run: (cmd, args) => {
+          calls.push([cmd, ...(args as string[])]);
+          if (cmd === 'schtasks.exe') {
+            throw Object.assign(new Error('spawn schtasks.exe ENOENT'), {
+              code: 'ENOENT',
+            });
+          }
+          return 'SUCCESS: Attempted to run the scheduled task "qwen-rc gateway".';
+        },
+      },
+    );
+
+    expect(launched).toEqual({
+      method: 'scheduled-task',
+      taskName: m.DEFAULT_SCHEDULED_TASK,
+    });
+    expect(calls).toEqual([
+      ['schtasks.exe', '/Run', '/TN', 'qwen-rc gateway'],
+      [
+        '/mnt/c/Windows/System32/schtasks.exe',
+        '/Run',
+        '/TN',
+        'qwen-rc gateway',
+      ],
+    ]);
+  });
+
+  it('falls back to WindowsPowerShell Start-Process --hidden when the scheduled task is absent (#327, #338)', async () => {
     const m = await loadInstallWin();
     const calls: string[] = [];
 
-    m.startInstalledLauncher('/mnt/c/Users/evan/AppData/Local/Programs/QwenRemoteLauncher', {
-      exists: (p) =>
-        p === '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
-      run: (cmd) => {
-        calls.push(String(cmd));
-        if (cmd === 'wslpath') {
-          return 'C:\\Users\\evan\\AppData\\Local\\Programs\\QwenRemoteLauncher\\Qwen Remote Launcher.exe\n';
-        }
-        if (cmd === 'powershell.exe') {
-          throw Object.assign(new Error('spawn powershell.exe ENOENT'), {
-            code: 'ENOENT',
-          });
-        }
-        return '';
+    const launched = m.startInstalledLauncher(
+      '/mnt/c/Users/evan/AppData/Local/Programs/QwenRemoteLauncher',
+      {
+        exists: (p) =>
+          p === '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+        run: (cmd) => {
+          calls.push(String(cmd));
+          if (cmd === 'schtasks.exe') {
+            throw Object.assign(
+              new Error('ERROR: The system cannot find the file specified.'),
+              {
+                status: 1,
+              },
+            );
+          }
+          if (cmd === 'wslpath') {
+            return 'C:\\Users\\evan\\AppData\\Local\\Programs\\QwenRemoteLauncher\\Qwen Remote Launcher.exe\n';
+          }
+          if (cmd === 'powershell.exe') {
+            throw Object.assign(new Error('spawn powershell.exe ENOENT'), {
+              code: 'ENOENT',
+            });
+          }
+          return '';
+        },
       },
-    });
+    );
 
+    expect(launched.method).toBe('direct');
     expect(calls).toEqual([
+      'schtasks.exe',
       'wslpath',
       'powershell.exe',
       '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
