@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, expect, it } from 'vitest';
-import type OpenAI from 'openai';
+import { describe, expect, it, vi } from 'vitest';
+import OpenAI from 'openai';
 import type { Config } from '../../../config/config.js';
 import { retryContext } from '../../../utils/retryContext.js';
 import type { ContentGeneratorConfig } from '../../contentGenerator.js';
@@ -15,6 +15,7 @@ import { MistralOpenAICompatibleProvider } from './mistral.js';
 import {
   filterIsolatedModelOverrides,
   stripReasoningContent,
+  wrapFetchForFlatOpenAIErrorNormalization,
 } from './utils.js';
 
 type Message = OpenAI.Chat.ChatCompletionMessageParam;
@@ -181,4 +182,95 @@ describe('stripReasoningContent', () => {
       expect(messages).toEqual(before);
     },
   );
+});
+
+describe('wrapFetchForFlatOpenAIErrorNormalization (#339)', () => {
+  it('wraps flat SGLang/vLLM JSON error objects so OpenAI SDK preserves the message instead of "(no body)"', async () => {
+    const flatBody = {
+      object: 'error',
+      message:
+        "Requested token count exceeds the model's maximum context length. This model's maximum context length is 524288 tokens on this server.",
+      type: 'BadRequestError',
+      param: null,
+      code: 400,
+    };
+    const rawJson = JSON.stringify(flatBody);
+    const baseFetch = vi.fn(
+      async () =>
+        new Response(rawJson, {
+          status: 400,
+          statusText: 'Bad Request',
+          headers: {
+            'content-type': 'application/json',
+            'content-length': String(rawJson.length),
+          },
+        }),
+    );
+
+    const wrappedFetch = wrapFetchForFlatOpenAIErrorNormalization(baseFetch);
+    const res = await wrappedFetch('http://127.0.0.1:9090/v1/chat/completions');
+    expect(res.status).toBe(400);
+    const parsed = (await res.json()) as { error?: typeof flatBody };
+    expect(parsed).toEqual({ error: flatBody });
+
+    const sdkError = OpenAI.APIError.generate(
+      res.status,
+      parsed,
+      undefined,
+      res.headers,
+    );
+    expect(sdkError.message).toContain('maximum context length');
+    expect(sdkError.message).not.toContain('(no body)');
+    expect(sdkError.type).toBe('BadRequestError');
+  });
+
+  it('passes standard nested OpenAI error objects and 200 responses through untouched', async () => {
+    const nestedBody = {
+      error: { message: 'Invalid api key', type: 'invalid_request_error' },
+    };
+    const okRes = new Response('data: {}\n\n', {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+    const baseFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(okRes)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(nestedBody), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+
+    const wrappedFetch = wrapFetchForFlatOpenAIErrorNormalization(baseFetch);
+    expect(await wrappedFetch('http://127.0.0.1/ok')).toBe(okRes);
+
+    const errRes = await wrappedFetch('http://127.0.0.1/err');
+    expect(await errRes.json()).toEqual(nestedBody);
+  });
+
+  it('passes non-JSON or unparseable error bodies through untouched', async () => {
+    const baseFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response('Bad Gateway', {
+          status: 502,
+          headers: { 'content-type': 'text/plain' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response('{not-json', {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+
+    const wrappedFetch = wrapFetchForFlatOpenAIErrorNormalization(baseFetch);
+    expect(await (await wrappedFetch('http://127.0.0.1/a')).text()).toBe(
+      'Bad Gateway',
+    );
+    expect(await (await wrappedFetch('http://127.0.0.1/b')).text()).toBe(
+      '{not-json',
+    );
+  });
 });

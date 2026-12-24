@@ -26,6 +26,8 @@ import {
   getApiHistoryPromptId,
   getLastApiHistoryPromptId,
   getLastApiPromptCancellation,
+  isApiHistoryCompressionCandidate,
+  isApiHistoryCompressionIndexCandidate,
   markApiHistoryPrompt,
   cloneApiHistory,
   SessionApiHistoryAccumulator,
@@ -1734,5 +1736,69 @@ describe('prompt resolution across tool-loop continuations', () => {
     markApiHistoryPrompt(history[1]!, 'session########1');
 
     expect(findApiHistoryPromptIndex(history, 'session########1')).toBe(-1);
+  });
+
+  it('accepts Rust prune-transcript boolean sentinel in index candidate check while keeping replay check strict (#339)', () => {
+    const prunedCompressionRecord = {
+      uuid: 'comp-pruned',
+      parentUuid: 'prev',
+      sessionId: 'sess-1',
+      timestamp: '2026-12-24T00:00:00.000Z',
+      type: 'system',
+      subtype: 'chat_compression',
+      systemPayload: {
+        info: true,
+        compressedHistory: true,
+      },
+    } as unknown as ChatRecord;
+
+    const fullCompressionRecord: ChatRecord = {
+      uuid: 'comp-full',
+      parentUuid: 'prev',
+      sessionId: 'sess-1',
+      timestamp: '2026-12-24T00:00:00.000Z',
+      type: 'system',
+      subtype: 'chat_compression',
+      cwd: '/tmp',
+      version: '0.31.0',
+      systemPayload: {
+        info: {
+          originalTokenCount: 100,
+          newTokenCount: 50,
+          compressionStatus: CompressionStatus.COMPRESSED,
+        },
+        compressedHistory: [{ role: 'user', parts: [{ text: 'summary' }] }],
+      },
+    };
+
+    const legacyInfoOnlyRecord = {
+      uuid: 'comp-legacy',
+      parentUuid: 'prev',
+      sessionId: 'sess-1',
+      timestamp: '2026-12-24T00:00:00.000Z',
+      type: 'system',
+      subtype: 'chat_compression',
+      systemPayload: {
+        info: {
+          originalTokenCount: 100,
+          newTokenCount: 50,
+          compressionStatus: CompressionStatus.COMPRESSED,
+        },
+      },
+    } as unknown as ChatRecord;
+
+    expect(isApiHistoryCompressionIndexCandidate(prunedCompressionRecord)).toBe(
+      true,
+    );
+    expect(isApiHistoryCompressionCandidate(prunedCompressionRecord)).toBe(
+      false,
+    );
+    expect(isApiHistoryCompressionIndexCandidate(fullCompressionRecord)).toBe(
+      true,
+    );
+    expect(isApiHistoryCompressionCandidate(fullCompressionRecord)).toBe(true);
+    expect(isApiHistoryCompressionIndexCandidate(legacyInfoOnlyRecord)).toBe(
+      false,
+    );
   });
 });

@@ -926,6 +926,34 @@ export function isApiHistoryCompressionCandidate(record: ChatRecord): boolean {
   return Array.isArray(payload?.compressedHistory);
 }
 
+/**
+ * Index-time compression candidate check.
+ *
+ * Rust `qwen-session-scan prune-transcript` strips large payloads during index
+ * construction and replaces `systemPayload.compressedHistory` with the boolean
+ * presence sentinel `true` (mirroring `info: true`). Accepting that sentinel
+ * here ensures persisted `.v4.json` transcript indexes preserve
+ * `apiHistoryCompressionCandidate = true`, while full-record replay in
+ * `SessionApiHistoryAccumulator.add()` continues to validate the actual array
+ * via `isApiHistoryCompressionCandidate()`.
+ */
+export function isApiHistoryCompressionIndexCandidate(
+  record: ChatRecord,
+): boolean {
+  if (record.type !== 'system' || record.subtype !== 'chat_compression') {
+    return false;
+  }
+  const payload = record.systemPayload as
+    | (Omit<ChatCompressionRecordPayload, 'compressedHistory'> & {
+        compressedHistory?: unknown;
+      })
+    | undefined;
+  return (
+    Array.isArray(payload?.compressedHistory) ||
+    payload?.compressedHistory === true
+  );
+}
+
 export function buildApiHistoryFromConversation(
   conversation: { messages: readonly ChatRecord[] },
   options: BuildApiHistoryOptions = {},
