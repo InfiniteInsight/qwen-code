@@ -232,13 +232,19 @@ export const useDaemonStreamAdapter: DaemonAwareStreamHook = (
   );
   const streamingStateRef = useRef(ds.streamingState);
   const turnCancelledRef = useRef(false);
+  const midTurnDrainInFlightRef = useRef(false);
+  const midTurnRejectedRef = useRef(new Set<string>());
   streamingStateRef.current = ds.streamingState;
   const getCurrentStreamingState = () =>
     ds.getStreamingState?.() ?? streamingStateRef.current;
 
   useEffect(() => {
+    if (getCurrentStreamingState() !== StreamingState.Responding) {
+      midTurnRejectedRef.current.clear();
+      return;
+    }
     if (
-      getCurrentStreamingState() !== StreamingState.Responding ||
+      midTurnDrainInFlightRef.current ||
       typeof driver.enqueueMidTurnMessage !== 'function' ||
       !midTurnDrainRef?.current
     ) {
@@ -248,37 +254,81 @@ export const useDaemonStreamAdapter: DaemonAwareStreamHook = (
     if (drained.length === 0) {
       return;
     }
+    midTurnDrainInFlightRef.current = true;
     void (async () => {
       const unaccepted: QueuedMessage[] = [];
       let anyAccepted = false;
-      for (let i = 0; i < drained.length; i++) {
-        const msg = drained[i]!;
-        const msgText = typeof msg === 'string' ? msg : msg.text;
-        try {
-          const res = await driver.enqueueMidTurnMessage!(msgText);
-          const accepted =
-            res && typeof res === 'object' && 'accepted' in res
-              ? (res as { accepted?: unknown }).accepted !== false
-              : true;
-          if (accepted) {
-            anyAccepted = true;
-          } else {
+      let sessionIdle = false;
+      try {
+        for (let i = 0; i < drained.length; i++) {
+          const msg = drained[i]!;
+          const msgKey = typeof msg === 'string' ? `str:${msg}` : msg.key;
+          const msgText = typeof msg === 'string' ? msg : msg.text;
+          if (midTurnRejectedRef.current.has(msgKey)) {
             unaccepted.push(msg);
+            continue;
           }
-        } catch {
-          unaccepted.push(...drained.slice(i));
-          break;
+          try {
+            const res = await driver.enqueueMidTurnMessage!(msgText);
+            const accepted =
+              res && typeof res === 'object' && 'accepted' in res
+                ? (res as { accepted?: unknown }).accepted !== false
+                : true;
+            const reason =
+              res && typeof res === 'object' && 'reason' in res
+                ? (res as { reason?: unknown }).reason
+                : undefined;
+            if (accepted) {
+              anyAccepted = true;
+            } else if (reason === 'session_idle') {
+              sessionIdle = true;
+              unaccepted.push(...drained.slice(i));
+              break;
+            } else {
+              midTurnRejectedRef.current.add(msgKey);
+              unaccepted.push(
+                typeof msg === 'string'
+                  ? msg
+                  : { ...msg, deferUntilIdle: true },
+              );
+            }
+          } catch {
+            for (const remaining of drained.slice(i)) {
+              const remKey =
+                typeof remaining === 'string'
+                  ? `str:${remaining}`
+                  : remaining.key;
+              midTurnRejectedRef.current.add(remKey);
+              unaccepted.push(
+                typeof remaining === 'string'
+                  ? remaining
+                  : { ...remaining, deferUntilIdle: true },
+              );
+            }
+            break;
+          }
         }
-      }
-      if (anyAccepted && typeof driver.sendMidTurnMessagesNow === 'function') {
-        try {
-          await driver.sendMidTurnMessagesNow();
-        } catch {
-          /* daemon injects at next model boundary if immediate nudge fails */
+        if (
+          anyAccepted &&
+          typeof driver.sendMidTurnMessagesNow === 'function'
+        ) {
+          try {
+            await driver.sendMidTurnMessagesNow();
+          } catch {
+            /* daemon injects at next model boundary if immediate nudge fails */
+          }
         }
-      }
-      if (unaccepted.length > 0) {
-        midTurnRestoreRef?.current?.(unaccepted);
+        if (sessionIdle) {
+          // Daemon authoritatively reported the session is idle: finalize any
+          // stale Responding projection so the restored message submits as a
+          // normal turn instead of hot-looping mid-turn drains (#340).
+          ds.finalizeTurn?.();
+        }
+        if (unaccepted.length > 0) {
+          midTurnRestoreRef?.current?.(unaccepted);
+        }
+      } finally {
+        midTurnDrainInFlightRef.current = false;
       }
     })();
   });

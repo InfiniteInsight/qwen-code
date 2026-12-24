@@ -2457,4 +2457,196 @@ describe('useDaemonStream', () => {
       expect(driver.state?.configOptions).toHaveLength(1);
     });
   });
+
+  it('self-heals stale Responding state and breaks the drain loop when enqueueMidTurnMessage returns session_idle (#340)', async () => {
+    const baseDriver = makeFakeDriver({ clientId: 'me', manualPrompt: true });
+    const enqueueMidTurnMessage = vi
+      .fn()
+      .mockResolvedValue({ accepted: false, reason: 'session_idle' });
+    const sendMidTurnMessagesNow = vi.fn().mockResolvedValue({ nudged: false });
+    const driver: DaemonSessionDriver = {
+      ...baseDriver,
+      enqueueMidTurnMessage,
+      sendMidTurnMessagesNow,
+    };
+
+    const queue: Array<{
+      key: string;
+      text: string;
+      deferUntilIdle: boolean;
+    }> = [{ key: 'q-1', text: 'queued after cron', deferUntilIdle: false }];
+    const midTurnDrain = vi.fn((includeDeferred = false) => {
+      const drained = queue.filter((m) => includeDeferred || !m.deferUntilIdle);
+      const keep = queue.filter((m) => !(includeDeferred || !m.deferUntilIdle));
+      queue.splice(0, queue.length, ...keep);
+      return drained;
+    });
+    const midTurnRestore = vi.fn((restored: typeof queue) => {
+      queue.unshift(...restored);
+    });
+    const added: HistoryItemWithoutId[] = [];
+    const addItem: AddHistoryItem = (item) => {
+      added.push(item);
+      return added.length;
+    };
+
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <DaemonStreamContext.Provider value={driver}>
+        {children}
+      </DaemonStreamContext.Provider>
+    );
+
+    const { result, rerender } = renderHook(
+      () =>
+        (
+          useDaemonStreamAdapter as (
+            ...args: unknown[]
+          ) => ReturnType<typeof useDaemonStreamAdapter>
+        )(
+          {} as never,
+          [],
+          addItem,
+          {} as never,
+          true,
+          {} as never,
+          vi.fn(),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { current: midTurnDrain },
+          undefined,
+          undefined,
+          undefined,
+          { current: midTurnRestore },
+        ),
+      { wrapper },
+    );
+
+    // Simulate a cron/remote turn leaving the TUI stuck in Responding without turn_complete.
+    act(() => {
+      baseDriver.push(
+        su({
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'cron reply' },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(enqueueMidTurnMessage).toHaveBeenCalledTimes(1);
+      expect(result.current.streamingState).toBe(StreamingState.Idle);
+    });
+
+    // Trigger additional re-renders; no further mid-turn drains occur.
+    rerender();
+    rerender();
+    expect(enqueueMidTurnMessage).toHaveBeenCalledTimes(1);
+    expect(sendMidTurnMessagesNow).not.toHaveBeenCalled();
+    expect(midTurnRestore).toHaveBeenCalledTimes(1);
+    expect(queue).toEqual([
+      { key: 'q-1', text: 'queued after cron', deferUntilIdle: false },
+    ]);
+    expect(added).toContainEqual({ type: 'gemini', text: 'cron reply' });
+  });
+
+  it('defers rejected mid-turn messages until Idle instead of hot-looping re-drains (#340)', async () => {
+    const baseDriver = makeFakeDriver({ clientId: 'me', manualPrompt: true });
+    const enqueueMidTurnMessage = vi
+      .fn()
+      .mockResolvedValue({ accepted: false, reason: 'queue_full' });
+    const driver: DaemonSessionDriver = {
+      ...baseDriver,
+      enqueueMidTurnMessage,
+    };
+
+    const queue: Array<{
+      key: string;
+      text: string;
+      deferUntilIdle: boolean;
+    }> = [{ key: 'q-2', text: 'follow up', deferUntilIdle: false }];
+    const midTurnDrain = vi.fn((includeDeferred = false) => {
+      const drained = queue.filter((m) => includeDeferred || !m.deferUntilIdle);
+      const keep = queue.filter((m) => !(includeDeferred || !m.deferUntilIdle));
+      queue.splice(0, queue.length, ...keep);
+      return drained;
+    });
+    const midTurnRestore = vi.fn((restored: typeof queue) => {
+      queue.unshift(...restored);
+    });
+
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <DaemonStreamContext.Provider value={driver}>
+        {children}
+      </DaemonStreamContext.Provider>
+    );
+
+    const { result, rerender } = renderHook(
+      () =>
+        (
+          useDaemonStreamAdapter as (
+            ...args: unknown[]
+          ) => ReturnType<typeof useDaemonStreamAdapter>
+        )(
+          {} as never,
+          [],
+          vi.fn(),
+          {} as never,
+          true,
+          {} as never,
+          vi.fn(),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { current: midTurnDrain },
+          undefined,
+          undefined,
+          undefined,
+          { current: midTurnRestore },
+        ),
+      { wrapper },
+    );
+
+    let p1!: Promise<void>;
+    act(() => {
+      p1 = result.current.submitQuery('active turn');
+    });
+
+    await waitFor(() => {
+      expect(midTurnRestore).toHaveBeenCalledTimes(1);
+    });
+    expect(result.current.streamingState).toBe(StreamingState.Responding);
+    expect(queue).toEqual([
+      { key: 'q-2', text: 'follow up', deferUntilIdle: true },
+    ]);
+
+    // Subsequent re-renders while Responding must NOT re-drain or loop.
+    rerender();
+    rerender();
+    rerender();
+    expect(enqueueMidTurnMessage).toHaveBeenCalledTimes(1);
+    expect(midTurnRestore).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      baseDriver.finishPrompt({ stopReason: 'end_turn' });
+      await p1;
+    });
+  });
 });

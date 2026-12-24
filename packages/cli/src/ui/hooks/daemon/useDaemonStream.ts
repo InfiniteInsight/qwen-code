@@ -191,6 +191,8 @@ export interface UseDaemonStreamResult {
   runShellCommand?: (command: string) => Promise<void>;
   /** Reset local pending turn state to Idle (used by local slash commands). */
   clearPendingState: () => void;
+  /** Commit any pending turn output and return local state to Idle (#340). */
+  finalizeTurn?: (stopReason?: unknown) => void;
   /** Forward `/clear` to the daemon while suppressing echo/output and resetting state. */
   clearRemoteSession: () => Promise<void>;
   initError: string | null;
@@ -961,6 +963,7 @@ export function useDaemonStream(
     submitQuery,
     runShellCommand,
     clearPendingState,
+    finalizeTurn,
     clearRemoteSession,
     initError,
     pendingHistoryItems,

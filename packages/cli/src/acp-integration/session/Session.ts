@@ -11341,6 +11341,10 @@ export class Session implements SessionContext {
           getCronOutcome,
         );
         await cronTurnTiming.settleCron(cronInteractionPromise, getCronOutcome);
+        await this.#emitCronEndTurn(
+          promptId,
+          ac.signal.aborted ? 'cancelled' : 'end_turn',
+        );
         if (
           cronCompleted &&
           item.deliveryTargets &&
@@ -12845,6 +12849,24 @@ export class Session implements SessionContext {
     } catch (error) {
       debugLogger.debug(
         `Goal end-turn extNotification dropped: ${this.#formatError(error)}`,
+      );
+    }
+  }
+
+  async #emitCronEndTurn(
+    promptId: string,
+    reason: PromptResponse['stopReason'],
+  ): Promise<void> {
+    try {
+      await this.client.extNotification('_qwencode/end_turn', {
+        sessionId: this.sessionId,
+        reason,
+        source: 'cron',
+        promptId,
+      });
+    } catch (error) {
+      debugLogger.debug(
+        `Cron end-turn extNotification dropped: ${this.#formatError(error)}`,
       );
     }
   }
